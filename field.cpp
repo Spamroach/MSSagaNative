@@ -1119,7 +1119,8 @@ struct Viewport {
                 const auto& line = page->lines[i];
                 float cell = std::min(11.25f,(w-38.f)/std::max(1.f,float(line.size())));
                 for (size_t j = 0; j < line.size(); ++j) {
-                    bool color = i < page->yellow.size() && page->yellow[i][j];
+                    bool color = (!page->choices.empty() && i==page->choices.at(page->selection)) ||
+                                 (i < page->yellow.size() && page->yellow[i][j]);
                     check(SDL_SetTextureColorMod(font, 255, 255, color ? 0 : 255));
                     draw_font_g22(r, font, {left+22+float(j)*cell, y, cell, 23.5f}, std::string_view(line).substr(j,1));
                 }
@@ -1373,12 +1374,13 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     };
     // scriptwa gate 3546 and scripttm entry waits. Keep controls locked
     // during messages, but continue rendering and servicing window events.
+    int requestedChoice=0,answer=-1;
     auto storyTalk=[&](unsigned file,int first,int last,BattleMenu* aftermath=nullptr) {
         auto text=load_asset(archive,mods,file);
         auto oldPos=player.pos;
         auto oldFacing=player.facing;
         bool natalie=file==25579 && first==104;
-        bool ox=first==140;
+        bool ox=first==140 || (first>=229 && first<=240);
         bool bedroom=first==204;
         bool staged=(file==25631 && !aftermath) || natalie || ox;
         auto cell=room.worldCell;
@@ -1432,7 +1434,12 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     page.camera.marker=id<208?4757:id<212?4758:id<=214?4756:id<222?4757:id==222?4759:4758;
                     page.camera.offset=id==213?1:3;
                 }
-                if(shots && &page==&pages.front() && (id==58 || id==59 || id==60 || id==68 || id==69 || id==87 || id==94 || id==101 || id==104 || id==107 || id==112 || id==119 || id==129 || id==142 || id==155 || id==176 || id==182 || id==194 || id==201 || id==204 || id==208 || id==212 || id==213 || id==217 || id==219 || id==222 || id==227)) view.capture=name.c_str();
+                if(shots && &page==&pages.front() && (id==58 || id==59 || id==60 || id==68 || id==69 || id==87 || id==94 || id==101 || id==104 || id==107 || id==112 || id==119 || id==129 || id==142 || id==155 || id==176 || id==182 || id==194 || id==201 || id==204 || id==208 || id==212 || id==213 || id==217 || id==219 || id==222 || id==227 || id==229 || id==238 || id==240)) view.capture=name.c_str();
+                if(!page.choices.empty() && smoke) {
+                    if(page.choices.size()!=2) throw std::runtime_error("Ox choices");
+                    if(requestedChoice) page.moveChoice(1);
+                    if(shots) view.capture=requestedChoice?"ox-refuse.bmp":"ox-accept.bmp";
+                }
                 bool advance=false;
                 do {
                     view.render(r,room,player,pilot,frame,nullptr,&page);
@@ -1440,11 +1447,19 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     SDL_Event e;
                     while(prefs::poll(&e)) {
                         if(e.type==SDL_EVENT_QUIT) { quit=true; return; }
+                        if(e.type==SDL_EVENT_KEY_DOWN && !e.key.repeat && !page.choices.empty()) {
+                            auto k=e.key.key;
+                            if(k==SDLK_UP || k==SDLK_W || k==SDLK_DOWN || k==SDLK_S) {
+                                page.moveChoice(k==SDLK_UP || k==SDLK_W?-1:1);
+                                sound::play(0x105);
+                            }
+                        }
                         if(e.type==SDL_EVENT_KEY_DOWN && !e.key.repeat &&
                            (e.key.key==SDLK_RETURN || e.key.key==SDLK_SPACE || e.key.key==SDLK_X)) advance=true;
                     }
                     if(!advance) SDL_Delay(16);
                 } while(!advance);
+                if(!page.choices.empty()) answer=int(page.selection);
                 sound::play(0x13c);
             }
         }
@@ -1662,6 +1677,17 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 storyTalk(25475,155,158);
                 if(quit) return false;
                 script.enterMoonArk(load_asset(archive,mods,17135).bytes);
+            }
+            if(room.area==17505 && script.story.stage==22) {
+                auto town=load_asset(archive,mods,17162);
+                answer=-1;
+                storyTalk(25579,229,237);
+                if(quit) return false;
+                int reply=script.oxReply(town.bytes,answer);
+                storyTalk(25579,reply,243);
+                if(quit) return false;
+                script.finishAngelia(town.bytes);
+                if(smoke) std::cout<<"Ox choice "<<answer<<" "<<reply<<" "<<script.story.stage<<std::endl;
             }
             if(room.area==17505 && script.story.stage==13) {
                 storyTalk(25579,140,153);
@@ -2506,6 +2532,15 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 crossGate(2938,5); crossGate(3546,4);
                 if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Aeon save");
                 std::cout<<"Bedroom return "<<script.story.stage<<std::endl;
+                auto summoned=script.story;
+                for(int choice:{0,1}) {
+                    requestedChoice=choice;
+                    script.restoreStory(summoned);
+                    crossGate(3534,17489); crossGate(2803,17501); crossGate(2812,17505);
+                    if(script.story.stage!=23 || answer!=choice) throw std::runtime_error("Ox reply");
+                    crossGate(2812,17501); crossGate(2803,17489); crossGate(3534,4);
+                    if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Ox save");
+                }
                 script.restoreStory(beforeArk.story);
                 view.inventory=beforeArk.inventory;
                 camp.order=beforeArkOrder;

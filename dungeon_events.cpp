@@ -304,11 +304,23 @@ void DungeonEvents::enterMoonArk(const Bytes& script) {
     setStage(code[356]);
     vars[0x16]=0;
 }
+int DungeonEvents::oxReply(const Bytes& script,int answer) {
+    auto code=section(script,1);
+    require(story.stage==22 && (answer==0 || answer==1) && code.size()>=1631 &&
+            u32(code,1547)==0x01c0070b && code[1551]==3 && code[1552]==0xc0);
+    vars[7]=answer;
+    // The refusal skips the two lines before Ox mentions payment.
+    size_t p=1554+(answer==code[1550]?code[1553]:0);
+    require(p==1554 || p==1606);
+    size_t line=p+(p==1554?7:20);
+    require(u32(code,line)==0xc013c020);
+    return code[line+4];
+}
 void DungeonEvents::finishAngelia(const Bytes& script) {
     auto code=section(script,1);
-    require(story.stage==12 || story.stage==13);
-    size_t p=story.stage==12?673:1155;
-    require(p+8<=code.size() && u32(code,p)==(story.stage==12?0x0dc00629u:0x0fc00629u)
+    require(story.stage==12 || story.stage==13 || story.stage==22);
+    size_t p=story.stage==12?673:story.stage==22?1855:1155;
+    require(p+8<=code.size() && u32(code,p)==(story.stage==12?0x0dc00629u:story.stage==22?0x17c00629u:0x0fc00629u)
             && u32(code,p+4)==0x00c01629);
     setStage(code[p+3]);
     vars[0x16]=0;
@@ -409,6 +421,15 @@ static void decodePages(View md,Page page,std::deque<Page>& pages,const std::str
             p+=4;
             continue;
         }
+        if(c==0xf4) {
+            require(id==237 && line.empty() && next()==page.choices.size());
+            page.choices.push_back(page.lines.size());
+            continue;
+        }
+        if(c==0xf3) {
+            require(id==237 && !page.choices.empty() && next()==(page.choices.size()==1?0:2));
+            continue;
+        }
         if (c == 0xf2) continue;
         if (c == 0xea && id==95) { require(next()==0); continue; }
         if (c == 0xf1) {
@@ -440,6 +461,7 @@ static void decodePages(View md,Page page,std::deque<Page>& pages,const std::str
             if (c == 0xfe) continue;
             require(page.lines.size() <= 4);
             pages.push_back(page);
+            page.choices.clear();
             page.lines.clear();
             page.yellow.clear();
             if (c == 0xff) return;

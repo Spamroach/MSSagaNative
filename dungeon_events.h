@@ -29,6 +29,11 @@ struct Page {
     BattleMenu* menu{};
     BattleMenu* dialogueArena{};
     int messageId{}, actor{};
+    std::vector<size_t> choices;
+    size_t selection{};
+    void moveChoice(int direction) {
+        if(!choices.empty()) selection=(int(selection)+direction+int(choices.size()))%choices.size();
+    }
     std::vector<std::vector<bool>> yellow;
     std::string speaker;
     std::vector<std::string> lines;
@@ -73,6 +78,7 @@ public:
     void finishBedroom(const Bytes& town);
     void finishRescue(const Bytes& script);
     void enterMoonArk(const Bytes& script);
+    int oxReply(const Bytes& script,int answer);
     void finishAngelia(const Bytes& script);
     void finishOrphanage(const Bytes& script);
     static std::deque<Page> townMessage(const Bytes&,int,const std::string&);
