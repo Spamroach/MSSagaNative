@@ -60,6 +60,7 @@ public:
     int destination() const { return transfer; }
     bool fade = false;
     Card card(int id) const;
+    static std::deque<Page> townMessage(const Bytes&,int,const std::string&);
     Page itemMessage(int id,const std::string& name,unsigned quantity) const;
     Page subtitle(int id, const std::string& pilot);
     void advance(const std::string& pilot);

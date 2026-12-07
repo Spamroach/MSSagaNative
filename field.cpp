@@ -1,4 +1,5 @@
 #include "sound.h"
+#include <fstream>
 #include "preferences.h"
 #include "field.h"
 #include <bit>
@@ -102,8 +103,29 @@ struct Player {
         for(auto& obj:room.objects)
             obstacles.push_back({obj.pos,obj.radius,obj.id});
         for (const auto& face : room.floor) faces.push_back(convert(face));
-        if (!step(0, 0))
-            throw std::runtime_error("Starting marker is outside the room floor");
+        if(step(0,0)) return;
+        // Some TN04 markers sit just beyond the edge of a doorway.
+        // Project onto the closest nearby floor edge, slightly inside.
+        if(isTown(area)) {
+            float best=1.f;
+            Point candidate{};
+            for(auto& f:room.floor) for(int i=0;i<3;++i) {
+                auto a=f.vertices[i], b=f.vertices[(i+1)%3], c=f.vertices[(i+2)%3];
+                float x=b[0]-a[0],z=b[1]-a[1],len=x*x+z*z;
+                if(len<1e-8f) continue;
+                float t=std::clamp(((pos.x-a[0])*x+(pos.z-a[1])*z)/len,.001f,.999f);
+                float dx=(a[0]+t*x)*.999f+c[0]*.001f-pos.x;
+                float dz=(a[1]+t*z)*.999f+c[1]*.001f-pos.z;
+                auto& p=f.plane;
+                float y=-(p[0]*(pos.x+dx)+p[2]*(pos.z+dz)+p[3])/p[1];
+                if(std::abs(y-pos.y)<.5f && dx*dx+dz*dz<best) {
+                    best=dx*dx+dz*dz;
+                    candidate={dx,0,dz};
+                }
+            }
+            if(best<1.f && step(candidate.x,candidate.z)) return;
+        }
+        throw std::runtime_error("Starting marker is outside the room floor");
     }
     bool step(float dx, float dz) {
         float point[]{pos.x + dx, pos.y, pos.z + dz};
@@ -161,7 +183,7 @@ struct Player {
         // Forward is local -Z. The retail spawn yaw faces the corridor at -Z.
         float angle = yaw - 3.14159265f, c = std::cos(angle), s = std::sin(angle);
         float dx = (v[0] * c - v[2] * s) * dt * 30, dz = (v[0] * s + v[2] * c) * dt * 30;
-        if(area==5 || area==6) { dx*=.2f; dz*=.2f; }
+        if(isTown(area)) { dx*=.2f; dz*=.2f; }
         Point previous = pos;
         int steps = std::max(1, int(std::ceil(std::hypot(dx, dz) / 0.3f)));
         dx /= steps;
@@ -182,7 +204,7 @@ struct Player {
         motion = next;
         if (motion)
             facing = std::atan2(dx, dz);
-        animation_time += motion ? traveled * ((area==5 || area==6)?5.f:1.f) / (motion == 1 ? 6.8f : 22.f) : dt;
+        animation_time += motion ? traveled * (isTown(area)?5.f:1.f) / (motion == 1 ? 6.8f : 22.f) : dt;
     }
 };
 
@@ -349,6 +371,7 @@ struct FieldCamera {
 // SNTZENEIW_Open, WIN_Draw and func_005893F8, first active vanguard slot.
 #include "field_hud.inl"
 #include "camp.inl"
+#include "town.inl"
 
 // The US sento image supplies
 // the gradient, sprite positions, texture IDs and digit UVs.
@@ -646,7 +669,7 @@ struct Viewport {
         int marker=page && !film && !combat?page->stage.marker:0;
         if(marker && (!staged || staged->room.area!=0x40000u+marker))
             staged=std::make_unique<Cinema>(archive,mods,fieldRoom,marker);
-        bool town=!film && !combat && (fieldRoom.area==5 || fieldRoom.area==6);
+        bool town=!film && !combat && isTown(fieldRoom.area);
         if(town && (!staged || staged->room.area!=fieldRoom.area))
             staged=std::make_unique<Cinema>(archive,mods,fieldRoom,0);
         if(!marker && !town) staged.reset();
@@ -797,7 +820,7 @@ struct Viewport {
             pose[i] = local * (bone.parent < 0 ? anchor : pose[bone.parent]);
         }
         }
-        if(town) staged->townPilot(player.pos,player.facing,player.motion,player.animation_time,pose);
+        if(town) staged->townPilot(player.pos,player.facing,player.motion,player.animation_time,dt,pose);
         else if(staged) {
             staged->expression(archive,mods,page->stage.face[1],dt);
             staged->stageActor(archive,mods,page->stage.motion,dt,pose);
@@ -1109,6 +1132,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                                     resume && resume->fullStock);
     auto& camp=*view.camp;
     camp.story=&script.story;
+    TownVisit visit;
     std::optional<Page> prompt;
     bool confirmSave=false;
     auto checkpoint = [&] {
@@ -1452,6 +1476,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         }
         bool accept=key==SDLK_RETURN || key==SDLK_SPACE || key==SDLK_X;
         if(prompt) {
+            if(isTown(room.area)) { visit.input(key,accept,camp,prompt); return false; }
             if(key==SDLK_Z || key==SDLK_ESCAPE) { sound::play(0xfe); prompt.reset(); confirmSave=false; }
             else if(accept) {
                 if(confirmSave) {
@@ -1474,6 +1499,10 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             if(!obj) return false;
             sound::hover(false);
             auto& page=prompt.emplace();
+            if(isTown(room.area)) {
+                visit.open(archive,mods,*obj,room.area,camp,page);
+                return false;
+            }
             page.speaker=obj->chest()?"Treasure Chest":"Save Point";
             if(!obj->chest()) {
                 sound::play(0x104);
@@ -1924,6 +1953,40 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             }
             throw std::runtime_error("Gate transfer failed "+std::to_string(gate));
         };
+        int residents=0,merchants=0,rooms=0,transfers=0;
+        for(unsigned file=17669;file<=17943;file+=2) {
+            unsigned area=file==17669?6:file==17937?5:file;
+            if(!isTown(area)) continue;
+            std::cout<<"Checking town "<<file<<std::endl;
+            auto test=load_room(archive,mods,{area,0},true);
+            Player guest(test);
+            Cinema scene(archive,mods,test,0);
+            std::vector<DirectX::XMMATRIX> bones;
+            scene.townPilot(guest.pos,guest.facing,0,0,frame,bones);
+            ++rooms;
+            for(auto route:test.routes) {
+                if(route.destination.area==4) continue;
+                Player arrival(load_room(archive,mods,route.destination,true));
+                ++transfers;
+            }
+            for(auto& obj:test.objects) {
+                bool reachable=false;
+                for(float d=obj.reach;d>obj.radius && !reachable;d-=.1f)
+                    for(int k=0;k<32 && !reachable;++k) {
+                        guest.facing=k*.19634954f;
+                        guest.pos={obj.center.x-d*std::sin(guest.facing),obj.center.y,obj.center.z-d*std::cos(guest.facing)};
+                        reachable=guest.step(0,0) && guest.nearby(test)==&obj;
+                    }
+                if(!reachable) throw std::runtime_error("No interaction point for "+std::to_string(obj.id));
+                TownVisit probe;
+                Page page;
+                probe.open(archive,mods,obj,area,camp,page);
+                ++residents;
+                if(!probe.stock.empty()) ++merchants;
+            }
+        }
+        if(rooms!=29 || residents!=16 || merchants!=3) throw std::runtime_error("Town coverage");
+        std::cout<<"Town audit "<<rooms<<" "<<residents<<" "<<merchants<<" "<<transfers<<std::endl;
         auto routes=room.routes;
         for(auto route:routes) if(route.destination.area>=5) {
             enterWorld(route.id);
@@ -1934,6 +1997,65 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             view.render(r,room,player,pilot,frame);
             player.move(0x1000,frame);
             view.render(r,room,player,pilot,frame);
+            auto talk=[&](unsigned id,const char* shot) {
+                auto it=std::find_if(room.objects.begin(),room.objects.end(),[&](auto& o){return o.id==id;});
+                if(it==room.objects.end()) throw std::runtime_error("Missing town resident");
+                player.facing=it->yaw+3.14159265f;
+                player.pos={it->center.x-.9f*it->reach*std::sin(player.facing),it->center.y,
+                            it->center.z-.9f*it->reach*std::cos(player.facing)};
+                if(!player.step(0,0)) throw std::runtime_error("Town conversation outside floor");
+                field_key(SDLK_RETURN);
+                if(!prompt || prompt->messageId!=int(it->message)) throw std::runtime_error("Town dialogue");
+                if(shots) view.capture=shot;
+                view.render(r,room,player,pilot,frame,nullptr,&*prompt);
+                while(prompt && !visit.trading) field_key(SDLK_RETURN);
+            };
+            if(room.area==5) {
+                crossGate(2938,17939);
+                talk(12,"town-marie.bmp");
+                crossGate(2939,17941); crossGate(2939,17939);
+                crossGate(2940,17943); crossGate(2940,17939);
+                crossGate(2938,5);
+            } else if(room.area==6) {
+                crossGate(3589,17671);
+                talk(183,"town-talk.bmp");
+                crossGate(2860,17707);
+                talk(186,"town-interior.bmp");
+                if(!prompt || visit.stock.size()!=12 || visit.stock[0]!=852) throw std::runtime_error("Shop stock");
+                auto& money=script.story.credits;
+                auto& qty=view.inventory.items[852];
+                auto balance=money;
+                auto oldQty=qty;
+                int cost=TownVisit::value(camp,852);
+                if(shots) view.capture="town-shop.bmp";
+                view.render(r,room,player,pilot,frame,nullptr,&*prompt);
+                field_key(SDLK_RETURN); field_key(SDLK_Z);
+                if(money!=balance || qty!=oldQty || !prompt) throw std::runtime_error("Shop cancellation");
+                money=0; field_key(SDLK_RETURN);
+                if(visit.confirming || money || qty!=oldQty) throw std::runtime_error("Shop funds");
+                money=balance; qty=99; field_key(SDLK_RETURN);
+                if(visit.confirming || money!=balance || qty!=99) throw std::runtime_error("Shop capacity");
+                qty=oldQty;
+                field_key(SDLK_RETURN); field_key(SDLK_RETURN);
+                if(qty!=oldQty+1 || money!=balance-cost) throw std::runtime_error("Shop purchase");
+                field_key(SDLK_RIGHT);
+                auto sell=visit.list(camp);
+                auto kit=std::find(sell.begin(),sell.end(),852u);
+                if(kit==sell.end()) throw std::runtime_error("Shop sale list");
+                for(auto it=sell.begin();it!=kit;++it) field_key(SDLK_DOWN);
+                field_key(SDLK_RETURN); field_key(SDLK_RETURN);
+                if(qty!=oldQty || money!=balance-cost+cost/2) throw std::runtime_error("Shop sale");
+                field_key(SDLK_LEFT);
+                field_key(SDLK_RETURN); field_key(SDLK_RETURN);
+                if(qty!=oldQty+1 || money!=balance-2*cost+cost/2) throw std::runtime_error("Return to buying");
+                field_key(SDLK_Z);
+                crossGate(2860,17671); crossGate(3589,6);
+                crossGate(route.id,4);
+                if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Shop checkpoint");
+                std::cout<<"Town trade "<<cost<<" "<<money<<std::endl;
+                money=balance; qty=oldQty;
+                continue;
+            }
             crossGate(room.area==7?3269:route.id,4);
         }
         enterWorld();

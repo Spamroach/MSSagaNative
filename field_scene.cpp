@@ -668,11 +668,11 @@ Room load_overworld(const std::filesystem::path& archive,const std::filesystem::
 }
 
 Room load_room(const std::filesystem::path& archive, const std::filesystem::path& mods, Arrival arrival,bool cleared) {
-    valid(arrival.area >= 1 && arrival.area <= 7 && arrival.area!=4);
+    valid((arrival.area >= 1 && arrival.area <= 7 && arrival.area!=4) || townInterior(arrival.area));
     Room room;
     room.area = arrival.area;
     // dn18a01..03 each have a MAP descriptor followed by a scene archive.
-    unsigned index = room.area==5?17937:room.area==6?17669:room.area==7?18647:18407 + 2 * (arrival.area - 1);
+    unsigned index = townInterior(room.area)?room.area:room.area==5?17937:room.area==6?17669:room.area==7?18647:18407 + 2 * (arrival.area - 1);
     auto desc = load_asset(archive, mods, index);
     View map = desc.bytes;
     valid(word(map, 0) == 0x50414d && word(map, 12) == map.size() && map.size() >= 172);
@@ -693,6 +693,7 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
         auto ev = slice(map, 172 + 32 * map[152] + 36 * i, 36);
         unsigned file = get<uint16_t>(ev, 4) + 0x43cbu;
         unsigned dest = file >= 18407 && file <= 18411 && (file & 1) ? 1 + (file - 18407) / 2 : 0;
+        if(isTown(room.area)) dest=file==17669?6:file==17937?5:townInterior(file)?file:0;
         if(room.area>=5 && file==17355) dest=4;
         room.routes.push_back({get<uint16_t>(ev, 0), {dest, get<uint16_t>(ev, 6)}});
     }
@@ -706,7 +707,7 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
         valid(a <= b);
         return slice(data, a, b - a);
     };
-    bool town=room.area==5 || room.area==6;
+    bool town=isTown(room.area);
     if(!town) load_suit(room, archive, mods);
     for (int i = 0; i < 3; ++i)
         room.clips[i]=town?animation(member(i==0?6:3+i),true):animation(member(2+i));
@@ -721,15 +722,59 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
         for (unsigned i = 0; i < get<uint16_t>(hit, 60); ++i) {
             auto record = slice(hit, 64 + 56ull * i, 56);
             unsigned type = record[0];
-            if (type != 1 && type != 4 && type != 8 && type != 32) continue;
+            if (type != 1 && type != 4 && type != 8 && type != 32 && !(town && type==16)) continue;
             Face face{};
             for (int k = 0; k < 3; ++k)
                 face.vertices[k] = {real(record, 12 + 8 * k), real(record, 16 + 8 * k)};
             for (int k = 0; k < 4; ++k)
                 face.plane[k] = real(record, 40 + 4 * k);
             if (std::abs(face.plane[1]) < 1e-7f) continue;
-            if (type == 1) room.floor.push_back(face);
+            if (type == 1 || type==16) room.floor.push_back(face);
             else room.triggers.push_back({face, get<uint16_t>(record, 2), type});
+        }
+    }
+    if(town) {
+        // CmmvTalkEvent rows in msg_td0/msg_tm0. Only permanent residents
+        // use the default line here. Guest appearances require story flags.
+        bool desert=index<17937;
+        unsigned mapId=desert?94+(index-17669)/2:227+(index-17937)/2;
+        auto msg=load_asset(archive,mods,desert?25595:25631);
+        View data=msg.bytes;
+        size_t begin=word(data,20),end=word(data,8)>3?word(data,24):data.size();
+        valid(begin<=end && end<=data.size());
+        for(unsigned j=9;j<count;++j) {
+            auto npc=member(j);
+            if(word(npc,0)!=0x43504e) continue;
+            for(unsigned k=0;k<get<uint16_t>(npc,48);++k) {
+                auto n=slice(npc,52+172ull*k,172);
+                FieldObject obj{};
+                obj.id=get<uint16_t>(n,2);
+                if(obj.id<12 || obj.id>400) continue;
+                for(size_t p=begin;p+20<=end;p+=20)
+                    if(get<uint16_t>(data,p)==mapId && get<uint16_t>(data,p+2)==obj.id)
+                        obj.message=get<uint16_t>(data,p+8);
+                // TMAP service registrations, indexed by glb_shop row.
+                if(mapId==114 && obj.id==178) { obj.shop=8; obj.message=4443; }
+                if(mapId==113 && obj.id==186) { obj.shop=9; obj.message=4431; }
+                if(mapId==104 && obj.id==212) { obj.shop=10; obj.message=4455; }
+                if(!obj.message || obj.message==65535) continue;
+                obj.pos={real(n,24),real(n,28),real(n,32)};
+                obj.center={obj.pos.x+real(n,48),obj.pos.y+real(n,52),obj.pos.z+real(n,56)};
+                obj.yaw=real(n,40);
+                obj.radius=real(n,12);
+                obj.reach=real(n,20);
+                obj.modelFile=19782+get<uint16_t>(n,6)+(obj.id==12?3:0);
+                switch(get<uint16_t>(n,62)) {
+                case 5022: obj.idleFile=20207; break;
+                case 5280: obj.idleFile=20368; break;
+                case 5366: obj.idleFile=20437; break;
+                case 5371: obj.idleFile=20441; break;
+                case 5710: obj.idleFile=20672; break;
+                case 6742: obj.idleFile=21642; break;
+                default: continue;
+                }
+                room.objects.push_back(obj);
+            }
         }
     }
     if(room.area>=5) {

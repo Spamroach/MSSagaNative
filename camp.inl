@@ -52,7 +52,7 @@ struct Camp {
     std::string desc(unsigned id) const {
         for(int i=0;i<2;++i) if(id==Story::weapon[i] && joined())
             return name(id)+"    "+ownerName(story->owner[i])+"    Change in Equip";
-        if(part(id)) return name(id)+"    Equipped on "+name(unit.parts[0]);
+        if(part(id)) return std::find(unit.parts.begin(),unit.parts.end(),id)==unit.parts.end()?name(id):name(id)+"    Equipped on "+name(unit.parts[0]);
         unsigned n=half(global,item(id)+32);
         if(global.at(item(id)+31)!=0 || n>=132) return name(id);
         return stringAt(sub,data+wordAt(sub,0x3213c+4*n));

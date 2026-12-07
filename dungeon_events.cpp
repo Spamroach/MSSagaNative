@@ -335,6 +335,14 @@ static void decodePages(View md,Page page,std::deque<Page>& pages,const std::str
     require(false);
 }
 
+std::deque<Page> DungeonEvents::townMessage(const Bytes& data,int id,const std::string& pilot) {
+    Page page;
+    page.messageId=id;
+    std::deque<Page> out;
+    decodePages(section(data,0),page,out,pilot);
+    return out;
+}
+
 void DungeonEvents::message(int id,int actor,const std::string& pilot) {
     Page page;
     page.inBattle=battle.team!=0;

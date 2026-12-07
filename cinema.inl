@@ -406,8 +406,16 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
     pose.resize(room.rig.size());
     auto raw=load_asset(archive,mods,marker?19788:19786);
     load_actor(*this,actor,member0(raw.bytes));
+    if(!marker && isTown(room.area)) for(auto& obj:room.objects) {
+        auto& npc=data->actors.emplace_back();
+        npc.root=XMMatrixRotationY(obj.yaw)*XMMatrixTranslation(obj.pos.x,obj.pos.y,obj.pos.z);
+        auto model=load_asset(archive,mods,obj.modelFile);
+        auto idle=load_asset(archive,mods,obj.idleFile);
+        load_actor(*this,npc,member0(model.bytes));
+        npc.clip=animation(member0(idle.bytes),true);
+    }
 }
-void Cinema::townPilot(Point position,float angle,int motion,float phase,std::vector<XMMATRIX>& matrices) {
+void Cinema::townPilot(Point position,float angle,int motion,float phase,float dt,std::vector<XMMATRIX>& matrices) {
     auto& actor=data->actors.front();
     actor.root=XMMatrixRotationY(angle)*XMMatrixTranslation(position.x,position.y,position.z);
     if(motion!=data->motion) {
@@ -416,6 +424,11 @@ void Cinema::townPilot(Point position,float angle,int motion,float phase,std::ve
     }
     matrices.resize(pose.size());
     actor.sample(std::fmod(phase,1.f)*actor.clip.duration,matrices);
+    data->elapsed+=dt;
+    for(size_t i=1;i<data->actors.size();++i) {
+        auto& npc=data->actors[i];
+        npc.sample(std::fmod(data->elapsed,npc.clip.duration),matrices);
+    }
 }
 void Cinema::stageActor(const std::filesystem::path& archive,const std::filesystem::path& mods,int motion,float dt,std::vector<XMMATRIX>& matrices) {
     auto& actor=data->actors.front();

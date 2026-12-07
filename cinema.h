@@ -41,7 +41,7 @@ struct Cinema {
     Cinema(const std::filesystem::path&,const std::filesystem::path&,const Room&,int marker);
     void stageActor(const std::filesystem::path&,const std::filesystem::path&,int motion,float dt,std::vector<DirectX::XMMATRIX>&);
     void expression(const std::filesystem::path&,const std::filesystem::path&,int code,float dt);
-    void townPilot(Point position,float angle,int motion,float phase,std::vector<DirectX::XMMATRIX>&);
+    void townPilot(Point position,float angle,int motion,float phase,float dt,std::vector<DirectX::XMMATRIX>&);
     void sample(float frame);
 };
 }

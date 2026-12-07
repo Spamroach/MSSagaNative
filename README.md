@@ -33,6 +33,12 @@ After the tutorial, Fritz joins in a Zaku I. Press **M** on the field to open ca
 
 F5 checkpoints preserve the equipment assignments, reserve choice, HP, EXP and upgrades. Previous A/B checkpoint files load with Fritz at full HP and salvage in the bag. Older builds cannot read the new C/D saves. Back up your save before switching versions.
 
+## Towns and shopping
+
+Use world gates 3537 and 3546 to explore the two town areas. Walk into exits to change rooms. Face a resident or counter and press Confirm to talk. Advance through the merchant's greeting to trade. Use Up/Down to browse, Left/Right to switch between buying and selling, and Confirm twice to trade one item. Cancel backs out. Return to the world map to save.
+
+The loader supports 29 town maps. Sixteen residents include the item shop, weapon shop and black market merchants. The opening build uses default conversations and a native trade menu. Plot-dependent appearances, the scripted transfer at gate 2869, rest and garage services, and use of all shop equipment are still pending.
+
 The available party is limited to the two opening pilots. Equipment changes affect the attack list and combat results. Separate held models, full parts customization, techniques, status cures, leveling, drops, enemy tactics and later story events remain incomplete. The game cannot be played through to the end yet.
 
 ## Development

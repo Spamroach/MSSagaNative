@@ -92,12 +92,17 @@ struct BattleStage {
     Point ally{}, enemy{};
     float heading{}, pitch{}, nearClip{};
 };
+inline bool townInterior(unsigned id) {
+    return (id&1) && ((id>=17671 && id<=17717) || (id>=17939 && id<=17943));
+}
+inline bool isTown(unsigned area) { return area==5 || area==6 || townInterior(area); }
 struct FieldObject {
     unsigned id;
     Point pos, center;
     float reach, yaw, radius;
     unsigned item{}, quantity{}, message{};
     std::string name;
+    unsigned modelFile{}, idleFile{}, shop{};
     bool chest() const { return id>=2000 && id<2690; }
 };
 struct EncounterModel {
