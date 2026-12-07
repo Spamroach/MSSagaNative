@@ -84,7 +84,22 @@ struct Player {
             std::copy(face.plane.begin(), face.plane.end(), copy.plane);
             return copy;
     }
+    unsigned defenderTerrain() {
+        // FMAP_GetTikeiZokusei ignores doorway surfaces (type 16).
+        float point[]{pos.x,pos.y,pos.z},best=-999999.f;
+        unsigned attr=1;
+        for(auto& face:faces) if(face.terrain && controls.func_00521B88(point,&face)) {
+            float height=controls.func_00521B50(point,&face);
+            if(height-pos.y<=2 && height>best) { best=height; attr=face.terrain; }
+        }
+        return attr;
+    }
     unsigned trigger(const Room& room) {
+        for(auto& defender:room.defenders) {
+            float dx=pos.x-defender.center.x,dz=pos.z-defender.center.z;
+            if(std::abs(pos.y-defender.center.y)<=5 && dx*dx+dz*dz<=defender.reach*defender.reach)
+                return defender.id;
+        }
         const auto& contact = room.contact;
         if (contact.id && std::abs(pos.y - contact.center.y) <= 5.f) {
             float dx = contact.center.x - pos.x, dz = contact.center.z - pos.z;
@@ -326,9 +341,55 @@ struct FieldCamera {
     CameraPose pose(const Room& room, const Player& player, const Page* page, float dt) {
         constexpr float pi = 3.14159265f;
         if(page && isTown(room.area) && page->camera.mode==1) {
-            for(auto& m:room.markers) if(m.id==unsigned(page->camera.marker)) {
+            for(auto m:room.markers) if(m.id==unsigned(page->camera.marker)) {
                 Point target=player.pos;
-                if(room.area==17505) target={0,1.f,-2.2f};
+                if(room.area==17613) {
+                    // Keep the camera inside the quarters, clear of the near partition.
+                    m.pos.x=target.x;
+                    m.pos.z=target.z+1.9f;
+                    target.y+=.85f;
+                } else if(room.area==17673) {
+                    m.pos={17.0f,4.4f,-14.5f};
+                    target={15.f,3.99f,-11.14f};
+                } else if(room.area==17701) {
+                    target={1.08f,1.12f,-1.82f};
+                    if(page->camera.marker==48) m.pos={-.72f,1.24f,-1.88f};
+                } else if(room.area==6) {
+                    target={33.45f,2.05f,.6f};
+                } else if(room.area==17671) {
+                    auto guest=room.objects.back().pos;
+                    target={(player.pos.x+guest.x)*.5f,guest.y+1.08f,(player.pos.z+guest.z)*.5f};
+                    if(page->camera.marker==4758) {
+                        m.pos.z-=1.55f;
+                        m.pos.y+=.24f;
+                    }
+                } else if(room.area==17535) {
+                    auto aeon=std::find_if(room.objects.begin(),room.objects.end(),[](auto& obj){return obj.id==2;});
+                    if(aeon==room.objects.end()) throw std::runtime_error("Missing dock actor");
+                    int preset=page->camera.angle;
+                    if(preset==228) {
+                        target.y+=1.08f; target.z+=.45f;
+                    } else {
+                        bool hero=page->messageId>=440;
+                        target=hero?player.pos:aeon->pos;
+                        target.y+=hero?1.2f:1.28f;
+                        m.pos={target.x+(preset==225?-.86f:1.08f),target.y+.18f,
+                               target.z+(hero || page->messageId==426?1.08f:-1.08f)};
+                    }
+                }
+                else if(room.area==17531) { target.y+=1.1f; target.z+=.7f; }
+                else if(room.area==17607) {
+                    auto hal=room.objects.front().pos;
+                    int preset=page->camera.angle;
+                    bool onHal=preset==1 || preset==73 || preset==53 || preset==9;
+                    target=onHal?hal:player.pos;
+                    target.y+=onHal?.74f:1.17f;
+                    m.pos.x=preset==73 || preset==6?-.82f:.95f;
+                    m.pos.z=onHal?player.pos.z+.22f:hal.z-.15f;
+                    m.pos.y=onHal?1.12f:preset==29?1.75f:1.4f;
+                }
+                else if(room.area==17569) { target.y+=1.35f; target.z-=1.f; m.pos.y+=2.7f; }
+                else if(room.area==17505) target={0,1.f,-2.2f};
                 else if(room.area==17515) {
                     auto other=room.objects.back().pos;
                     target={(player.pos.x+other.x)/2,1.05f,(player.pos.z+other.z)/2};
@@ -349,7 +410,7 @@ struct FieldCamera {
                 else target.y+=.9f;
                 float dx=target.x-m.pos.x,dz=target.z-m.pos.z;
                 return {m.pos,std::atan2(dx,-dz),std::atan2(target.y-m.pos.y,std::hypot(dx,dz)),
-                        room.area==17505?330.f:room.area==17515?320.f:room.area==17939?440.f:room.area==17941?365.f:700.f,.1f};
+                        room.area==18855?float(page->camera.angle):room.area==17613?420.f:room.area==17611?(page->camera.angle==12?360.f:465.f):room.area==17673?383.f:room.area==17701?(page->camera.marker==48?310.f:572.f):room.area==17671?(page->camera.marker==4758?287.f:840.f):room.area==6?610.f:room.area==17535?(page->camera.angle==228?620.f:355.f):room.area==17531?600.f:room.area==17607?345.f:room.area==17569?480.f:room.area==17505?330.f:room.area==17515?320.f:room.area==17939?440.f:room.area==17941?365.f:700.f,.1f};
             }
         }
         if (page && page->camera.mode == 1 && (page->camera.angle == 20 || page->camera.angle==284)) {
@@ -406,7 +467,7 @@ struct Vanguard {
     using Texture = std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)>;
     SDL_Renderer* r;
     Bytes overlay;
-    std::array<SDL_Texture*,80> slots{};
+    std::array<SDL_Texture*,85> slots{};
     std::vector<Texture> textures;
     int16_t half(size_t p) const {
         return int16_t(overlay.at(p) | (unsigned(overlay.at(p+1)) << 8));
@@ -423,16 +484,21 @@ struct Vanguard {
         };
         upload(0, read_picture(load_asset(archive,mods,0x1ea).bytes,true));
         upload(1,read_picture(load_asset(archive,mods,492).bytes,true));
+        upload(80,read_picture(load_asset(archive,mods,491).bytes,true));
+        upload(84,read_picture(load_asset(archive,mods,497).bytes,true));
+        upload(83,read_picture(load_asset(archive,mods,494).bytes,true));
+        upload(82,read_picture(load_asset(archive,mods,493).bytes,true));
+        upload(81,read_picture(load_asset(archive,mods,498).bytes,true));
         auto win = load_asset(archive,mods,0x2a2);
         for (unsigned i : {1u,2u,3u,4u,5u,6u}) upload(half(0x5c7ff8-0x516a80+i*4),read_merged_picture(win.bytes,i));
         auto effects=load_asset(archive,mods,0x3d6);
         for(unsigned i=2;i<=5;++i) upload(50+i,read_merged_picture(effects.bytes,i));
     }
 #include "battle_hud.inl"
-    void draw(SDL_Texture* font, const std::string& pilot, Combatant player,bool partner=false) {
+    void draw(SDL_Texture* font, const std::string& pilot, Combatant player,int partner=0) {
         if(!partner) rear();
         auto rect = [partner](float x,float y,float w,float h) {
-            return SDL_FRect{inset+(5+x+(partner?169:0))*1.25f,(336+y)*(480.f/448),w*1.25f,h*(480.f/448)};
+            return SDL_FRect{inset+(5+x+(partner*166))*1.25f,(336+y)*(480.f/448),w*1.25f,h*(480.f/448)};
         };
         constexpr size_t base = 0x516a80;
         for (int i : {1,2,3,4,5,6,7,10,11,12}) {
@@ -451,7 +517,7 @@ struct Vanguard {
             size_t p = 0x5c9038 - base + 16*index;
             int uv = digit < 0 ? half(p+4) : 17+digit;
             size_t tex = 0x5c8cc8 - base + 10*uv;
-            auto* t = slots.at(partner && half(tex)==0?1:half(tex));
+            auto* t = slots.at(partner && half(tex)==0?(partner==2?(player.id==7?84:player.id==4?83:player.id==3?82:player.id==1?80:81):1):half(tex));
             if (!t) throw std::runtime_error("Missing vanguard sprite");
             SDL_FRect src{float(half(tex+2)),float(half(tex+4)),float(half(tex+6)),float(half(tex+8))};
             auto dst = rect(half(p+6)+dx,half(p+8),src.w,src.h);
@@ -517,9 +583,10 @@ struct Viewport {
     unsigned opening{};
     float lidTime{};
     std::unique_ptr<Room> arena;
+    int arenaGeneration{};
     std::unique_ptr<Cinema> soldier, pilotSeat;
     std::unique_ptr<Cinema> tristan,fritz,radio;
-    int radioActor{};
+    int radioActor{},radioMotion{},radioPreset{};
     float radioFrame{};
     std::unique_ptr<Cinema> staged;
     std::vector<HudTexture> titleLayers;
@@ -641,16 +708,26 @@ struct Viewport {
         }
         bool combat = page && page->inBattle;
         bool storySeat=page && (page->messageId==31 || (page->messageId>=47 && page->messageId<=54));
-        bool call=page && !film && ((moonArk(fieldRoom.area) && page->messageId>=155 && page->messageId<=170) || (fieldRoom.area==4 && ((page->messageId>=58 && page->messageId<=67) || (page->messageId>=92 && page->messageId<=103) || (page->messageId>=118 && page->messageId<=122) || (page->messageId>=125 && page->messageId<=139))));
+        bool scriptedCall=page && ((page->messageId>=832 && page->messageId<=905 && page->messageId!=855 && page->messageId!=876) || (page->messageId>=827 && page->messageId<=831) || (page->messageId>=710 && page->messageId<=724) || (page->messageId>=780 && page->messageId<=793) || (page->messageId>=798 && page->messageId<=810) || (page->messageId>=726 && page->messageId<=778 && page->messageId!=755) || (page->messageId>=634 && page->messageId<=660) || (fieldRoom.area==4 && ((page->messageId>=295 && page->messageId<=320) ||
+            (page->messageId>=446 && page->messageId<=453) || page->messageId==323 || page->messageId==324 || (page->messageId>=395 && page->messageId<=412 && page->messageId!=409))) ||
+            (fieldRoom.area==18197 && page->messageId>=325 && page->messageId<=333) ||
+            (dn10(fieldRoom.area) && ((page->messageId>=599 && page->messageId<=602) ||
+             (page->messageId>=607 && page->messageId<=633 && page->messageId!=626))) ||
+            (dn23(fieldRoom.area) && page->messageId>=545 && page->messageId<=596) ||
+            (pirateBase(fieldRoom.area) && page->messageId>=454 && page->messageId<=515 && (page->messageId<=495 || page->messageId>=501)) ||
+            (fieldRoom.area==18199 && page->messageId>=334 && page->messageId<=348));
+        bool call=page && !film && (scriptedCall || (fortVerde(fieldRoom.area) && page->messageId==244) || (moonArk(fieldRoom.area) && page->messageId>=155 && page->messageId<=170) || (fieldRoom.area==4 && ((page->messageId>=58 && page->messageId<=67) || (page->messageId>=92 && page->messageId<=103) || (page->messageId>=118 && page->messageId<=122) || (page->messageId>=125 && page->messageId<=139))));
         if(call) {
             int id=page->messageId;
-            int actor=id>=163?(id%2?1:39):id==161?3:id>=155?(id==155 || id==157?3:1):id>=125?(id==126 || id==130 || id==132?3:id==129 || id==135 || id==137 || id==139?47:1):
+            int actor=scriptedCall?page->actor:id==244?3:id>=163?(id%2?1:39):id==161?3:id>=155?(id==155 || id==157?3:1):id>=125?(id==126 || id==130 || id==132?3:id==129 || id==135 || id==137 || id==139?47:1):
                       id>=100?(id==100 || id==102 || id==119 || id==121?3:1):id>=92?(id==93 || id==94 || id==96 || id==99?3:1):
                       id==58?1:(id&1) && id!=67?3:12;
-            if(!radio || radioActor!=actor) {
-                radioActor=actor;
-                radio=std::make_unique<Cinema>(archive,mods,actor==1?9:actor==3?11:actor==47?21:actor==39?8:16,
-                    actor==1?18:actor==3?9:actor==39?22:0,actor==1?5852:actor==3?6024:actor==47?9550:actor==39?8948:6803);
+            int preset=scriptedCall?page->camera.angle:actor==1?18:actor==3?9:actor==39?22:0;
+            int motion=scriptedCall?page->stage.motion:actor==1?5852:actor==3?6024:actor==47?9550:actor==39?8948:6803;
+            if(!radio || radioActor!=actor || radioMotion!=motion || radioPreset!=preset) {
+                radioActor=actor; radioMotion=motion; radioPreset=preset;
+                radio=std::make_unique<Cinema>(archive,mods,actor==25?40:actor==8?39:actor==44?37:actor==4?36:actor==5?35:actor==43?33:actor==9?31:actor==59?30:actor==2?29:actor==1?9:actor==3?11:actor==47?21:actor==39?8:16,
+                    preset,motion);
                 radioFrame=0;
             }
             radio->sample(radioFrame);
@@ -710,7 +787,11 @@ struct Viewport {
         }
         auto* menu=combat?(page->menu?page->menu:page->dialogueArena):nullptr;
         bool wild=menu && menu->setup.terrain;
-        if (combat && !arena) arena = std::make_unique<Room>(load_first_arena(archive,mods,wild?&menu->setup:nullptr));
+        if (combat && !arena) {
+            arena = std::make_unique<Room>(load_first_arena(archive,mods,wild?&menu->setup:nullptr));
+            // Consecutive encounters on the same map can have entirely different rig layouts.
+            arena->worldCell=++arenaGeneration;
+        }
         int marker=page && !film && !combat?page->stage.marker:0;
         if(marker && (!staged || staged->room.area!=0x40000u+marker))
             staged=std::make_unique<Cinema>(archive,mods,fieldRoom,marker);
@@ -724,8 +805,9 @@ struct Viewport {
         float phase=hit?menu->actionTime:0.f;
         bool closeRange=hit && hit->melee();
         bool paired=wild && menu->setup.paired();
-        bool partnerFocus=paired && (hit?(hit->target==1 || (!hit->healing() && hit->actor==1)):menu->actor==1);
-        Point gm=partnerFocus?room.stage.partner:room.stage.ally, foe=wild?room.stage.positions.at(menu->focus()):room.stage.enemy;
+        bool third=wild && menu->setup.recruited();
+        int allyFocus=wild?(hit?(hit->target<6?hit->target:hit->actor):menu->actor):0;
+        Point gm=allyFocus==2?room.stage.third:allyFocus==1?room.stage.partner:room.stage.ally, foe=wild?room.stage.positions.at(menu->focus()):room.stage.enemy;
         if (closeRange) {
             // Move to the 15-unit contact distance and stay there for the counter.
             float dx=foe.x-gm.x,dz=foe.z-gm.z;
@@ -761,6 +843,10 @@ struct Viewport {
                 anchor=XMMatrixTranslation(pos.x,pos.y,pos.z);
                 activeClip=&e.clip;
                 time=std::fmod(effectTime,e.clip.duration+1.f/30.f);
+                if(e.doorFlag) {
+                    anchor=XMMatrixRotationX(-XM_PIDIV2)*anchor;
+                    time=room.movingDoor==e.doorFlag?room.doorTime:0.f;
+                }
                 if(e.object>=0) {
                     auto& obj=room.objects.at(e.object);
                     if(obj.chest()) {
@@ -786,11 +872,11 @@ struct Viewport {
                         if(t<.35f) anchor=XMMatrixRotationX(-.14f*std::sin(t*9))*anchor;
                     }
                 }
-            } else if (combat && (i==0 || i==room.stage.secondRig || (paired && i==room.stage.partnerRig))) {
+            } else if (combat && (i==0 || i==room.stage.secondRig || (paired && i==room.stage.partnerRig) || (third && i==room.stage.thirdRig))) {
                 bool enemy=i==room.stage.secondRig;
-                bool partner=paired && i==room.stage.partnerRig;
-                bool active=enemy || partner==partnerFocus;
-                auto pos=enemy?foe:active?gm:partner?room.stage.partner:room.stage.ally;
+                int partner=third && i==room.stage.thirdRig?2:int(paired && i==room.stage.partnerRig);
+                bool active=enemy || partner==allyFocus;
+                auto pos=enemy?foe:active?gm:partner==2?room.stage.third:partner?room.stage.partner:room.stage.ally;
                 float facing=wild?std::atan2(foe.x-pos.x,foe.z-pos.z):enemy?0.f:XM_PI;
                 activeClip=&baseClip;
                 time=battleTime;
@@ -826,7 +912,7 @@ struct Viewport {
                     }
                     std::cout<<"\n";
                 }
-                if(paired && !menu->allyShown(partner).hp && !(hit && active && !hit->hp && hit->target<6))
+                if(!enemy && (paired || third) && !menu->allyShown(partner).hp && !(hit && active && !hit->hp && hit->target<6))
                     pos.y=-1000;
                 anchor=XMMatrixRotationY(facing)*XMMatrixTranslation(pos.x,pos.y,pos.z);
             }
@@ -1054,8 +1140,20 @@ struct Viewport {
         if (combat) {
             auto c = room.stage.filter;
             check(SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_ADD));
-            check(SDL_SetRenderDrawColor(r,c[0],c[1],c[2],c[3]));
-            check(SDL_RenderFillRect(r,nullptr));
+            auto bottom=room.stage.filterBottom;
+            if(c==bottom) {
+                check(SDL_SetRenderDrawColor(r,c[0],c[1],c[2],c[3]));
+                check(SDL_RenderFillRect(r,nullptr));
+            } else {
+                // The LFD corners cover the logical field, independent of window resolution.
+                auto vertex=[](float x,float y,const auto& tint) {
+                    return SDL_Vertex{{x,y},{tint[0]/255.f,tint[1]/255.f,tint[2]/255.f,tint[3]/255.f},{0,0}};
+                };
+                SDL_Vertex corners[]{vertex(0,0,c),vertex(fieldWidth,0,c),
+                                     vertex(fieldWidth,480,bottom),vertex(0,480,bottom)};
+                const int indices[]{0,1,2,0,2,3};
+                check(SDL_RenderGeometry(r,nullptr,corners,4,indices,6));
+            }
             check(SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_BLEND));
             if (!hud) hud = std::make_unique<Vanguard>(r,archive,mods);
             auto shown=menu?menu->setup.player:page->player;
@@ -1070,9 +1168,10 @@ struct Viewport {
             }
             if(!menu || !menu->won()) {
                 hud->draw(font,pilot,shown);
-                if(paired) hud->draw(font,"Fritz",menu->allyShown(1),true);
+                if(paired) hud->draw(font,"Fritz",menu->allyShown(1),1);
+                if(third) hud->draw(font,menu->setup.thirdName(),menu->allyShown(2),2);
             }
-        } else if (!page && !film && (room.area<=4 || room.area==7 || moonArk(room.area))) {
+        } else if (!page && !film && (room.area<=4 || room.area==7 || storyDungeon(room.area))) {
             if (!fieldHud) fieldHud=std::make_unique<FieldHud>(r,archive,mods);
             fieldHud->draw(room,player,dt);
         }
@@ -1121,7 +1220,7 @@ struct Viewport {
                 for (size_t j = 0; j < line.size(); ++j) {
                     bool color = (!page->choices.empty() && i==page->choices.at(page->selection)) ||
                                  (i < page->yellow.size() && page->yellow[i][j]);
-                    check(SDL_SetTextureColorMod(font, 255, 255, color ? 0 : 255));
+                    check(SDL_SetTextureColorMod(font, color && page->cyan?0:255, 255, color && !page->cyan?0:255));
                     draw_font_g22(r, font, {left+22+float(j)*cell, y, cell, 23.5f}, std::string_view(line).substr(j,1));
                 }
                 y += 25.5f;
@@ -1152,7 +1251,8 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     auto cellAt=[](float x,float z) {
         return std::clamp(int(x/600),0,13)+14*std::clamp(int(z/600),0,7);
     };
-    Room room = entry.area==4?load_overworld(archive,mods,cellAt(resume->x,resume->z)):load_room(archive, mods, entry,resume && resume->story.stage>=(moonArk(entry.area)?17:4));
+    Room room = entry.area==4?load_overworld(archive,mods,cellAt(resume->x,resume->z)):load_room(archive, mods, entry,resume && contactCleared(entry.area,resume->story.stage),resume?resume->story.verdeWins:0,resume && dn13(entry.area)?resume->story.siegeWins:resume && pirateBase(entry.area) && resume->story.stage>=52?128u:0u,resume?resume->story.stage:0);
+    if(resume && dn23(room.area)) room.system02Flags=resume->story.system02;
     if(entry.area==4) {
         Controls controls{};
         room.start={resume->x,resume->y,resume->z};
@@ -1211,7 +1311,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     };
     auto playCard=[&](int id) {
         Bytes source;
-        if(id>=123) source=load_asset(archive,mods,id==193?25631:25579).bytes;
+        if(id>=123) source=load_asset(archive,mods,id==906 || id==926?25507:id==358?25587:id==193?25631:25579).bytes;
         auto card=script.card(id,source.empty()?nullptr:&source,pilot);
         if(smoke && id==193) {
             if(card.lines.size()!=4 || !card.lines[2].text.starts_with(pilot)) throw std::runtime_error("Rescue card");
@@ -1235,6 +1335,9 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 y+=48;
             }
             check(SDL_SetTextureColorMod(font,255,255,255));
+            if(shots && id==906) view.capture="hal-rescue-victory.bmp";
+            if(shots && id==926) view.capture="hal-rescue-departure.bmp";
+            if(shots && id==358) view.capture="hal-card.bmp";
             if(shots && id==193) view.capture="rescue-card.bmp";
             view.present(r);
             if (!smoke) {
@@ -1245,15 +1348,15 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         return true;
     };
     auto playScene = [&](int i) {
-        Cinema scene(archive,mods,i>=15?i+7:i>=11?i+6:i>=8?i+5:i);
+        Cinema scene(archive,mods,i>=25?i+16:i==24?38:i==23?34:i==22?32:i>=15?i+7:i>=11?i+6:i>=8?i+5:i);
         Bytes townText;
-        if(i>=8) townText=load_asset(archive,mods,i>=17?25631:i>=15?25475:i>=11?25579:25631).bytes;
+        if(i>=8) townText=load_asset(archive,mods,i>=25?25523:i==24?25479:i==23?25563:i==22?25487:i>=20?25507:i>=17?25631:i>=15?25475:i>=11?25579:25631).bytes;
         std::vector<Page> lines;
         for (auto cue:scene.cues) {
             if (cue.start>=cue.end || cue.end>scene.frames) throw std::runtime_error("Invalid scene timing");
             if(i>=8) {
                 auto text=DungeonEvents::townMessage(townText,cue.id,pilot);
-                if(text.size()!=1 || cue.id!=(i==19?203:i==18?186:i==17?183:i==16?162:i==15?159:i==14?127:i==13?114:i==9?75:80)+int(lines.size()))
+                if(text.size()!=1 || cue.id!=(i==22?483:i==21?252:i==20?248:i==19?203:i==18?186:i==17?183:i==16?162:i==15?159:i==14?127:i==13?114:i==9?75:80)+int(lines.size()))
                     throw std::runtime_error("Unexpected workshop subtitle");
                 lines.push_back(std::move(text.front()));
                 continue;
@@ -1270,6 +1373,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         for(auto& cue:scene.sounds) sound::preload(cue.id);
         size_t soundIndex=0;
         int drawn=0;
+        std::string rescueName;
         std::string name="scene"+std::to_string(i)+".bmp";
         Uint64 start=0;
         SDL_AudioSpec input{};
@@ -1303,6 +1407,19 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     for (auto& row:local.m) for (int k=0;k<3;++k) std::cout<<' '<<row[k];
                     std::cout<<std::endl;
                 }
+                if(shots && i==20 && t==381) view.capture="verde-threat.bmp";
+                bool rescueFrame=((i==25 || i==26) && (t==100 || t==220)) || (i==27 && (t==130 || t==440 || t==740));
+                if(shots && rescueFrame) {
+                    rescueName="hal-rescue-"+std::to_string(i)+"-"+std::to_string(t)+".bmp";
+                    view.capture=rescueName.c_str();
+                }
+                if(shots && i==24 && t==340) view.capture="xamel-approach.bmp";
+                if(shots && i==24 && t==900) view.capture="xamel-reveal.bmp";
+                if(shots && i==23 && t==785) view.capture="system02-reveal.bmp";
+                if(shots && i==23 && t==640) view.capture="system02-awake.bmp";
+                if(shots && i==22 && t==360) view.capture="zock-descent.bmp";
+                if(shots && i==22 && t==760) view.capture="zock-call.bmp";
+                if(shots && i==21 && t==645) view.capture="verde-arrival.bmp";
                 if(shots && i==19 && t==546) view.capture="aeon-wakes.bmp";
                 if(shots && i==18 && t==15) view.capture="rescue-arrival.bmp";
                 if(shots && i==18 && t==896) view.capture="rescue-departure.bmp";
@@ -1312,7 +1429,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     if(shots) view.capture="intro-logo.bmp";
                 } else if (t==(i>=5?scene.frames/2:i==4?306:i==1 || i==2?600:390)) {
                     if (shots) view.capture=name.c_str();
-                } else if (!fullIntro && !first && t!=0 && t!=scene.frames-1) { ++t; continue; }
+                } else if (!fullIntro && !first && !rescueFrame && !(i==24 && (t==340 || t==900)) && !(i==22 && t==360) && !(i==23 && (t==640 || t==785)) && t!=0 && t!=scene.frames-1) { ++t; continue; }
             }
             view.render(r,room,player,pilot,frame,nullptr,subtitle,0,&scene);
             ++drawn;
@@ -1361,7 +1478,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     WorldEncounters encounters;
     auto enterWorld=[&](unsigned gate=3523) {
         encounters={};
-        auto next=load_overworld(archive,mods,gate==3537?28:(gate==3534 || gate==3500)?15:14,gate);
+        auto next=load_overworld(archive,mods,(gate==3512 || gate==3513)?29:gate==3501?43:gate==3529?16:gate==3503?31:gate==3535?30:gate==3536?16:gate==3537?28:(gate==3534 || gate==3500 || gate==3510 || gate==3511)?15:14,gate);
         Player landing(next);
         room=std::move(next);
         player=std::move(landing);
@@ -1374,41 +1491,263 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     };
     // scriptwa gate 3546 and scripttm entry waits. Keep controls locked
     // during messages, but continue rendering and servicing window events.
+    auto worldScript=load_asset(archive,mods,17133).bytes;
+    const float angeliaRadius=float(DungeonEvents::angeliaRadius(worldScript));
     int requestedChoice=0,answer=-1;
     auto storyTalk=[&](unsigned file,int first,int last,BattleMenu* aftermath=nullptr) {
         auto text=load_asset(archive,mods,file);
         auto oldPos=player.pos;
+        auto oldCount=room.objects.size();
         auto oldFacing=player.facing;
         bool natalie=file==25579 && first==104;
-        bool ox=first==140 || (first>=229 && first<=240);
+        bool ox=first==140 || first==281 || (first>=229 && first<=240);
         bool bedroom=first==204;
-        bool staged=(file==25631 && !aftermath) || natalie || ox;
+        Bytes pirateScript,systemScript;
+        std::string keyName;
+        if(file==25523 && first>=832) systemScript=load_asset(archive,mods,first==896?17242:first==902?17243:first==879?17195:17147).bytes;
+        if(file==25479) systemScript=load_asset(archive,mods,first==798?17187:17136).bytes;
+        if(file==25511) systemScript=load_asset(archive,mods,17144).bytes;
+        if(file==25563) systemScript=load_asset(archive,mods,17157).bytes;
+        if(first==4751 || first==4752) {
+            auto data=load_asset(archive,mods,14);
+            auto offset=uint32_t(data.bytes.at(20)) | uint32_t(data.bytes.at(21))<<8 |
+                        uint32_t(data.bytes.at(22))<<16 | uint32_t(data.bytes.at(23))<<24;
+            for(unsigned j=0;j<30 && data.bytes.at(offset+40*936+j);++j)
+                keyName+=char(data.bytes.at(offset+40*936+j));
+        }
+        if(file==25487) pirateScript=load_asset(archive,mods,first>=501?17189:17138).bytes;
+        bool supplies=file==25587 && first==523;
+        bool office=supplies || (file==25587 && first==353);
+        bool portEntry=file==25583 && first==413;
+        bool townEntry=file==25587 && first==349;
+        bool desertEntry=file==25595 && first==661;
+        bool sideTalk=file==25595 && first==700;
+        bool elder=file==25595 && first==679;
+        bool olivia=file==25595 && first==666;
+        bool staged=portEntry || office || townEntry || (file==25631 && !aftermath) || natalie || ox;
         auto cell=room.worldCell;
+        if(olivia) {
+            auto position=[&](unsigned id) {
+                for(auto m:room.markers) if(m.id==id) return m.pos;
+                throw std::runtime_error("Missing Olivia marker");
+            };
+            player.pos=position(4755);
+            player.motion=0;
+            FieldObject guest{};
+            guest.id=19;
+            guest.modelFile=19803;
+            guest.idleFile=22185;
+            guest.pos=position(4754);
+            guest.yaw=std::atan2(player.pos.x-guest.pos.x,player.pos.z-guest.pos.z);
+            player.facing=std::atan2(guest.pos.x-player.pos.x,guest.pos.z-player.pos.z);
+            room.objects.push_back(guest);
+        }
+        if(desertEntry) {
+            // Scripttd member 1, arrival walk destinations 4761,4759,4760,4758.
+            auto position=[&](unsigned id) {
+                for(auto m:room.markers) if(m.id==id) return m.pos;
+                throw std::runtime_error("Missing El Dar Samnia marker");
+            };
+            player.pos=position(4761);
+            player.facing=std::atan2(position(4758).x-player.pos.x,position(4758).z-player.pos.z);
+            for(unsigned actor=2;actor<=4;++actor) {
+                FieldObject guest{};
+                guest.id=actor;
+                guest.modelFile=19785+actor;
+                guest.idleFile=20802+84*(actor-2);
+                guest.pos=position(actor==2?4759:actor==3?4760:4758);
+                guest.yaw=std::atan2(player.pos.x-guest.pos.x,player.pos.z-guest.pos.z);
+                room.objects.push_back(guest);
+            }
+            view.staged.reset();
+        }
         if(staged) {
             auto marker=[&](unsigned id) {
                 for(auto m:room.markers) if(m.id==id) return m;
                 throw std::runtime_error("Missing workshop marker");
             };
-            auto hero=marker(bedroom?4754:ox?4755:natalie || first==68?4753:4756),friendPos=marker(bedroom?4755:ox?4756:natalie?4755:first==68?4754:4757);
+            auto hero=marker(portEntry?4759:office?4755:townEntry?4758:bedroom?4754:ox?4755:natalie || first==68?4753:4756),friendPos=marker(portEntry?4757:office?9:townEntry?4766:bedroom?4755:ox?4756:natalie?4755:first==68?4754:4757);
             player.pos=hero.pos; player.facing=hero.yaw;
             FieldObject guest{};
-            guest.id=natalie?51:3; guest.modelFile=natalie?19833:19788; guest.idleFile=natalie?24666:first==68?20906:20886;
+            guest.id=natalie?51:3; guest.modelFile=natalie?19833:19788; guest.idleFile=portEntry?20920:townEntry?20917:natalie?24666:first==68?20906:20886;
             guest.pos=friendPos.pos; guest.yaw=friendPos.yaw;
-            room.objects.push_back(guest);
-            if(bedroom) {
-                auto bed=marker(4753);
+            if(office) {
+                if(room.objects.size()!=1 || room.objects.front().id!=9) throw std::runtime_error("Missing Hal");
+                room.objects.front().idleFile=21399;
+                player.motion=0;
+            } else {
+                if(townEntry) guest.yaw=std::atan2(hero.pos.x-guest.pos.x,hero.pos.z-guest.pos.z);
+                room.objects.push_back(guest);
+            }
+            if(bedroom || townEntry || portEntry) {
+                auto bed=marker(portEntry?4758:townEntry?4767:4753);
                 FieldObject aeon{};
-                aeon.id=2; aeon.modelFile=19787; aeon.idleFile=20807;
-                aeon.pos=bed.pos; aeon.yaw=bed.yaw;
+                aeon.id=2; aeon.modelFile=19787; aeon.idleFile=(portEntry || townEntry)?20802:20807;
+                aeon.pos=bed.pos; aeon.yaw=townEntry?std::atan2(hero.pos.x-bed.pos.x,hero.pos.z-bed.pos.z):bed.yaw;
                 room.objects.push_back(aeon);
             }
             room.worldCell=first;
             view.staged.reset();
         }
         for(int id=first;id<=last && !quit;++id) {
-            auto pages=DungeonEvents::townMessage(text.bytes,id,pilot);
+            if(id>=931 && id<=944) {
+                if(id==940) room.objects.back().idleFile=21090;
+                if(id==942) room.objects.back().idleFile=21078;
+                room.worldCell=id;
+                view.staged.reset();
+            }
+            if(id>=907 && id<=930) {
+                for(auto& actor:room.objects) {
+                    if(id==917 && actor.id==4) actor.idleFile=21004;
+                    if(id==918 && actor.id==3) actor.idleFile=20910;
+                    if(id==921 && actor.id==8) actor.idleFile=21323;
+                    if(id==925 && actor.id==25) actor.idleFile=22667;
+                }
+                room.worldCell=id;
+                view.staged.reset();
+            }
+            // GPU room uploads are keyed by area and worldCell, including the guest cast.
+            if(sideTalk) {
+                auto& aeon=room.objects.at(room.objects.size()-2);
+                auto& tremmie=room.objects.back();
+                auto face=[](Point a,Point b){return std::atan2(b.x-a.x,b.z-a.z);};
+                player.facing=face(player.pos,id==703 || id==704 || id==705?tremmie.pos:aeon.pos);
+                if(id>=701 && id<703) player.facing=face(player.pos,tremmie.pos);
+                if(id>=703 && id<708) player.facing=face(player.pos,aeon.pos);
+                if(id>=704) aeon.yaw=face(aeon.pos,player.pos);
+                room.worldCell=id;
+                view.staged.reset();
+            }
+            if(elder) {
+                auto guest=std::find_if(room.objects.begin(),room.objects.end(),[](auto& o){return o.id==48;});
+                if(guest==room.objects.end()) throw std::runtime_error("Missing Elder");
+                guest->modelFile=19830;
+                guest->idleFile=id<681?24419:id<683?24454:id<685?24447:id<687?24451:id<689?24447:
+                    id<691?24449:id<693?24454:id<695?24449:id==695?24451:id<699?24447:24454;
+                guest->yaw=std::atan2(player.pos.x-guest->pos.x,player.pos.z-guest->pos.z);
+                player.facing=std::atan2(guest->pos.x-player.pos.x,guest->pos.z-player.pos.z);
+            }
+            if(desertEntry || olivia || elder) {
+                room.worldCell=id;
+                view.staged.reset();
+            }
+            if(desertEntry && id>=662) {
+                auto& aeon=room.objects.at(oldCount);
+                auto& tremmie=room.objects.at(oldCount+2);
+                if(id==662) tremmie.yaw=std::atan2(aeon.pos.x-tremmie.pos.x,aeon.pos.z-tremmie.pos.z);
+                if(id==663) aeon.yaw=std::atan2(tremmie.pos.x-aeon.pos.x,tremmie.pos.z-aeon.pos.z);
+                if(id==664) tremmie.idleFile=21000;
+                if(id==665) {
+                    room.objects.pop_back();
+                    room.objects.erase(room.objects.begin()+oldCount);
+                }
+                view.staged.reset();
+            }
+            if(office && id==358) {
+                if(!playCard(358)) return;
+                continue;
+            }
+            if(supplies) {
+                if(id==536) sound::music(70);
+                if(id==538) sound::music(0);
+                if(id==525 || id==527 || id==530 || id==542) {
+                    room.objects.front().idleFile=id==527?21407:id==530?21426:21429;
+                }
+                if(id==523 || id==524 || id==525 || id==527 || id==530 || id==531 || id==532 || id==540 || id==542) {
+                    room.worldCell=id;
+                    view.staged.reset();
+                }
+            }
+            if(office && id==365) sound::music(55);
+            if(office && (id==361 || id==362 || id==366 || id==372)) {
+                room.worldCell=id;
+                view.staged.reset();
+            }
+            if(file==25523 && id==855) sound::music(71);
+            if(file==25523 && id==856) sound::music(63);
+            if(file==25479 && id==737) sound::music(50);
+            if(file==25479 && id==744) sound::music(49);
+            if(file==25511) {
+                if(id==609 || id==627 || id==633) sound::music(62);
+                if(id==626) sound::music(71);
+                if(id==631) sound::music(56);
+            }
+            if(file==25563 && id==574) sound::music(0);
+            if(id==285) sound::music(72);
+            if(id==286) sound::music(45);
+            if(id==299) sound::music(57);
+            if(id==321) sound::music(71);
+            if(file==25583 && id>=426 && id<=444) {
+                auto aeon=std::find_if(room.objects.begin(),room.objects.end(),[](auto& obj){return obj.id==2;});
+                if(aeon==room.objects.end()) throw std::runtime_error("Missing Aeon");
+                if(id==427) aeon->yaw=-3.14159265f;
+                if(id==429 || id==433) aeon->idleFile=20846;
+                if(id==431 || id==436) aeon->idleFile=20819;
+                if(id==441) for(auto& mark:room.markers) if(mark.id==4760) {
+                    aeon->pos=mark.pos; aeon->yaw=mark.yaw;
+                }
+                if(id==426 || id==427 || id==428 || id==429 || id==430 || id==431 ||
+                   id==433 || id==435 || id==436 || id==441 || id==443) {
+                    room.worldCell=id;
+                    view.staged.reset();
+                }
+            }
+            if(portEntry) {
+                auto& fritz=room.objects[oldCount];
+                auto& aeon=room.objects[oldCount+1];
+                auto face=[](FieldObject& who,Point at) { who.yaw=std::atan2(at.x-who.pos.x,at.z-who.pos.z); };
+                if(id==413 || id==419) face(fritz,player.pos);
+                if(id==414) face(aeon,fritz.pos);
+                if(id==415) { face(fritz,aeon.pos); fritz.idleFile=20922; }
+                if(id==416) aeon.idleFile=20846;
+                if(id==417) fritz.idleFile=20912;
+                if(id==419) { face(aeon,player.pos); fritz.idleFile=20903; }
+                if(id!=418) { room.worldCell=id; view.staged.reset(); }
+            }
+            if(file==25583 && id>=421 && id<=425) {
+                constexpr unsigned poses[]={20453,20476,20461,20469,20453};
+                for(auto& actor:room.objects) if(actor.id==97) actor.idleFile=poses[id-421];
+                room.worldCell=id;
+                view.staged.reset();
+            }
+            if(townEntry && (id==351 || id==352)) {
+                if(id==351) room.objects[room.objects.size()-2].idleFile=20920;
+                else {
+                    room.objects.erase(room.objects.end()-2); // Fritz leaves before Aeon speaks.
+                    room.objects.back().idleFile=20846;
+                }
+                room.worldCell=id;
+                view.staged.reset();
+            }
+            auto pages=DungeonEvents::townMessage(text.bytes,id,pilot,keyName);
             if(pages.empty()) throw std::runtime_error("Missing story dialogue");
             for(auto& page:pages) {
+                if(id>=832 && id<=905) DungeonEvents::siegeCue(systemScript,page);
+                else if((id>=827 && id<=831) || (id>=780 && id<=793) || (id>=798 && id<=810) || (id>=710 && id<=724) || (id>=726 && id<=778 && id!=755)) DungeonEvents::miningCue(id<=724 || id>=827?worldScript:systemScript,page);
+                else if(id>=634 && id<=660) DungeonEvents::departureCue(id<=638?systemScript:worldScript,page);
+                else if(file==25511 && id!=598 && id!=626) DungeonEvents::tremmieCue(systemScript,page);
+                if(file==25563) DungeonEvents::system02Cue(systemScript,page);
+                if(id>=295 && id<=320) DungeonEvents::aeonCue(worldScript,page);
+                if((id>=446 && id<=453) || (file==25487 && id>=454 && id<=515)) DungeonEvents::pirateCue(id<=453?worldScript:pirateScript,page);
+                if(id>=395 && id<=405) DungeonEvents::marleyCue(worldScript,page);
+                if(id>=406 && id<=412 && id!=409) {
+                    page.actor=id<=407?3:1;
+                    page.camera.angle=id<=407?9:id==408?18:21;
+                    page.stage.motion=id==406?6024:id==407?6031:answer==0?5864:5852;
+                }
+                if(id>=323 && id<=333) {
+                    // scriptwa and scriptdm cockpit speakers, presets and seat motions.
+                    bool guard=id==325 || id==327 || id==329 || id==330 || id==332;
+                    page.actor=id<=324?3:guard?59:1;
+                    page.camera.angle=id<=324?0:guard?(id<330?18:22):(id<330?9:10);
+                    page.stage.motion=id<=324?6024:guard?10582:id==326?5876:id==328?5856:5852;
+                }
+                if(id>=334 && id<=348) {
+                    bool hal=id==334 || id==336 || id==338 || id==340 || id==342 || id==343 || id==345 || id==347;
+                    page.actor=hal?9:1;
+                    page.camera.angle=hal?(id==334?9:id<=338?16:10):(id==335?18:id==337?22:19);
+                    page.stage.motion=hal?6540:id==335?5856:id==337?5864:5868;
+                }
                 if(aftermath) {
                     page.inBattle=true;
                     page.dialogueArena=aftermath;
@@ -1428,17 +1767,36 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     for(auto& mark:room.markers) if(mark.id==4754) player.pos=mark.pos;
                     player.facing=std::atan2(room.objects.back().pos.x-player.pos.x,room.objects.back().pos.z-player.pos.z);
                 }
+                if(id>=907 && id<=925) page.camera={1,id<=910 || id>=921?4784:id<=912?4786:4787,id<=910 || id>=921?468:460,100,100};
+                if(id>=931 && id<=944) page.camera={1,4756,id<940?12:29,70,50};
+                if(id>=927 && id<=930) page.camera={1,4755,0,0,0};
                 if(staged) page.camera={1,bedroom?4757:ox?4758:natalie?(id>=112?4758:id==107 || id==108?4757:4756):first==68?4755:4758,12,85,0};
+                if(file==25583 && id>=426 && id<=444) {
+                    int preset=id==426?205:id==427?225:id<=432?228:id<=434?201:id<=438?228:id==439?192:205;
+                    page.camera={1,4759,preset,100,0};
+                }
+                if(sideTalk) page.camera={1,4755,0,0,0};
+                if(elder) page.camera=id>=684 && id<=691?CameraCue{1,48,50,70,70}:CameraCue{1,4755,36,90,200};
+                if(olivia) page.camera=id>=670 && id<=676?CameraCue{1,4758,84,90,-40}:CameraCue{1,4756,92,100,400};
+                if(desertEntry) page.camera={1,4757,92,70,70};
+                if(portEntry) page.camera={1,4760,36,100,110};
+                if(townEntry) page.camera.marker=4765;
+                if(office) {
+                    page.camera.marker=4756;
+                    page.camera.angle=supplies?(id<=528?21:id==529?6:id<=534?53:id==535?9:29):id<=355 || id==357 || id==361 || id==366?21:id==356 || id==368 || id==371?6:
+                        id<=360 || id==363 || id==364 || id==365 || id==374?1:id==362?7:id==367 || id==369?73:id<=373?53:29;
+                }
                 if(bedroom) {
                     // scripttm member 1, camera commands 1603 through 2209.
                     page.camera.marker=id<208?4757:id<212?4758:id<=214?4756:id<222?4757:id==222?4759:4758;
                     page.camera.offset=id==213?1:3;
                 }
-                if(shots && &page==&pages.front() && (id==58 || id==59 || id==60 || id==68 || id==69 || id==87 || id==94 || id==101 || id==104 || id==107 || id==112 || id==119 || id==129 || id==142 || id==155 || id==176 || id==182 || id==194 || id==201 || id==204 || id==208 || id==212 || id==213 || id==217 || id==219 || id==222 || id==227 || id==229 || id==238 || id==240)) view.capture=name.c_str();
+                if(shots && &page==&pages.front() && (id==58 || id==59 || id==60 || id==68 || id==69 || id==87 || id==94 || id==101 || id==104 || id==107 || id==112 || id==119 || id==129 || id==142 || id==155 || id==176 || id==182 || id==194 || id==201 || id==204 || id==208 || id==212 || id==213 || id==217 || id==219 || id==222 || id==227 || id==229 || id==238 || id==228 || id==240 || id==244 || id==245 || id==249 || id==256 || id==259 || id==262 || id==273 || id==279 || id==280 || id==281 || id==285 || id==294 || id==295 || id==299 || id==300 || id==301 || id==307 || id==318 || id==321 || id==322 || id==324 || id==325 || id==326 || id==330 || id==333 || id==334 || id==335 || id==336 || id==337 || id==339 || id==340 || id==349 || id==351 || id==352 || id==353 || id==356 || id==359 || id==367 || id==374 || id==376 || id==395 || id==398 || id==402 || id==404 || id==405 || id==407 || id==408 || id==409 || id==410 || id==411 || id==413 || id==415 || id==419 || id==421 || id==424 || id==425 || id==426 || id==427 || id==428 || id==433 || id==439 || id==440 || id==444 || id==445 || id==446 || id==448 || id==453 || id==454 || id==455 || id==456 || id==463 || id==465 || id==468 || id==478 || id==479 || id==485 || id==486 || id==496 || id==501 || id==515 || id==518 || id==523 || id==530 || id==535 || id==536 || id==537 || id==544 || id==545 || id==552 || id==553 || id==556 || id==557 || id==561 || id==573 || id==576 || id==587 || id==596 || id==4751 || id==4752 || id==4753 || id==4756 || id==598 || id==599 || id==602 || id==603 || id==607 || id==609 || id==626 || id==631 || id==633 || id==4749 || id==634 || id==635 || id==638 || id==639 || id==640 || id==647 || id==651 || id==656 || id==657 || id==660 || id==661 || id==664 || id==665 || id==666 || id==670 || id==673 || id==678 || id==679 || id==685 || id==697 || id==699 || id==700 || id==704 || id==709 || id==710 || id==715 || id==720 || id==724 || id==725 || id==726 || id==729 || id==731 || id==733 || id==734 || id==736 || id==737 || id==738 || id==739 || id==744 || id==749 || id==755 || id==756 || id==759 || id==765 || id==772 || id==778 || id==779 || id==780 || id==783 || id==784 || id==787 || id==793 || id==794 || id==798 || id==799 || id==804 || id==805 || id==806 || id==809 || id==810 || (id>=827 && id<=834) || id==841 || id==842 || id==853 || id==855 || id==856 || id==857 || id==858 || id==861 || id==862 || id==870 || id==875 || id==876 || id==877 || id==879 || id==883 || id==888 || id==890 || id==891 || id==895 || (id>=896 && id<=944) || id==1001)) view.capture=name.c_str();
                 if(!page.choices.empty() && smoke) {
                     if(page.choices.size()!=2) throw std::runtime_error("Ox choices");
                     if(requestedChoice) page.moveChoice(1);
-                    if(shots) view.capture=requestedChoice?"ox-refuse.bmp":"ox-accept.bmp";
+                    if(shots) view.capture=id==851?(requestedChoice?"rezner-refuse.bmp":"rezner-accept.bmp"):id==852?"rezner-reconsider.bmp":id==630?(requestedChoice?"tremmie-objection.bmp":"tremmie-accept.bmp"):id==406?(requestedChoice?"marley-radio.bmp":"marley-charge.bmp"):
+                        id==420?(requestedChoice?"constable-no.bmp":"constable-yes.bmp"):id==323?(requestedChoice?"eisengrad-no.bmp":"eisengrad-yes.bmp"):id==268?"hal-choice.bmp":requestedChoice?"ox-refuse.bmp":"ox-accept.bmp";
                 }
                 bool advance=false;
                 do {
@@ -1463,31 +1821,41 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 sound::play(0x13c);
             }
         }
+        if(desertEntry || olivia) {
+            room.worldCell=cell;
+            room.objects.resize(oldCount);
+            view.staged.reset();
+        }
         if(staged) {
             player.pos=oldPos; player.facing=oldFacing;
-            room.objects.pop_back();
-            if(bedroom) room.objects.pop_back();
+            if(office) {
+                room.objects.front().idleFile=21395;
+                sound::music(0);
+            }
+            room.objects.resize(oldCount);
             room.worldCell=cell;
             view.staged.reset();
         }
         std::cout<<"Story dialogue "<<first<<" "<<last<<std::endl;
     };
+    unsigned fixedContact=0,defenderId=0;
     BattleMenu roaming;
     BattleSetup initialTeam;
     uint32_t encounterSeed{};
     auto restartBattle=[&] {
         roaming={};
         roaming.setup=initialTeam;
-        roaming.actor=initialTeam.player.hp?0:1;
+        roaming.actor=initialTeam.nextActor(0);
         roaming.seed=encounterSeed;
         roaming.target=4;
         roaming.cycle(1);
     };
-    auto startBattle=[&](const WorldEncounters& roll,unsigned attr) {
+    bool guardianBattle=false,verdeBoss=false;
+    auto startBattle=[&](const WorldEncounters& roll,unsigned attr,bool directArena=false) {
         constexpr unsigned terrain[]{0,1,2,3,4,5,6,7,1,2,5,6};
         std::array<unsigned,5> roster;
         std::copy(roll.members.begin(),roll.members.end(),roster.begin());
-        initialTeam=firstBattle(script.gameData(),{},roster,script.durability,attr==41?41:terrain[attr>=12?attr-4:attr],&script.story);
+        initialTeam=firstBattle(script.gameData(),{},roster,script.durability,directArena?attr:attr==41?41:attr>=12?attr-4:terrain[attr],&script.story);
         initialTeam.player.hp=std::min(int(script.story.hp),initialTeam.playerMax);
         initialTeam.balance=script.story.credits;
         initialTeam.stock={view.inventory.items[852],view.inventory.items[858]};
@@ -1502,7 +1870,114 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         sound::hover(false);
         sound::play(0x105);
     };
+    auto startVerdeBoss=[&] {
+        if(smoke) {
+            // Exercise the same fully cleared courtyard that the previous E/F saves can contain.
+            std::string status;
+            auto cleared=checkpoint();
+            if(!slot.write(cleared) || slot.read(status)!=cleared) throw std::runtime_error("Courtyard reload");
+            script.restoreStory(slot.read(status)->story);
+        }
+        WorldEncounters fixed;
+        unsigned arena{};
+        fixed.members=script.recruitHal(load_asset(archive,mods,17143).bytes,
+                                         load_asset(archive,mods,18176).bytes,arena);
+        verdeBoss=true;
+        startBattle(fixed,arena,true);
+        script.verdeIntro(roaming,pilot);
+    };
+    // The movement limit is a radial check, not a HIT face. Reject the complete
+    // movement before dispatching event 4743, as in func_00526A58 and func_005272D0.
+    auto moveField=[&](uint16_t buttons,float dt) {
+        auto before=player.pos;
+        auto terrain=player.terrain;
+        player.move(buttons,dt);
+        if(room.area!=4 || script.story.stage!=29) return false;
+        float dx=player.pos.x-room.angeliaCenter.x,dz=player.pos.z-room.angeliaCenter.z;
+        if(dx*dx+dz*dz<=angeliaRadius*angeliaRadius) return false;
+        player.pos=before;
+        player.terrain=terrain;
+        player.distanceMoved=0;
+        player.motion=0;
+        sound::hover(false);
+        storyTalk(25639,295,303);
+        if(!quit) storyTalk(25639,305,320); // No command references placeholder 304.
+        if(!quit) {
+            script.recruitAeon(worldScript);
+            camp.refresh();
+            storyTalk(25639,321,322);
+            sound::music(1);
+        }
+        return true;
+    };
+    auto halRescue=[&] {
+        sound::hover(false);
+        // Enter/Escape skips the current segment. Only a window close cancels the transfer.
+        playScene(25);
+        if(quit) return;
+        storyTalk(25523,896,901);
+        if(quit) return;
+        playScene(26);
+        if(quit) return;
+        storyTalk(25523,902,905);
+        if(quit) return;
+        playScene(27);
+        if(quit) return;
+        playCard(906);
+        if(quit) return;
+        auto mark=[&](unsigned id) {
+            for(auto m:room.markers) if(m.id==id) return m;
+            throw std::runtime_error("Missing rescue marker "+std::to_string(id));
+        };
+        auto guest=[&](unsigned actor,unsigned marker,unsigned idle) {
+            auto m=mark(marker);
+            FieldObject obj{};
+            obj.id=actor; obj.pos=m.pos; obj.yaw=m.yaw;
+            obj.modelFile=actor==25?19809:19785+actor;
+            obj.idleFile=idle;
+            room.objects.push_back(obj);
+        };
+        sound::music(66);
+        room=farewell_room(archive,mods);
+        player.pos=mark(4776).pos;
+        player.facing=mark(4776).yaw;
+        player.motion=0;
+        guest(2,4777,20802);
+        guest(3,4778,20886);
+        guest(4,4779,20970);
+        guest(5,4780,21054);
+        guest(25,4781,22650);
+        guest(8,4782,21307);
+        guest(9,4783,21390);
+        storyTalk(25507,907,925);
+        if(quit) return;
+        script.departRezner(load_asset(archive,mods,17195).bytes);
+        camp.refresh();
+        sound::music(0);
+        playCard(926);
+        if(quit) return;
+        sound::music(69);
+        room=load_room(archive,mods,{17613,0},true);
+        room.start=mark(4753).pos;
+        room.yaw=mark(4753).yaw;
+        player=Player(room);
+        view.rig.fixed=true;
+        view.rig.arm=player.distance;
+        guest(3,4754,20898);
+        storyTalk(25588,927,930);
+        if(quit) return;
+        room.objects.pop_back();
+        room.worldCell=-1;
+        view.staged.reset();
+        script.wakeEisengrad(load_asset(archive,mods,17164).bytes);
+        active=player.trigger(room);
+        std::cout<<"Hal rescue "<<script.story.stage<<" "<<room.area<<" "<<script.story.thirdId()<<" "<<script.story.siegeWins<<std::endl;
+    };
     auto events = [&] {
+        if(script.story.stage==84) {
+            halRescue();
+            return true;
+        }
         if(room.area==4 && room.worldCell!=cellAt(player.pos.x,player.pos.z)) {
             auto next=load_overworld(archive,mods,cellAt(player.pos.x,player.pos.z));
             next.start=player.pos;
@@ -1518,6 +1993,340 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         if (id == active) return false;
         active = id;
         if (!id) return false;
+        if(room.area==17673 && id==1929 && !script.story.samniaSeen && script.story.stage>=65 && script.story.stage<=84) {
+            auto cell=room.worldCell;
+            for(auto m:room.markers) if(m.id==4755) player.pos=m.pos;
+            player.motion=0;
+            sound::music(44);
+            storyTalk(25595,700,709);
+            sound::music(0);
+            if(!quit) script.samniaConversation(load_asset(archive,mods,17165).bytes);
+            room.worldCell=cell;
+            room.contact={};
+            view.staged.reset();
+            active=player.trigger(room);
+            return true;
+        }
+        if(room.area==17701 && id==1928 && script.story.stage==65) {
+            auto oldObjects=room.objects;
+            auto cell=room.worldCell;
+            for(auto& m:room.markers) if(m.id==4754) player.pos=m.pos;
+            player.motion=0;
+            storyTalk(25595,679,699);
+            room.objects=std::move(oldObjects);
+            room.worldCell=cell;
+            view.staged.reset();
+            if(!quit) script.departureStage(load_asset(archive,mods,17165).bytes,67);
+            room.contact={};
+            active=player.trigger(room);
+            return true;
+        }
+        if(room.area==17535 && id==1918 && !script.story.dockSeen &&
+           (script.story.stage==41 || script.story.stage==44)) {
+            auto moveTo=[&](unsigned marker) {
+                for(auto& m:room.markers) if(m.id==marker) {
+                    player.pos=m.pos; player.facing=m.yaw; player.motion=0;
+                    return;
+                }
+                throw std::runtime_error("Missing dock marker");
+            };
+            sound::hover(false);
+            moveTo(4757);
+            sound::music(57);
+            storyTalk(25583,426,444);
+            if(quit) return false;
+            script.dockConversation(load_asset(archive,mods,17163).bytes);
+            room=load_room(archive,mods,{17535,3559},true);
+            room.contact={};
+            player=Player(room);
+            moveTo(4758);
+            active=player.trigger(room);
+            view.staged.reset();
+            return true;
+        }
+        if(room.area==18645 && id==1739 && script.story.stage==55) {
+            sound::hover(false);
+            sound::music(48);
+            storyTalk(25563,557,596);
+            if(!quit) {
+                script.system02Stage(load_asset(archive,mods,17157).bytes,57);
+                room.contact={};
+            }
+            return true;
+        }
+        if(room.area==18641 && id==1738 && script.story.stage==53) {
+            sound::hover(false);
+            storyTalk(25563,545,551);
+            if(!quit) {
+                script.system02Stage(load_asset(archive,mods,17157).bytes,54);
+                room.contact={};
+            }
+            return true;
+        }
+        if(room.area==4 && id==3501 && script.story.stage<66) {
+            storyTalk(25639,725,725);
+            return true;
+        }
+        if(room.area==17993 && id==1330 && script.story.stage==70) {
+            sound::hover(false);
+            storyTalk(25479,734,755);
+            if(!quit) script.miningStage(load_asset(archive,mods,17136).bytes,71);
+            room.contact={};
+            active=player.trigger(room);
+            return true;
+        }
+        if(room.area==17999 && id==1320 && script.story.stage<73) {
+            storyTalk(25479,779,779);
+            return true;
+        }
+        if(room.area==17999 && id==1335 && script.story.stage==73) {
+            sound::hover(false);
+            sound::music(53);
+            storyTalk(25479,780,783);
+            if(quit || !playScene(24)) return true;
+            storyTalk(25479,784,793);
+            if(quit) return true;
+            script.miningStage(load_asset(archive,mods,17136).bytes,74);
+            WorldEncounters fixed;
+            fixed.members=DungeonEvents::defenderTeam(load_asset(archive,mods,2).bytes,
+                                                       load_asset(archive,mods,18000).bytes,id);
+            fixedContact=id;
+            startBattle(fixed,player.defenderTerrain());
+            std::cout<<"Xamel arena "<<initialTeam.terrain<<std::endl;
+            return true;
+        }
+        if(miningBase(room.area) && mineFight(id)) {
+            WorldEncounters fixed;
+            fixed.members=DungeonEvents::defenderTeam(load_asset(archive,mods,2).bytes,
+                                                       load_asset(archive,mods,room.area+1).bytes,id);
+            fixedContact=id;
+            startBattle(fixed,player.defenderTerrain());
+            return true;
+        }
+        if(dn10(room.area) && id==3067 && script.story.stage<61) {
+            if(script.story.stage!=60) {
+                storyTalk(25470,4749,4749);
+                return true;
+            }
+            storyTalk(25511,634,638);
+            if(quit) return true;
+            script.departureStage(load_asset(archive,mods,17144).bytes,61);
+        }
+        if(room.area==4 && id==3537 && script.story.stage==62) {
+            storyTalk(25639,657,660);
+            if(quit) return true;
+            script.departureStage(worldScript,63);
+        }
+        if(room.area==18641 && id==3267 && !(script.story.system02&Story::CardDoor)) {
+            bool key=view.inventory.items[936]!=0;
+            int line=key?4752:4751;
+            storyTalk(25470,line,line);
+            if(!key || quit) return true;
+            script.story.system02|=Story::CardDoor;
+            room.system02Flags=script.story.system02;
+        }
+        if(room.area==18643 && id==3268 && !(script.story.system02&Story::ExitDoor)) {
+            storyTalk(25470,4753,4753);
+            return true;
+        }
+        if(room.area==4 && id==3503) {
+            if(script.story.stage<44) {
+                storyTalk(25639,445,445);
+                return true;
+            }
+            if(script.story.stage==44) {
+                storyTalk(25639,446,453);
+                if(quit) return false;
+                script.pirateGate(worldScript);
+            }
+        }
+        if(dn10(room.area) && id>=1462 && id<=1467) {
+            if(id==1462) {
+                if(script.story.stage!=57) return false;
+                sound::hover(false);
+                storyTalk(25511,598,602);
+                if(quit) return true;
+                script.tremmieStage(load_asset(archive,mods,17144).bytes,59);
+            }
+            WorldEncounters fixed;
+            fixed.members=DungeonEvents::defenderTeam(load_asset(archive,mods,2).bytes,
+                                                       load_asset(archive,mods,room.area+1).bytes,id);
+            fixedContact=id;
+            startBattle(fixed,id==1462?21:player.defenderTerrain(),id==1462);
+            return true;
+        }
+        if(pirateBase(room.area) && id>=1353 && id<=1357) {
+            WorldEncounters fixed;
+            fixed.members=DungeonEvents::defenderTeam(load_asset(archive,mods,2).bytes,
+                                                       load_asset(archive,mods,room.area+1).bytes,id);
+            fixedContact=id;
+            startBattle(fixed,player.defenderTerrain());
+            return true;
+        }
+        if(room.area==18039 && id==1352 && script.story.stage==47) {
+            sound::hover(false);
+            sound::music(52);
+            storyTalk(25487,479,482);
+            if(quit || !playScene(22)) return true;
+            // Scene 22 returns to DN04A07 with marker -1. Use the connecting gate.
+            room=load_room(archive,mods,{18037,3687},true);
+            player=Player(room);
+            active=player.trigger(room);
+            sound::music(50);
+            storyTalk(25487,485,495);
+            if(quit) return true;
+            script.zockStage(load_asset(archive,mods,17138).bytes,48);
+            WorldEncounters fixed;
+            fixed.members=DungeonEvents::defenderTeam(load_asset(archive,mods,2).bytes,
+                                                       load_asset(archive,mods,18040).bytes,id);
+            fixedContact=id;
+            startBattle(fixed,14,true);
+            return true;
+        }
+        if(room.area==18039 && id==1358 && script.story.stage==46) {
+            sound::hover(false);
+            room=load_room(archive,mods,{18039,3687},true);
+            storyTalk(25487,463,478);
+            if(!quit) script.pirateWarning(load_asset(archive,mods,17138).bytes);
+            active=player.trigger(room);
+            return true;
+        }
+        if(room.area==4 && id==3535) {
+            if(script.story.stage<39) return false;
+            if(script.story.stage==39) {
+                sound::hover(false);
+                sound::music(65);
+                answer=-1;
+                storyTalk(25639,406,406);
+                if(!quit && answer==0) storyTalk(25639,407,408);
+                if(!quit) storyTalk(25639,409,412);
+                if(quit) return false;
+                script.portGate(worldScript,answer);
+            }
+        }
+        if(room.area==4 && id==3536) {
+            if(script.story.stage<30) return false;
+            answer=-1;
+            if(script.story.stage==30) {
+                storyTalk(25639,323,323);
+                if(quit) return false;
+                if(answer==0) storyTalk(25639,324,324);
+                if(quit) return false;
+            }
+            if(script.story.stage==79) {
+                storyTalk(25639,827,831);
+                if(quit) return true;
+            }
+            script.eisengradGate(worldScript,answer);
+            if(answer==1) return true;
+        }
+        if(room.area==18197 && id==1524 && script.story.stage==80) {
+            sound::hover(false);
+            answer=-1;
+            storyTalk(25523,832,851);
+            if(smoke) requestedChoice=0;
+            while(!quit && answer==1) storyTalk(25523,852,852);
+            if(quit) return true;
+            if(answer!=0) throw std::runtime_error("Missing Rezner reply");
+            storyTalk(25523,853,856);
+            if(!quit) {
+                script.siegeStage(load_asset(archive,mods,17147).bytes,81);
+                room.contact={};
+                active=player.trigger(room);
+            }
+            return true;
+        }
+        if(room.area==18203 && id==1539 && script.story.stage==83 && !(script.story.siegeWins&Story::siegeActive)) {
+            sound::hover(false);
+            // Scriptdm 4235 removes 1539 before the radio exchange. The wave spawns after the cutaway.
+            room=load_room(archive,mods,{18203,0},true,0,script.story.siegeWins,83,true);
+            storyTalk(25523,876,878);
+            if(!quit) storyTalk(25523,879,889);
+            if(!quit) storyTalk(25523,890,890);
+            if(!quit) {
+                script.startSiegeWave(load_asset(archive,mods,17147).bytes,load_asset(archive,mods,17195).bytes);
+                room=load_room(archive,mods,{18203,0},true,0,script.story.siegeWins,83);
+                active=player.trigger(room);
+            }
+            return true;
+        }
+        if(dn13(room.area) && siegeFight(id) && script.story.stage>=81 && script.story.stage<=83) {
+            WorldEncounters fixed;
+            fixed.members=DungeonEvents::defenderTeam(load_asset(archive,mods,2).bytes,
+                                                       load_asset(archive,mods,room.area+1).bytes,id);
+            fixedContact=id;
+            startBattle(fixed,player.defenderTerrain());
+            return true;
+        }
+        if(room.area==18199 && id==3073 && script.story.stage==81) {
+            storyTalk(25523,857,861);
+            if(quit) return true;
+            script.siegeStage(load_asset(archive,mods,17147).bytes,82);
+        }
+        if(room.area==18201 && id==3074 && script.story.stage==82) {
+            storyTalk(25523,862,875);
+            if(quit) return true;
+            script.siegeStage(load_asset(archive,mods,17147).bytes,83);
+        }
+        if(room.area==18203 && id==3075 && script.story.stage==83) {
+            storyTalk(25470,4749,4749);
+            return true;
+        }
+        if(room.area==18199 && id==1523 && script.story.stage==33) {
+            sound::hover(false);
+            storyTalk(25523,334,348);
+            if(quit) return false;
+            script.halTransfer(load_asset(archive,mods,17147).bytes);
+            // Map 44 has no MAP row for -2. Scripttc places the party at NPC markers.
+            room=load_room(archive,mods,{17569,0},true);
+            for(auto& marker:room.markers) if(marker.id==4758) room.start=marker.pos;
+            player=Player(room);
+            view.rig.fixed=true;
+            storyTalk(25587,349,352);
+            if(quit) return false;
+            script.eisengradArrival(load_asset(archive,mods,17164).bytes);
+            active=player.trigger(room);
+            return true;
+        }
+        if(room.area==18197 && id==1522 && script.story.stage==31) {
+            sound::hover(false);
+            storyTalk(25523,325,329);
+            if(quit) return false;
+            WorldEncounters fixed;
+            fixed.members=DungeonEvents::defenderTeam(load_asset(archive,mods,2).bytes,
+                                                       load_asset(archive,mods,18198).bytes,id);
+            guardianBattle=true;
+            startBattle(fixed,player.defenderTerrain());
+            return true;
+        }
+        if(room.area==18175 && id>=1439 && id<=1443 && script.story.stage==24) {
+            WorldEncounters fixed;
+            fixed.members=DungeonEvents::defenderTeam(load_asset(archive,mods,2).bytes,
+                                                       load_asset(archive,mods,18176).bytes,id);
+            defenderId=id;
+            startBattle(fixed,player.defenderTerrain());
+            return true;
+        }
+        if(room.area==18173 && id==1452 && script.story.stage==23) {
+            storyTalk(25507,244,244);
+            if(quit) return false;
+            script.fortEntry(load_asset(archive,mods,17143).bytes);
+            room=load_room(archive,mods,{18173,3510},true);
+            active=player.trigger(room);
+            return true;
+        }
+        if(room.area==4 && id==3510 && script.story.stage<=22) {
+            // scriptwa member 2, five ordered comparisons at 1241.
+            int stage=script.story.stage;
+            int line=stage<=7?57:stage<=10?100:stage<=13?125:stage<=16?154:228;
+            storyTalk(25639,line,line);
+            return true;
+        }
+        if(fortVerde(room.area) && id==3065 && script.story.stage<=28) {
+            // scriptdi member 2, 918..958. Both directions use the same gate.
+            storyTalk(25507,280,280);
+            return true;
+        }
         if(room.area==17973 && id==1300 && script.story.stage==16) {
             sound::hover(false);
             sound::music(0);
@@ -1606,8 +2415,31 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         }
         for (auto route : room.routes) {
             if (route.id != id) continue;
+            if(room.area==4 && id==3536 && script.story.stage>=35)
+                route.destination=script.story.stage>=80 && script.story.stage<=83?Arrival{18197,3518}:Arrival{17569,3536};
+            if(room.area==18205 && id==3078 && script.story.stage<35) return false;
+            if(room.area==17569 && id==3536 && script.story.stage>=86 && script.story.stage<=92) {
+                storyTalk(25588,1001,1001);
+                return true;
+            }
             if(route.destination.area==4) {
-                enterWorld(route.destination.marker);
+                enterWorld(room.area==18197 && id==3518?3536:route.destination.marker);
+                if(script.story.stage==67) {
+                    storyTalk(25639,710,724);
+                    if(quit) return true;
+                    script.miningStage(worldScript,69);
+                }
+                if(script.story.stage==61) {
+                    sound::music(44);
+                    storyTalk(25639,639,656);
+                    if(quit) return true;
+                    script.departureStage(worldScript,62);
+                    sound::music(45);
+                }
+                if(id==3536 && script.story.stage==38) {
+                    storyTalk(25639,395,405);
+                    if(!quit) script.leaveEisengrad(worldScript);
+                }
                 if(id==3546 && script.story.stage==8) {
                     storyTalk(25639,92,99);
                     if(!quit) script.finishMarie(archive,mods);
@@ -1629,6 +2461,22 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             };
             sound::hover(false);
             sound::play(0x109);
+            // FMAP_IventOpenDoor / CloseDoor use rates +4 and -4. The last
+            // moving key is at one second in both DN23 door animations.
+            auto animateDoor=[&](bool opening) {
+                if(!(dn23(room.area) && (id==3267 || id==3268)) && !(dn10(room.area) && (id==3066 || id==3067))) return;
+                room.movingDoor=id;
+                auto start=SDL_GetTicksNS();
+                for(int n=0;n<=8;++n) {
+                    room.doorTime=(opening?n:8-n)/8.f;
+                    view.render(r,room,player,pilot,frame);
+                    auto deadline=start+Uint64(n+1)*31250000;
+                    auto now=SDL_GetTicksNS();
+                    if(!smoke && n<8 && now<deadline) SDL_DelayNS(deadline-now);
+                }
+                if(!opening) room.movingDoor=0;
+            };
+            animateDoor(true);
             if(room.area==4 && id==3534 && script.story.stage==12) {
                 storyTalk(25639,126,126);
                 if(quit) return false;
@@ -1657,7 +2505,24 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 playScene(script.beginBedroom(load_asset(archive,mods,17174).bytes,load_asset(archive,mods,17236).bytes));
                 if(quit) return false;
             }
-            auto next = load_room(archive, mods, route.destination,script.story.stage>=(moonArk(route.destination.area)?17:4));
+            auto next = load_room(archive, mods, route.destination,contactCleared(route.destination.area,script.story.stage),script.story.verdeWins,dn13(route.destination.area)?script.story.siegeWins:pirateBase(route.destination.area) && script.story.stage>=52?128u:0u,script.story.stage);
+            if(dn23(next.area)) next.system02Flags=script.story.system02;
+            if(next.area==17673) {
+                if(script.story.samniaSeen || script.story.stage<65 || script.story.stage>84) next.contact={};
+                if(script.story.stage>=65 && script.story.stage<=84) {
+                    for(unsigned actor:{2u,4u}) {
+                        auto it=std::find_if(next.markers.begin(),next.markers.end(),[&](auto& m){return m.id==actor;});
+                        if(it==next.markers.end()) throw std::runtime_error("Missing Samnia guest marker");
+                        FieldObject guest{};
+                        guest.id=actor; guest.modelFile=19785+actor; guest.idleFile=actor==2?20802:20975;
+                        guest.pos=it->pos; guest.yaw=it->yaw;
+                        next.objects.push_back(guest);
+                    }
+                    next.worldCell=65;
+                }
+            }
+            if(next.area==17701 && script.story.stage!=65) next.contact={};
+            if(next.area==17535 && script.story.dockSeen) next.contact={};
             if(room.area==4 && next.area==1) sound::music(22);
             if(next.area>=5) view.rig.fixed=true;
             Player arriving(next);
@@ -1667,7 +2532,93 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             player = std::move(arriving);
             view.rig.arm = player.distance;
             active = player.trigger(room);
+            if((dn23(room.area) && (id==3267 || id==3268)) || (dn10(room.area) && (id==3066 || id==3067))) {
+                room.movingDoor=id;
+                room.doorTime=1.f;
+            }
             fade(false);
+            animateDoor(false);
+            if(room.area==17611 && id==2841 && script.story.stage==86) {
+                auto marker=[&](unsigned n) {
+                    for(auto m:room.markers) if(m.id==n) return m;
+                    throw std::runtime_error("Missing corridor marker");
+                };
+                // Scripttc 2402 ends the entrance walk at marker 4754.
+                player.pos=marker(4754).pos;
+                player.facing=marker(4754).yaw;
+                player.motion=0;
+                FieldObject guest{};
+                guest.id=5; guest.modelFile=19790; guest.idleFile=21071;
+                guest.pos=marker(4755).pos; guest.yaw=marker(4755).yaw;
+                room.objects.push_back(guest);
+                storyTalk(25588,931,944);
+                room.objects.pop_back();
+                room.worldCell=-1;
+                view.staged.reset();
+                if(!quit) script.finishCorridor(load_asset(archive,mods,17164).bytes);
+                active=player.trigger(room);
+                return true;
+            }
+            if(room.area==17991 && script.story.stage==71) {
+                storyTalk(25479,756,778);
+                if(!quit) script.miningStage(load_asset(archive,mods,17136).bytes,73);
+                return true;
+            }
+            if(room.area==17981 && script.story.stage==69) {
+                storyTalk(25479,726,733);
+                if(!quit) script.miningStage(load_asset(archive,mods,17136).bytes,70);
+                return true;
+            }
+            if(room.area==17671 && script.story.stage==64) {
+                storyTalk(25595,666,678);
+                if(quit) return true;
+                script.departureStage(load_asset(archive,mods,17165).bytes,65);
+                active=player.trigger(room);
+                return true;
+            }
+            if(room.area==6 && script.story.stage==63) {
+                storyTalk(25595,661,665);
+                if(quit) return true;
+                script.departureStage(load_asset(archive,mods,17165).bytes,64);
+                active=player.trigger(room);
+                return true;
+            }
+            if(room.area==18645 && script.story.stage==54) {
+                storyTalk(25563,552,552);
+                if(quit || !playScene(23)) return true;
+                storyTalk(25563,553,556);
+                if(!quit) script.system02Stage(load_asset(archive,mods,17157).bytes,55);
+                return true;
+            }
+            if(room.area==17531 && script.story.stage==40) {
+                storyTalk(25583,413,419);
+                if(quit) return false;
+                script.portArrival(load_asset(archive,mods,17163).bytes);
+                // Scripttb reloads map 25 with marker -2 after the party disperses.
+                room=load_room(archive,mods,{17531,3535},true);
+                for(auto& marker:room.markers) if(marker.id==4759) { room.start=marker.pos; room.yaw=marker.yaw; }
+                player=Player(room);
+                active=player.trigger(room);
+                return true;
+            }
+            if(room.area==17607 && script.story.stage==52) {
+                storyTalk(25587,523,544);
+                if(!quit) {
+                    script.halSupplies(load_asset(archive,mods,17164).bytes,view.inventory);
+                    camp.refresh();
+                }
+                return true;
+            }
+            if(room.area==17607 && script.story.stage==35) {
+                storyTalk(25587,353,376);
+                if(!quit) script.halOffice(load_asset(archive,mods,17164).bytes);
+                return true;
+            }
+            if(room.area==18175 && script.story.stage==24 && script.story.verdeWins==31) {
+                storyTalk(25507,259,260);
+                if(!quit) startVerdeBoss();
+                return true;
+            }
             if(bedroom) {
                 storyTalk(25631,204,227);
                 if(quit) return false;
@@ -1677,6 +2628,12 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 storyTalk(25475,155,158);
                 if(quit) return false;
                 script.enterMoonArk(load_asset(archive,mods,17135).bytes);
+            }
+            if(room.area==17505 && script.story.stage==28) {
+                storyTalk(25579,281,294);
+                if(quit) return false;
+                script.oxReward(load_asset(archive,mods,17162).bytes);
+                camp.refresh();
             }
             if(room.area==17505 && script.story.stage==22) {
                 auto town=load_asset(archive,mods,17162);
@@ -1738,9 +2695,23 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         storyTalk(25631,194,201);
         if(!quit) script.finishRescue(load_asset(archive,mods,17174).bytes);
     };
+    if(resume && script.story.stage==84) {
+        halRescue();
+        if(quit) return FieldExit::Quit;
+    }
     if(resume && script.story.stage==18) {
         rescue();
         if(quit) return FieldExit::Quit;
+    }
+    if(resume && script.story.stage==26) {
+        storyTalk(25507,262,279);
+        if(quit) return FieldExit::Quit;
+        script.finishGouf(load_asset(archive,mods,17195).bytes);
+    }
+    if(resume && room.area==18175 && script.story.stage==24 && script.story.verdeWins==31) {
+        storyTalk(25507,259,260);
+        if(quit) return FieldExit::Quit;
+        startVerdeBoss();
     }
     auto field_key = [&](SDL_Keycode key) {
         if (smoke && !script.pages.empty() && script.pages.front().menu!=&roaming) {
@@ -1765,19 +2736,115 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                                 state.fritzHp=uint16_t(menu->turn.partner.hp);
                                 if(state.fritzHp) state.fritzExp=uint16_t(std::min(65535u,state.fritzExp+menu->setup.experience));
                             }
+                            if(menu->setup.recruited()) {
+                                state.thirdHp()=uint16_t(menu->turn.third.hp);
+                                if(state.thirdHp()) state.thirdExp()=uint16_t(std::min(65535u,state.thirdExp()+menu->setup.experience));
+                            }
                             if(state.hp) state.experience=uint16_t(std::min(65535u,state.experience+menu->setup.experience));
-                            state.credits=uint16_t(std::min(65535u,state.credits+menu->setup.credits));
+                            state.addCredits(menu->setup.credits);
+                            // US sento func_0051D7E0 state 0x29 awards EXP before raising KO suits to 1 HP.
+                            if(!state.hp) state.hp=1;
+                            if(menu->setup.paired() && !state.fritzHp) state.fritzHp=1;
+                            if(menu->setup.recruited() && !state.thirdHp()) state.thirdHp()=1;
+                            if(verdeBoss) {
+                                storyTalk(25507,262,279,menu);
+                                if(!quit) script.finishGouf(load_asset(archive,mods,17195).bytes);
+                            }
+                            if(fixedContact==1462) {
+                                storyTalk(25469,603,606,menu);
+                                if(!quit) {
+                                    room=load_room(archive,mods,{18183,3067},true);
+                                    auto marker=std::find_if(room.markers.begin(),room.markers.end(),[](auto& m){return m.id==4757;});
+                                    if(marker==room.markers.end()) throw std::runtime_error("Missing Tremmie return marker");
+                                    player=Player(room);
+                                    player.pos=marker->pos;
+                                    player.facing=marker->yaw;
+                                    active=player.trigger(room);
+                                    answer=-1;
+                                    storyTalk(25511,607,630);
+                                    if(!quit) storyTalk(25511,answer?631:633,633);
+                                    if(!quit) script.tremmieStage(load_asset(archive,mods,17144).bytes,60);
+                                    sound::music(0);
+                                }
+                            } else if(siegeFight(fixedContact)) {
+                                script.siegeVictory(load_asset(archive,mods,17147).bytes,fixedContact);
+                                room=load_room(archive,mods,{room.area,0},true,0,state.siegeWins,state.stage);
+                                active=player.trigger(room);
+                                if(state.stage==84) storyTalk(25523,891,895);
+                            } else if(fixedContact==1335) {
+                                storyTalk(25469,794,797,menu);
+                                if(!quit) {
+                                    script.miningStage(load_asset(archive,mods,17282).bytes,75);
+                                    sound::music(61);
+                                    storyTalk(25479,798,804);
+                                }
+                                if(!quit) storyTalk(25479,805,810);
+                                if(!quit) {
+                                    script.miningStage(load_asset(archive,mods,17136).bytes,79);
+                                    room=load_room(archive,mods,{17999,0},true,0,0,state.stage);
+                                    active=player.trigger(room);
+                                }
+                            } else if(mineFight(fixedContact)) {
+                                unsigned removed=(unsigned(room.worldCell)&0x3fffu) | mineBit(fixedContact);
+                                room=load_room(archive,mods,{room.area,0},contactCleared(room.area,state.stage),0,removed);
+                                active=player.trigger(room);
+                            } else if(fixedContact>=1463 && fixedContact<=1467) {
+                                unsigned removed=(unsigned(room.worldCell)&31u) | (1u<<(fixedContact-1463));
+                                room=load_room(archive,mods,{room.area,0},contactCleared(room.area,state.stage),0,removed);
+                                active=player.trigger(room);
+                            } else if(fixedContact==1352) {
+                                storyTalk(25469,496,500,menu);
+                                if(!quit) {
+                                    script.zockStage(load_asset(archive,mods,17282).bytes,49);
+                                    storyTalk(25487,501,515);
+                                    if(!quit) script.zockStage(load_asset(archive,mods,17189).bytes,52);
+                                }
+                            } else if(fixedContact) {
+                                if(fixedContact==1356) storyTalk(25487,454,462);
+                                if(!quit) {
+                                    script.pirateVictory(load_asset(archive,mods,17138).bytes,fixedContact);
+                                    // Command 34 deletes the current NPC. Only 1356 advances the story.
+                                    unsigned removed=(unsigned(room.worldCell)&31u) | (1u<<(fixedContact-1353));
+                                    room=load_room(archive,mods,{room.area,0},contactCleared(room.area,state.stage),0,removed);
+                                    active=player.trigger(room);
+                                }
+                            }
+                            if(guardianBattle) {
+                                auto dm=load_asset(archive,mods,17147);
+                                script.guardians(dm.bytes,false);
+                                room=load_room(archive,mods,{18197,3518},true);
+                                active=player.trigger(room);
+                                storyTalk(25523,330,333);
+                                if(!quit) script.guardians(dm.bytes,true);
+                            }
+                            if(defenderId) {
+                                script.defenderVictory(load_asset(archive,mods,17143).bytes,defenderId);
+                                defenderId=0;
+                                room=load_room(archive,mods,{18175,3064},true,state.verdeWins);
+                                active=player.trigger(room);
+                                if(state.verdeWins==31) {
+                                    storyTalk(25507,245,247,menu);
+                                    if(!quit) playScene(script.verdeScene(load_asset(archive,mods,17237).bytes,20));
+                                    if(!quit) storyTalk(25507,249,251,menu);
+                                    if(!quit) playScene(script.verdeScene(load_asset(archive,mods,17238).bytes,21));
+                                    if(!quit) storyTalk(25507,255,260,menu);
+                                }
+                            }
                             if(room.area==17973 && state.stage==18 && menu->setup.terrain==41) {
                                 storyTalk(25631,176,182,menu);
                                 if(!quit) rescue();
                             }
                             camp.refresh();
-                        } else if(menu->step==BattleMenu::Pending && confirm) {
+                        } else if(fixedContact || guardianBattle || verdeBoss || (menu->step==BattleMenu::Pending && confirm)) {
                             restartBattle();
                             return false;
                         }
+                        fixedContact=defenderId=0;
                         script.pages.pop_front();
                         view.arena.reset();
+                        guardianBattle=verdeBoss=false;
+                        if(!quit && room.area==18175 && script.story.stage==24 && script.story.verdeWins==31)
+                            startVerdeBoss();
                         return false;
                     }
                     if(menu->won()) {
@@ -1798,7 +2865,10 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 bool arkLine=script.pages.front().dialogueArena==&roaming;
                 bool wasBattle=script.pages.front().inBattle;
                 script.advance(pilot);
-                if(arkLine && !script.pages.empty() && script.pages.front().menu==&roaming) script.finishArkIntro();
+                if(arkLine && !script.pages.empty() && script.pages.front().menu==&roaming) {
+                    if(verdeBoss) script.finishVerdeIntro();
+                    else script.finishArkIntro();
+                }
                 bool entering=!wasBattle && !script.pages.empty() && script.pages.front().inBattle;
                 sound::play(entering?0x105:0x13c);
                 if(departing && script.pages.empty()) {
@@ -1833,6 +2903,34 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             auto obj=player.nearby(room);
             if(!obj) return false;
             sound::hover(false);
+            if(room.area==18643 && obj->id==1229) {
+                int line=(script.story.system02&Story::SwitchOn)?4758:4756;
+                storyTalk(25470,line,line);
+                if(!quit) script.story.system02|=Story::SwitchOn|Story::ExitDoor;
+                room.system02Flags=script.story.system02;
+                return false;
+            }
+            if(room.area==17549 && obj->id==97 && (script.story.stage==41 || (script.story.stage>=52 && script.story.stage<=89 && !script.story.bountyPaid))) {
+                auto cell=room.worldCell;
+                auto index=size_t(obj-room.objects.data());
+                auto previous=room.objects[index];
+                room.objects[index].yaw=std::atan2(player.pos.x-obj->pos.x,player.pos.z-obj->pos.z);
+                room.worldCell=420;
+                view.staged.reset();
+                if(script.story.stage==52) {
+                    storyTalk(25583,516,521);
+                    if(!quit) script.collectBounty(load_asset(archive,mods,17163).bytes);
+                } else {
+                    answer=-1;
+                    storyTalk(25583,420,420);
+                    if(!quit) storyTalk(25583,answer?425:421,answer?425:424);
+                    if(!quit) script.constable(load_asset(archive,mods,17163).bytes,answer);
+                }
+                room.objects[index]=previous;
+                room.worldCell=cell;
+                view.staged.reset();
+                return false;
+            }
             auto& page=prompt.emplace();
             if(isTown(room.area)) {
                 bool marie=room.area==17939 && obj->id==12 && script.story.stage==20;
@@ -1848,10 +2946,11 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             else if(obj->key && !view.inventory.items.at(obj->key)) page.lines={"The chest is locked."};
             else if(obj->message==4724) {
                 auto& money=script.story.credits;
-                if(obj->quantity>65535u-money) page.lines={"Credit limit reached."};
+                if(money==Story::maxCredits) page.lines={"Credit limit reached."};
                 else {
-                    page=script.itemMessage(obj->message,{},obj->quantity);
-                    money=uint16_t(money+obj->quantity);
+                    auto gain=std::min<unsigned>(obj->quantity,Story::maxCredits-money);
+                    page=script.itemMessage(obj->message,{},gain);
+                    script.story.addCredits(gain);
                     unsigned bit=obj->id-2000;
                     view.inventory.flags.at(bit/8)|=uint8_t(1u<<(bit%8));
                     view.opening=obj->id;
@@ -1878,7 +2977,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             player.recenter();
         }
         if (key == SDLK_F5) {
-            if(room.area>=5 && !moonArk(room.area)) { notice="Save on the world map"; until=SDL_GetTicks()+2500; return false; }
+            if(room.area>=5 && !storyDungeon(room.area)) { notice="Save on the world map"; until=SDL_GetTicks()+2500; return false; }
             bool saved=slot.write(checkpoint());
             sound::play(saved?0x103:0xff);
             notice = saved ? "Checkpoint saved" : "Could not save checkpoint";
@@ -2313,9 +3412,14 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             Cinema scene(archive,mods,test,0);
             std::vector<DirectX::XMMATRIX> bones;
             scene.townPilot(guest.pos,guest.facing,0,0,frame,bones);
+            if(area==17653) {
+                if(shots) view.capture="eisengrad-cast.bmp";
+                view.render(r,test,guest,pilot,frame);
+                std::cout<<"Eisengrad cast "<<test.objects.size()<<" "<<bones.size()<<std::endl;
+            }
             ++rooms;
             for(auto route:test.routes) {
-                if(route.destination.area==4) continue;
+                if(route.destination.area==4 || (area==17569 && route.id==3518)) continue;
                 Player arrival(load_room(archive,mods,route.destination,true));
                 ++transfers;
             }
@@ -2335,10 +3439,11 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 if(!probe.stock.empty()) ++merchants;
             }
         }
-        if(rooms!=44 || residents!=37 || merchants!=4) throw std::runtime_error("Town coverage");
+
+        if(rooms!=111 || residents!=159 || merchants!=4 || transfers!=216) throw std::runtime_error("Town coverage "+std::to_string(rooms)+" "+std::to_string(residents)+" "+std::to_string(transfers));
         std::cout<<"Town audit "<<rooms<<" "<<residents<<" "<<merchants<<" "<<transfers<<std::endl;
         auto routes=room.routes;
-        for(auto route:routes) if(route.destination.area>=5 && route.id!=3534 && route.id!=3500) {
+        for(auto route:routes) if(route.destination.area>=5 && route.id!=3501 && route.id!=3512 && route.id!=3513 && route.id!=3529 && route.id!=3503 && route.id!=3534 && route.id!=3535 && route.id!=3536 && route.id!=3500 && route.id!=3510 && route.id!=3511) {
             enterWorld(route.id);
             crossGate(route.id,route.destination.area);
             std::cout<<"Visit "<<room.area<<" gate "<<route.id<<std::endl;
@@ -2422,9 +3527,9 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     }
                 }
                 crossGate(3000,17955);
-                auto interactArk=[&](unsigned id) {
+                auto interactDungeon=[&](unsigned id) {
                     auto it=std::find_if(room.objects.begin(),room.objects.end(),[&](auto& o){return o.id==id;});
-                    if(it==room.objects.end()) throw std::runtime_error("Missing Ark object");
+                    if(it==room.objects.end()) throw std::runtime_error("Missing dungeon object");
                     bool found=false;
                     for(int i=0;i<32 && !found;++i) {
                         player.facing=i*.19634954f;
@@ -2434,9 +3539,9 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     }
                     if(!found) throw std::runtime_error("Missing interaction position "+std::to_string(id));
                     field_key(SDLK_RETURN);
-                    if(!prompt) throw std::runtime_error("Missing interaction prompt");
+                    if(!prompt && !(room.area==17549 && id==97) && id!=1229) throw std::runtime_error("Missing interaction prompt");
                 };
-                interactArk(2700);
+                interactDungeon(2700);
                 if(!confirmSave) throw std::runtime_error("Moon Ark station");
                 field_key(SDLK_RETURN);
                 if(slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Moon Ark station save");
@@ -2445,7 +3550,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 view.render(r,room,player,pilot,frame);
                 if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Moon Ark save");
                 crossGate(3001,17957);
-                interactArk(2155);
+                interactDungeon(2155);
                 if(!prompt || !view.inventory.opened(2155) || !view.inventory.items[477]) throw std::runtime_error("Moon Ark chest");
                 if(shots) view.capture="moon-box.bmp";
                 view.render(r,room,player,pilot,frame,nullptr,&*prompt);
@@ -2453,13 +3558,13 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 crossGate(3001,17955);
                 crossGate(3002,17959); crossGate(3003,17961); crossGate(3004,17967);
                 crossGate(3007,17969);
-                interactArk(2161);
+                interactDungeon(2161);
                 if(view.inventory.opened(2161)) throw std::runtime_error("Locked chest");
                 field_key(SDLK_RETURN);
                 crossGate(3009,17975); crossGate(3010,17977); crossGate(3011,17979);
                 auto moneyBefore=script.story.credits;
-                interactArk(2162); field_key(SDLK_RETURN);
-                interactArk(2162); field_key(SDLK_RETURN);
+                interactDungeon(2162); field_key(SDLK_RETURN);
+                interactDungeon(2162); field_key(SDLK_RETURN);
                 if(script.story.credits!=moneyBefore+10000 || !view.inventory.opened(2162))
                     throw std::runtime_error("Moon Ark credit chest");
                 crossGate(3011,17977); crossGate(3010,17975); crossGate(3009,17969);
@@ -2533,6 +3638,10 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Aeon save");
                 std::cout<<"Bedroom return "<<script.story.stage<<std::endl;
                 auto summoned=script.story;
+                enterWorld(3510);
+                // The west gate stays closed pending Ox's briefing.
+                crossGate(3510,4);
+                enterWorld(3534);
                 for(int choice:{0,1}) {
                     requestedChoice=choice;
                     script.restoreStory(summoned);
@@ -2541,6 +3650,1085 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     crossGate(2812,17501); crossGate(2803,17489); crossGate(3534,4);
                     if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Ox save");
                 }
+                enterWorld(3510);
+                crossGate(3510,18173);
+                if(room.contact.id!=1452 || room.objects.size()!=1) throw std::runtime_error("Verde entry");
+                interactDungeon(2723);
+                if(!confirmSave) throw std::runtime_error("Verde station");
+                field_key(SDLK_RETURN);
+                if(slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Verde station save");
+                field_key(SDLK_RETURN);
+                if(shots) view.capture="verde-west.bmp";
+                view.render(r,room,player,pilot,frame);
+                player.pos=room.contact.center; active=0;
+                if(!events() || room.contact.id || script.story.stage!=24) throw std::runtime_error("Verde contact");
+                crossGate(3064,18175);
+                if(room.objects.size()!=4) throw std::runtime_error("Verde courtyard");
+                if(shots) view.capture="verde-center.bmp";
+                view.render(r,room,player,pilot,frame);
+                auto loot=[&](unsigned id,unsigned item,unsigned quantity) {
+                    unsigned before=view.inventory.items.at(item);
+                    interactDungeon(id);
+                    if(!view.inventory.opened(id) || view.inventory.items.at(item)!=before+quantity)
+                        throw std::runtime_error("Verde chest "+std::to_string(id));
+                    field_key(SDLK_RETURN);
+                    interactDungeon(id);
+                    if(view.inventory.items.at(item)!=before+quantity) throw std::runtime_error("Verde duplicate");
+                    field_key(SDLK_RETURN);
+                };
+                loot(2265,941,1); loot(2266,435,1); loot(2267,858,1); loot(2268,852,3);
+                if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Verde save");
+                auto fieldLevel=script.durability;
+                script.durability=8;
+                script.story.fritzUpgrade=8;
+                // Disposable combat fixture. Carry damage and consumable use across all five fights.
+                view.inventory.items[852]=24;
+                script.story.hp=uint16_t(camp.hp());
+                script.story.fritzHp=uint16_t(camp.maxFor(1));
+                for(unsigned id:{1442u,1439u,1443u,1440u,1441u}) {
+                    // Use the camp item path to repair both pilots between battles.
+                    for(int who=0;who<2;++who) if(camp.health(who)<camp.maxFor(who)) {
+                        arkKeys({SDLK_M,SDLK_RETURN});
+                        if(camp.mode!=Camp::Items) throw std::runtime_error("Verde inventory");
+                        auto kit=std::find(camp.order.begin(),camp.order.end(),852u);
+                        if(kit==camp.order.end()) throw std::runtime_error("Verde kit shortage");
+                        camp.cursor=int(kit-camp.order.begin());
+                        field_key(SDLK_RETURN);
+                        if(camp.who!=who) field_key(SDLK_RIGHT);
+                        field_key(SDLK_RETURN);
+                        if(camp.mode!=Camp::Receipt) throw std::runtime_error("Verde repair");
+                        field_key(SDLK_M);
+                    }
+                    auto it=std::find_if(room.defenders.begin(),room.defenders.end(),[&](auto& c){return c.id==id;});
+                    if(it==room.defenders.end()) throw std::runtime_error("Missing defender");
+                    bool reached=false;
+                    for(int j=0;j<32 && !reached;++j) {
+                        player.pos=it->center;
+                        player.pos.x+=.8f*it->reach*std::sin(j*.19634954f);
+                        player.pos.z+=.8f*it->reach*std::cos(j*.19634954f);
+                        reached=player.step(0,0) && player.trigger(room)==id && player.defenderTerrain()==24;
+                    }
+                    active=0;
+                    if(!reached || !events() || defenderId!=id) throw std::runtime_error("Defender contact");
+                    std::cout<<"Defender "<<id<<" terrain "<<initialTeam.terrain<<std::endl;
+                    if(id==1442) {
+                        if(shots) view.capture="verde-fight.bmp";
+                        view.render(r,room,player,pilot,frame,nullptr,&script.pages.front());
+                        roaming.tick(.2f);
+                        field_key(SDLK_Z);
+                        if(defenderId || !script.pages.empty() || script.story.verdeWins || room.defenders.size()!=5)
+                            throw std::runtime_error("Defender cancel");
+                        active=0;
+                        if(!events()) throw std::runtime_error("Defender retry");
+                    }
+                    for(int round=0;round<40 && !roaming.won();++round) {
+                        for(int i=0;i<2 && roaming.step!=BattleMenu::Playback;++i) {
+                            roaming.tick(.2f);
+                            int target=roaming.setup.player.hp<=roaming.setup.partner.hp?0:1;
+                            int hp=target?roaming.setup.partner.hp:roaming.setup.player.hp;
+                            if(i==0 && hp>0 && hp<145 && roaming.available(0)) {
+                                arkKeys({SDLK_UP,SDLK_RETURN,SDLK_RETURN});
+                                if(roaming.recipient!=target) field_key(SDLK_RIGHT);
+                                field_key(SDLK_RETURN);
+                            } else arkKeys({SDLK_RETURN,SDLK_UP,SDLK_RETURN,SDLK_RETURN});
+                        }
+                        if(roaming.step!=BattleMenu::Playback) throw std::runtime_error("Defender orders");
+                        for(int t=0;t<1800 && roaming.step==BattleMenu::Playback;++t) roaming.tick(.1f);
+                        if(roaming.defeated()) throw std::runtime_error("Defender defeat "+std::to_string(id));
+                        if(!roaming.won()) field_key(SDLK_RETURN);
+                    }
+                    if(!roaming.won()) throw std::runtime_error("Defender victory");
+                    field_key(SDLK_RETURN);
+                    std::cout<<"Verde win "<<id<<" "<<script.story.verdeWins<<" "<<script.story.hp<<" "<<script.story.fritzHp<<" "<<script.story.credits<<std::endl;
+                    if(verdeBoss) {
+                        if(script.story.stage!=25 || initialTeam.terrain!=20 || initialTeam.opponents[2].id!=168 ||
+                           !initialTeam.recruited() || initialTeam.third.id!=8 || initialTeam.thirdParts[0]!=11 ||
+                           initialTeam.choice(2,0).item!=536 || initialTeam.choice(2,1).item!=508)
+                            throw std::runtime_error("Hal recruitment");
+                        int introPages=0;
+                        while(!script.pages.empty() && script.pages.front().dialogueArena==&roaming) {
+                            ++introPages;
+                            if(script.pages.front().messageId!=261) throw std::runtime_error("Gouf intro");
+                            if(shots) view.capture="gouf-intro.bmp";
+                            view.render(r,room,player,pilot,frame,nullptr,&script.pages.front());
+                            field_key(SDLK_RETURN);
+                        }
+                        if(script.story.stage!=26 || introPages!=6) throw std::runtime_error("Gouf stage");
+                        roaming.tick(.2f);
+                        field_key(SDLK_Z);
+                        if(!verdeBoss || script.pages.empty()) throw std::runtime_error("Gouf skipped");
+                        // Queue both repairs, then back out of the two orders separately.
+                        for(int a=0;a<2;++a) {
+                            roaming.tick(.2f);
+                            arkKeys({SDLK_UP,SDLK_RETURN,SDLK_RETURN,SDLK_RETURN});
+                        }
+                        if(roaming.actor!=2 || roaming.available(0)!=initialTeam.stock[0]-2)
+                            throw std::runtime_error("Hal reserved stock");
+                        field_key(SDLK_Z);
+                        if(roaming.actor!=1 || roaming.available(0)!=initialTeam.stock[0]-1)
+                            throw std::runtime_error("Fritz reserved stock");
+                        field_key(SDLK_Z);
+                        if(roaming.actor || roaming.available(0)!=initialTeam.stock[0])
+                            throw std::runtime_error("GM reserved stock");
+                        bool halStrike=false;
+                        for(int round=0;round<50 && !roaming.won();++round) {
+                            for(int i=0;i<3 && roaming.step!=BattleMenu::Playback;++i) {
+                                roaming.tick(.2f);
+                                if(roaming.actor==2 && round==0) {
+                                    if(shots) view.capture="hal-command.bmp";
+                                    view.render(r,room,player,pilot,frame,nullptr,&script.pages.front());
+                                }
+                                arkKeys({SDLK_RETURN,SDLK_RETURN,SDLK_RETURN});
+                            }
+                            if(roaming.step!=BattleMenu::Playback) throw std::runtime_error("Gouf orders");
+                            for(int t=0;t<1800 && roaming.step==BattleMenu::Playback;++t) {
+                                auto& hit=roaming.turn.hits.at(roaming.action);
+                                if(!halStrike && hit.actor==2 && hit.target==8 && !hit.counter && roaming.actionTime>=.7f) {
+                                    halStrike=true;
+                                    if(shots) view.capture="hal-strike.bmp";
+                                    view.render(r,room,player,pilot,frame,nullptr,&script.pages.front());
+                                }
+                                roaming.tick(.1f);
+                            }
+                            if(roaming.defeated()) throw std::runtime_error("Gouf defeat");
+                            if(!roaming.won()) field_key(SDLK_RETURN);
+                        }
+                        if(!halStrike || !roaming.won()) throw std::runtime_error("Gouf victory");
+                        field_key(SDLK_RETURN);
+                        std::cout<<"Gouf victory "<<script.story.halHp<<" "<<script.story.halExp<<" "<<script.story.credits<<std::endl;
+                    }
+                    if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint() || player.trigger(room)==id)
+                        throw std::runtime_error("Verde defender persistence");
+                    auto saved=slot.read(worldStatus).value();
+                    auto restored=load_room(archive,mods,{saved.area,3064},true,saved.story.verdeWins);
+                    Player probe(restored);
+                    if(!probe.restore(saved) || restored.defenders.size()!=room.defenders.size() ||
+                       std::any_of(restored.defenders.begin(),restored.defenders.end(),[&](auto& c){return c.id==id;}))
+                        throw std::runtime_error("Defender respawn");
+                    script.restoreStory(saved.story);
+                }
+                if(script.story.verdeWins!=31 || !room.defenders.empty()) throw std::runtime_error("Verde clear");
+                std::cout<<"Verde kits "<<int(view.inventory.items[852])<<std::endl;
+                if(script.story.stage!=28 || camp.recruited() || script.story.hp!=1 || script.story.fritzHp!=1)
+                    throw std::runtime_error("Gouf field return");
+                std::cout<<"Gouf return "<<script.story.stage<<" "<<script.story.hp<<" "<<script.story.fritzHp<<std::endl;
+                // Isolated roster test. The actual post-battle script has already removed Hal.
+                const auto afterGouf=checkpoint();
+                auto guest=afterGouf.story;
+                guest.stage=26;
+                guest.hp=guest.fritzHp=0;
+                script.restoreStory(guest);
+                arkKeys({SDLK_M});
+                if(shots) view.capture="hal-party.bmp";
+                view.render(r,room,player,pilot,0.f);
+                camp.cmd=3;
+                arkKeys({SDLK_RETURN,SDLK_UP});
+                if(camp.mode!=Camp::Status || camp.who!=2 || camp.health(2)!=script.story.halHp)
+                    throw std::runtime_error("Hal status");
+                if(shots) view.capture="hal-status.bmp";
+                view.render(r,room,player,pilot,0.f);
+                field_key(SDLK_Z);
+                camp.cmd=0;
+                field_key(SDLK_RETURN);
+                camp.cursor=int(std::find(camp.order.begin(),camp.order.end(),852u)-camp.order.begin());
+                field_key(SDLK_RETURN);
+                for(int i=0;i<3 && camp.who!=2;++i) field_key(SDLK_DOWN);
+                arkKeys({SDLK_RETURN,SDLK_M});
+                if(camp.health(2)!=camp.maxFor(2) || view.inventory.items[852]!=7) throw std::runtime_error("Hal repair");
+                std::cout<<"Hal camp "<<camp.health(2)<<" "<<int(view.inventory.items[852])<<std::endl;
+                script.restoreStory(afterGouf.story);
+                view.inventory=afterGouf.inventory;
+                camp.refresh();
+                camp.cursor=camp.who=0;
+                if(checkpoint()!=afterGouf) throw std::runtime_error("Guest fixture leaked");
+                crossGate(3065,18175); // Fritz turns the party back through stage 28.
+                crossGate(3064,18173);
+                if(room.contact.id) throw std::runtime_error("Verde repeated contact");
+                crossGate(3510,4);
+                enterWorld(3511);
+                crossGate(3511,18177);
+                if(room.objects.size()!=1) throw std::runtime_error("Verde east");
+                loot(2269,228,1);
+                if(shots) view.capture="verde-east.bmp";
+                view.render(r,room,player,pilot,frame);
+                if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Verde east save");
+                crossGate(3065,18177);
+                crossGate(3511,4);
+                std::cout<<"Verde return "<<script.story.stage<<std::endl;
+                enterWorld(3534);
+                auto beforePaymentTicks=view.effectTicks;
+                auto beforePaymentHud=std::move(view.fieldHud);
+                auto due=script.story.credits;
+                for(int visitIndex=0;visitIndex<2;++visitIndex) {
+                    crossGate(3534,17489); crossGate(2803,17501); crossGate(2812,17505);
+                    if(script.story.stage!=29 || script.story.credits!=due+1000)
+                        throw std::runtime_error("Angelia reward or repeat");
+                    crossGate(2812,17501); crossGate(2803,17489); crossGate(3534,4);
+                    if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                        throw std::runtime_error("Angelia payment save");
+                    script.restoreStory(slot.read(worldStatus)->story);
+                }
+                std::cout<<"Ox payment "<<due<<" "<<script.story.credits<<" "<<script.story.stage<<std::endl;
+                auto landing=player;
+                bool recruited=false;
+                for(int path=0;path<16 && !recruited;++path) {
+                    player=landing;
+                    player.yaw=path*.39269908f;
+                    for(int n=0;n<400;++n) {
+                        auto previous=player.pos;
+                        if(moveField(0x1080,1.f/30)) {
+                            if(player.pos.x!=previous.x || player.pos.z!=previous.z || player.pos.y!=previous.y ||
+                               player.distanceMoved || std::hypot(previous.x-room.angeliaCenter.x,previous.z-room.angeliaCenter.z)>100.001f)
+                                throw std::runtime_error("World limit rollback");
+                            recruited=true;
+                            break;
+                        }
+                        if(player.distanceMoved<.001f) break;
+                    }
+                }
+                if(!recruited || script.story.stage!=30 || !camp.recruited() || script.story.thirdId()!=1 ||
+                   camp.health(2)!=camp.maxFor(2) || camp.health(2)<=0 || !slot.write(checkpoint()) ||
+                   slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Aeon recruitment");
+                auto joined=slot.read(worldStatus).value();
+                script.restoreStory(joined.story);
+                if(!player.restore(joined) || moveField(0x1080,1.f/30) || player.distanceMoved<.001f)
+                    throw std::runtime_error("Aeon release");
+                arkKeys({SDLK_M});
+                if(shots) view.capture="aeon-party.bmp";
+                view.render(r,room,player,pilot,0.f);
+                camp.cmd=3;
+                arkKeys({SDLK_RETURN,SDLK_UP});
+                if(camp.who!=2 || camp.pilotName(2)!="Aeon") throw std::runtime_error("Aeon status");
+                if(shots) view.capture="aeon-status.bmp";
+                view.render(r,room,player,pilot,0.f);
+                field_key(SDLK_M);
+                camp.cmd=camp.who=0;
+                WorldEncounters aeonFight;
+                aeonFight.members={65535,65535,2,65535,65535};
+                startBattle(aeonFight,2);
+                if(initialTeam.third.id!=1 || initialTeam.thirdParts[0]!=7 || initialTeam.count[2]!=3 ||
+                   initialTeam.choice(2,0).item!=609 || initialTeam.choice(2,1).item!=478 || initialTeam.choice(2,2).item!=457)
+                    throw std::runtime_error("Aeon loadout");
+                for(int i=0;i<2;++i) {
+                    roaming.tick(.2f);
+                    arkKeys({SDLK_RETURN,SDLK_RETURN,SDLK_RETURN});
+                }
+                roaming.tick(.2f);
+                if(roaming.actor!=2) throw std::runtime_error("Aeon turn");
+                arkKeys({SDLK_RETURN,SDLK_UP});
+                if(shots) view.capture="aeon-command.bmp";
+                view.render(r,room,player,pilot,frame,nullptr,&script.pages.front());
+                field_key(SDLK_RETURN);
+                if(roaming.step!=BattleMenu::Attack || roaming.selected!=2 || initialTeam.third.charge>=3)
+                    throw std::runtime_error("Aeon cannon requires three EN");
+                arkKeys({SDLK_UP,SDLK_RETURN,SDLK_RETURN});
+                if(roaming.step!=BattleMenu::Playback || roaming.command.item!=478)
+                    throw std::runtime_error("Aeon machine gun order");
+                for(int round=0;round<20;++round) {
+                    for(int t=0;t<1800 && roaming.step==BattleMenu::Playback;++t) roaming.tick(.1f);
+                    if(roaming.step!=BattleMenu::Pending || roaming.defeated()) throw std::runtime_error("Aeon battle");
+                    bool won=roaming.won();
+                    field_key(SDLK_RETURN);
+                    if(won) break;
+                    for(int i=0;i<3 && roaming.step!=BattleMenu::Playback;++i) {
+                        roaming.tick(.2f);
+                        arkKeys({SDLK_RETURN,SDLK_RETURN,SDLK_RETURN});
+                    }
+                }
+                if(!script.pages.empty() || !script.story.aeonExp || script.story.halExp!=joined.story.halExp ||
+                   !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                    throw std::runtime_error("Aeon settlement");
+                std::cout<<"Aeon joins "<<script.story.stage<<" "<<joined.story.aeonHp<<" "<<script.story.aeonHp<<" "
+                         <<script.story.aeonExp<<" "<<script.story.credits<<std::endl;
+                enterWorld(3536);
+                requestedChoice=1;
+                crossGate(3536,4);
+                if(script.story.stage!=30 || answer!=1) throw std::runtime_error("Eisengrad refusal");
+                requestedChoice=0;
+                crossGate(3536,18197);
+                if(script.story.stage!=31 || room.contact.id!=1522) throw std::runtime_error("Eisengrad entry");
+                crossGate(3518,4);
+                crossGate(3536,18197);
+                camp.cmd=0;
+                for(int who=0;who<2;++who) if(camp.health(who)<camp.maxFor(who)) {
+                    arkKeys({SDLK_M,SDLK_RETURN});
+                    auto kit=std::find(camp.order.begin(),camp.order.end(),852u);
+                    if(kit==camp.order.end()) throw std::runtime_error("Eisengrad kit shortage");
+                    camp.cursor=int(kit-camp.order.begin());
+                    field_key(SDLK_RETURN);
+                    for(int i=0;i<3 && camp.who!=who;++i) field_key(SDLK_DOWN);
+                    arkKeys({SDLK_RETURN,SDLK_M});
+                }
+                interactDungeon(2731);
+                if(!confirmSave) throw std::runtime_error("Eisengrad station");
+                field_key(SDLK_RETURN);
+                if(slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Eisengrad save");
+                field_key(SDLK_RETURN);
+                if(shots) view.capture="eisengrad-entry.bmp";
+                view.render(r,room,player,pilot,frame);
+                // Follow the straight road from arrival 3518 into the first contact.
+                player=Player(room);
+                active=player.trigger(room);
+                int steps=0;
+                while(steps<600 && player.trigger(room)!=1522 && player.step(.25f,0)) ++steps;
+                if(!steps || player.trigger(room)!=1522 || !events() || !guardianBattle || script.pages.empty() ||
+                   initialTeam.terrain!=20 || initialTeam.opponents[1].id!=169 || initialTeam.opponents[2].id!=169 ||
+                   initialTeam.opponents[1].hp!=130 || initialTeam.opponents[2].hp!=130)
+                    throw std::runtime_error("Guardian contact "+std::to_string(steps));
+                if(shots) view.capture="guardian-fight.bmp";
+                view.render(r,room,player,pilot,frame,nullptr,&script.pages.front());
+                // Smoke only. Preview legal orders on copies, then issue the best round through the UI.
+                auto planOrders=[](const BattleMenu& start) {
+                    std::array<int,3> best{}, orders{};
+                    int high=-100000000;
+                    auto search=[&](auto&& self,const BattleMenu& m)->void {
+                        if(m.step==BattleMenu::Playback) {
+                            int score=0;
+                            for(auto& e:m.turn.enemies) if(e.id!=0xffff && e.hp>0) score-=3*e.hp+550;
+                            for(auto& a:{m.turn.player,m.turn.partner,m.turn.third}) if(a.hp>0) score+=a.hp+180;
+                            if(score>high) { high=score; best=orders; }
+                            return;
+                        }
+                        int a=m.actor;
+                        for(int j=-3;j<m.setup.count[a];++j) {
+                            auto trial=m;
+                            auto& cmd=trial.command;
+                            cmd={}; cmd.actor=uint8_t(a); cmd.targets[1]=255;
+                            if(j<0) {
+                                int who=-1-j, kit=!m.setup.ally(who).hp;
+                                if(!m.eligible(kit,who) || m.available(kit)<=0) continue;
+                                cmd.kind=4; cmd.item=kit?858:852; cmd.targets[0]=uint8_t(who);
+                            } else {
+                                auto& attack=m.setup.choice(a,j);
+                                if(attack.cost>m.setup.ally(a).charge) continue;
+                                cmd.kind=1; cmd.item=attack.item; cmd.extra=255;
+                            }
+                            if(j<0) {
+                                orders[a]=j;
+                                trial.submit();
+                                self(self,trial);
+                            } else {
+                                for(int t=0;t<5;++t) {
+                                    auto& enemy=m.setup.opponents[t];
+                                    if(enemy.id==0xffff || enemy.hp<=0) continue;
+                                    auto shot=trial;
+                                    shot.command.targets[0]=uint8_t(6+t);
+                                    orders[a]=10*t+j;
+                                    shot.submit();
+                                    self(self,shot);
+                                }
+                            }
+                        }
+                    };
+                    search(search,start);
+                    return best;
+                };
+                auto fightContact=[&] {
+                // Separate deterministic smoke fixture for the five-enemy team.
+                if(fixedContact==1467) roaming.seed+=3;
+                if(fixedContact==1535) roaming.seed+=3; // Smoke fixture for the five-unit siege team.
+                if(fixedContact==1335) roaming.seed+=6; // Deterministic smoke input for team 904.
+                for(int round=0;round<80;++round) {
+                    auto orders=(fixedContact==1335 || mineFight(fixedContact) || fixedContact>=1462)?planOrders(roaming):std::array<int,3>{};
+                    for(int i=0;i<3 && roaming.step!=BattleMenu::Playback;++i) {
+                        roaming.tick(.2f);
+                        if(fixedContact==1335 || mineFight(fixedContact) || fixedContact>=1462) {
+                            int j=orders[roaming.actor];
+                            if(j<0) {
+                                int who=-1-j;
+                                arkKeys({SDLK_UP,SDLK_RETURN});
+                                if(!roaming.setup.ally(who).hp) field_key(SDLK_DOWN);
+                                field_key(SDLK_RETURN);
+                                for(int k=0;k<3 && roaming.recipient!=who;++k) field_key(SDLK_RIGHT);
+                            } else {
+                                field_key(SDLK_RETURN);
+                                for(int k=0;k<j%10;++k) field_key(SDLK_DOWN);
+                                field_key(SDLK_RETURN);
+                                for(int k=0;k<5 && roaming.target!=j/10;++k) field_key(SDLK_RIGHT);
+                            }
+                            field_key(SDLK_RETURN);
+                            continue;
+                        }
+                        if(fixedContact && i==0 && roaming.available(0)>0) {
+                            int weakest=-1;
+                            for(int n=0;n<3;++n) if(roaming.eligible(0,n) && roaming.setup.ally(n).hp<155 &&
+                                (weakest<0 || roaming.setup.ally(n).hp<roaming.setup.ally(weakest).hp)) weakest=n;
+                            if(weakest>=0) {
+                                arkKeys({SDLK_UP,SDLK_RETURN,SDLK_RETURN});
+                                for(int n=0;n<3 && roaming.recipient!=weakest;++n) field_key(SDLK_RIGHT);
+                                field_key(SDLK_RETURN);
+                                continue;
+                            }
+                        }
+                        field_key(SDLK_RETURN);
+                        for(int j=0;j<roaming.setup.count[roaming.actor] && roaming.step==BattleMenu::Attack;++j) {
+                            field_key(SDLK_UP);
+                            field_key(SDLK_RETURN);
+                        }
+                        if(roaming.step!=BattleMenu::Target) throw std::runtime_error("Guardian order");
+                        field_key(SDLK_RETURN);
+                    }
+                    for(int t=0;t<1800 && roaming.step==BattleMenu::Playback;++t) roaming.tick(.1f);
+                    if(roaming.step!=BattleMenu::Pending || roaming.defeated()) throw std::runtime_error("Contact battle round "+std::to_string(round)+" step "+std::to_string(roaming.step)+" lost "+std::to_string(roaming.defeated()));
+                    bool won=roaming.won();
+                    field_key(SDLK_RETURN);
+                    if(won) break;
+                }
+                };
+                fightContact();
+                if(!script.pages.empty() || script.story.stage!=33 || guardianBattle || room.contact.id ||
+                   !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                    throw std::runtime_error("Guardian settlement");
+                auto clearedGate=slot.read(worldStatus).value();
+                auto revisit=load_room(archive,mods,{clearedGate.area,3518},contactCleared(clearedGate.area,clearedGate.story.stage));
+                if(revisit.contact.id) throw std::runtime_error("Guardian replay");
+                std::cout<<"Eisengrad Guardians "<<steps<<" "<<script.story.stage<<" "<<script.story.credits<<std::endl;
+                crossGate(3072,18199);
+                int halSteps=0;
+                while(halSteps<1000 && player.trigger(room)!=1523 && player.step(.25f,0)) ++halSteps;
+                if(!halSteps || player.trigger(room)!=1523 || !events() || room.area!=17569 || script.story.stage!=35)
+                    throw std::runtime_error("Hal transfer "+std::to_string(halSteps));
+                if(shots) view.capture="eisengrad-town.bmp";
+                view.render(r,room,player,pilot,frame);
+                int bridgeSteps=0;
+                while(bridgeSteps<500 && player.trigger(room)!=3565 && player.step(0,-.05f)) ++bridgeSteps;
+                if(!bridgeSteps || player.trigger(room)!=3565 || !events() || room.area!=17571)
+                    throw std::runtime_error("Eisengrad bridge walk "+std::to_string(bridgeSteps));
+                std::cout<<"Eisengrad bridge steps "<<bridgeSteps<<std::endl;
+                crossGate(3565,17569);
+                crossGate(3536,4);
+                if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Town return save");
+                crossGate(3536,17569);
+                crossGate(3565,17571);
+                crossGate(2829,17611);
+                crossGate(2840,17615);
+                crossGate(2843,17607);
+                if(script.story.stage!=38) throw std::runtime_error("Hal briefing");
+                crossGate(2843,17615);
+                crossGate(2843,17607);
+                crossGate(2843,17615);
+                crossGate(2840,17611);
+                crossGate(2829,17571);
+                crossGate(3565,17569);
+                crossGate(3536,4);
+                if(script.story.stage!=39 || !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Hal briefing save");
+                crossGate(3536,17569);
+                std::cout<<"Hal transfer "<<halSteps<<" "<<script.story.stage<<" "<<room.area<<std::endl;
+                // DN13A05 has a town exit. TN03A01 uses the same arrival for its world gate
+                // and its dungeon marker, with no reverse 3518 HIT face.
+                room=load_room(archive,mods,{18205,3078},true);
+                player=Player(room);
+                crossGate(3078,17569);
+                if(room.area!=17569 || script.story.stage!=39) throw std::runtime_error("DN13 town exit");
+                int dnLinks=0;
+                for(unsigned area=18197;area<=18257;area+=2) {
+                    auto probe=load_room(archive,mods,{area,0},true);
+                    Player spawn(probe);
+                    for(auto route:probe.routes) if(dn13(route.destination.area)) {
+                        auto other=load_room(archive,mods,route.destination,true);
+                        Player arrival(other);
+                        ++dnLinks;
+                    }
+                }
+                if(dnLinks!=74) throw std::runtime_error("DN13 dnLinks "+std::to_string(dnLinks));
+                std::cout<<"DN13 rooms 31 links "<<dnLinks<<std::endl;
+                enterWorld(3503);
+                crossGate(3503,4);
+                if(script.story.stage!=39) throw std::runtime_error("Pirate Base early access");
+                auto beforePort=script.story;
+                for(int reply:{0,1}) {
+                    script.restoreStory(beforePort);
+                    enterWorld(3535);
+                    requestedChoice=reply;
+                    crossGate(3535,17531);
+                    if(script.story.stage!=41 || answer!=reply || room.objects.empty())
+                        throw std::runtime_error("Port Marley arrival");
+                    if(shots) view.capture="marley-arrival.bmp";
+                    view.render(r,room,player,pilot,frame);
+                    crossGate(3535,4);
+                    if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                        throw std::runtime_error("Port Marley save");
+                    crossGate(3535,17531);
+                    std::cout<<"Port Marley gate "<<reply<<" "<<script.story.stage<<std::endl;
+                }
+                crossGate(3557,17533);
+                crossGate(3559,17535);
+                int dockSteps=0;
+                while(dockSteps<400 && player.trigger(room)!=1918 && player.step(0,.05f)) ++dockSteps;
+                if(!dockSteps || player.trigger(room)!=1918 || !events() || !script.story.dockSeen || room.contact.id ||
+                   script.story.stage!=41 || !player.step(0,0)) throw std::runtime_error("Dock meeting "+std::to_string(dockSteps));
+                std::cout<<"Aeon dock "<<dockSteps<<" "<<script.story.stage<<" "<<script.story.dockSeen<<std::endl;
+                crossGate(3559,17533);
+                crossGate(3557,17531);
+                crossGate(3535,4);
+                if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Dock save");
+                script.restoreStory(slot.read(worldStatus)->story);
+                crossGate(3535,17531);
+                crossGate(3557,17533);
+                crossGate(3559,17535);
+                if(room.contact.id) throw std::runtime_error("Dock scene replay");
+                interactDungeon(2);
+                if(!prompt || prompt->messageId!=4941) throw std::runtime_error("Aeon followup");
+                for(int i=0;i<20 && prompt;++i) field_key(SDLK_RETURN);
+                if(prompt) throw std::runtime_error("Aeon dialogue");
+                crossGate(3559,17533);
+                crossGate(3557,17531);
+                crossGate(2819,17545);
+                crossGate(3563,17555);
+                crossGate(2825,17549);
+                requestedChoice=1;
+                interactDungeon(97);
+                if(answer!=1 || script.story.stage!=41 || prompt) throw std::runtime_error("Constable refusal");
+                requestedChoice=0;
+                interactDungeon(97);
+                if(answer!=0 || script.story.stage!=44 || prompt) throw std::runtime_error("Constable accepted");
+                interactDungeon(97);
+                if(!prompt || prompt->messageId!=4934) throw std::runtime_error("Constable repeat");
+                for(int i=0;i<20 && prompt;++i) field_key(SDLK_RETURN);
+                if(prompt) throw std::runtime_error("Constable dialogue");
+                crossGate(2825,17555);
+                crossGate(3563,17545);
+                crossGate(2819,17531);
+                crossGate(3535,4);
+                if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Constable save");
+                std::cout<<"Port Marley return "<<script.story.stage<<" "<<room.area<<std::endl;
+                enterWorld(3503);
+                crossGate(3503,18025);
+                if(script.story.stage!=45) throw std::runtime_error("Pirate Base entry");
+                if(shots) view.capture="pirate-entry.bmp";
+                view.render(r,room,player,pilot,frame);
+                // Isolate combat coverage from supplies consumed by the earlier regression fights.
+                script.durability=8;
+                script.story.fritzUpgrade=script.story.aeonUpgrade=8;
+                view.inventory.items[852]=80;
+                camp.refresh();
+                auto fightDefender=[&](unsigned id) {
+                    if(siegeFight(id) || id==1335 || mineFight(id)) {
+                        view.inventory.items[852]=99;
+                        view.inventory.items[858]=50;
+                        camp.refresh();
+                    }
+                    if(id!=1358) for(int who=0;who<3;++who) for(int kitNo=0;kitNo<5 && camp.health(who)<camp.maxFor(who);++kitNo) {
+                        camp.cmd=0;
+                        arkKeys({SDLK_M,SDLK_RETURN});
+                        auto kit=std::find(camp.order.begin(),camp.order.end(),852u);
+                        if(kit==camp.order.end()) throw std::runtime_error("Pirate repair stock");
+                        camp.cursor=int(kit-camp.order.begin());
+                        field_key(SDLK_RETURN);
+                        for(int i=0;i<3 && camp.who!=who;++i) field_key(SDLK_DOWN);
+                        arkKeys({SDLK_RETURN,SDLK_M});
+                    }
+                    auto it=std::find_if(room.defenders.begin(),room.defenders.end(),[&](auto& c){return c.id==id;});
+                    if(it==room.defenders.end()) throw std::runtime_error("Missing pirate "+std::to_string(id));
+                    bool reached=false;
+                    for(int j=0;j<32 && !reached;++j) {
+                        player.pos=it->center;
+                        // The A02 trigger origin is 2.31 units below its walkable surface.
+                        if(id==1329) player.pos.y+=2.31f;
+                        // The northern siege markers sit two units below the street.
+                        if(id>=1532 && id<=1534) player.pos.y=0;
+                        player.pos.x+=.7f*it->reach*std::sin(j*.19634954f);
+                        player.pos.z+=.7f*it->reach*std::cos(j*.19634954f);
+                        reached=player.step(0,0) && player.trigger(room)==id && (id==1335 || (mineFight(id) && player.defenderTerrain()!=1) || id>=1462 || id==1358 || player.defenderTerrain()==17 || j>=24);
+                    }
+                    active=0;
+                    if(!reached || !events()) throw std::runtime_error("Defender trigger "+std::to_string(id));
+                    if(id==1358) return;
+                    if(siegeFight(id)) std::cout<<"Siege arena "<<id<<" "<<initialTeam.terrain<<std::endl;
+                    if(fixedContact!=id || (siegeFight(id)?!initialTeam.terrain:id==1335?initialTeam.terrain!=12:mineFight(id)?(initialTeam.terrain!=11 && initialTeam.terrain!=48 && initialTeam.terrain!=1):id>=1462?initialTeam.terrain!=21:id==1352?initialTeam.terrain!=14:(initialTeam.terrain!=13 && !(id==1355 && initialTeam.terrain==1)))) throw std::runtime_error("Pirate arena "+std::to_string(initialTeam.terrain));
+                    std::string image=siegeFight(id)?"siege-"+std::to_string(id)+".bmp":id==1335?"xamel-battle.bmp":script.story.thirdSlot==2?"gavenger-battle.bmp":script.story.thirdSlot==1 && !mineFight(id)?"tremmie-battle.bmp":
+                        (mineFight(id)?"mine-":id>=1462?"dn10-":"pirate-")+std::to_string(id)+".bmp";
+                    if(shots) view.capture=image.c_str();
+                    view.render(r,room,player,pilot,frame,nullptr,&script.pages.front());
+                    if(script.story.thirdSlot==1 && !mineFight(id) && !siegeFight(id)) {
+                        if(initialTeam.count[2]!=5 || initialTeam.choice(2,0).item!=531 ||
+                           initialTeam.choice(2,1).item!=480 || initialTeam.choice(2,2).item!=447 ||
+                           initialTeam.choice(2,3).item!=447 || initialTeam.choice(2,4).item!=574 ||
+                           initialTeam.thirdPositions!=std::array<uint16_t,6>{0,1,4,3,5,0})
+                            throw std::runtime_error("GM Command mounts");
+                        for(int i=0;i<2;++i) {
+                            roaming.tick(.2f);
+                            arkKeys({SDLK_RETURN,SDLK_RETURN,SDLK_RETURN});
+                        }
+                        roaming.tick(.2f);
+                        arkKeys({SDLK_RETURN,SDLK_UP});
+                        if(roaming.actor!=2 || roaming.selected!=4) throw std::runtime_error("Tremmie turn");
+                        if(shots) view.capture="tremmie-command.bmp";
+                        view.render(r,room,player,pilot,frame,nullptr,&script.pages.front());
+                        arkKeys({SDLK_RETURN,SDLK_RETURN});
+                        if(roaming.step!=BattleMenu::Playback || roaming.command.item!=574)
+                            throw std::runtime_error("Tremmie command");
+                        restartBattle();
+                    }
+                    fightContact();
+                    if(fixedContact || !script.pages.empty() || std::any_of(room.defenders.begin(),room.defenders.end(),
+                        [&](auto& c){return c.id==id;})) throw std::runtime_error("Pirate settlement");
+                    std::cout<<(siegeFight(id)?"Siege win ":id==1335?"Xamel win ":script.story.thirdSlot==2?"Gavenger win ":mineFight(id)?"Mine win ":script.story.thirdSlot?"Tremmie win ":id>=1462?"DN10 win ":"Pirate win ")<<id<<" "<<script.story.stage<<" "<<script.story.credits<<" "
+                             <<script.story.hp<<" "<<script.story.fritzHp<<" "<<script.story.thirdHp()<<std::endl;
+                };
+                crossGate(3678,18027);
+                fightDefender(1353);
+                crossGate(3678,18025);
+                crossGate(3679,18029);
+                crossGate(3680,18031);
+                fightDefender(1354);
+                interactDungeon(2709);
+                if(!confirmSave) throw std::runtime_error("Pirate save point");
+                field_key(SDLK_RETURN);
+                if(slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Pirate save");
+                field_key(SDLK_RETURN);
+                crossGate(3681,18033);
+                fightDefender(1355);
+                fightDefender(1356);
+                crossGate(3684,18035);
+                crossGate(3684,18033);
+                if(script.story.stage!=46 || std::any_of(room.defenders.begin(),room.defenders.end(),
+                    [](auto& c){return c.id==1356;})) throw std::runtime_error("Pirate story replay");
+                crossGate(3685,18037);
+                fightDefender(1357);
+                crossGate(3687,18039);
+                fightDefender(1358);
+                if(script.story.stage!=47 || !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                    throw std::runtime_error("Pirate warning save");
+                std::cout<<"Pirate warning "<<script.story.stage<<" "<<room.area<<std::endl;
+                fightDefender(1352);
+                if(script.story.stage!=52 || room.area!=18037 || !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                    throw std::runtime_error("Zock return save");
+                std::cout<<"Zock return "<<script.story.stage<<" "<<room.area<<std::endl;
+                crossGate(3687,18039);
+                if(!room.defenders.empty()) throw std::runtime_error("Zock respawn");
+                enterWorld(3535);
+                crossGate(3535,17531);
+                crossGate(2819,17545);
+                crossGate(3563,17555);
+                crossGate(2825,17549);
+                auto beforeBounty=script.story.credits;
+                interactDungeon(97);
+                if(prompt || !script.story.bountyPaid || script.story.credits!=beforeBounty+2000)
+                    throw std::runtime_error("Pirate bounty");
+                interactDungeon(97);
+                if(!prompt || prompt->messageId!=4934 || script.story.credits!=beforeBounty+2000)
+                    throw std::runtime_error("Repeated pirate bounty");
+                for(int i=0;i<20 && prompt;++i) field_key(SDLK_RETURN);
+                crossGate(2825,17555);
+                crossGate(3563,17545);
+                crossGate(2819,17531);
+                crossGate(3535,4);
+                if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                    throw std::runtime_error("Pirate bounty save");
+                std::cout<<"Marley bounty "<<beforeBounty<<" "<<script.story.credits<<std::endl;
+                enterWorld(3536);
+                crossGate(3536,17569);
+                crossGate(3565,17571);
+                crossGate(2829,17611);
+                crossGate(2840,17615);
+                auto supplies=view.inventory.items;
+                for(unsigned k:{902u,892u,936u}) supplies[k]=uint8_t(std::min(99,int(supplies[k])+(k==902?50:1)));
+                for(int visit=0;visit<2;++visit) {
+                    crossGate(2843,17607);
+                    if(script.story.stage!=53 || view.inventory.items!=supplies) throw std::runtime_error("Hal supplies");
+                    crossGate(2843,17615);
+                }
+                crossGate(2840,17611);
+                crossGate(2829,17571);
+                crossGate(3565,17569);
+                crossGate(3536,4);
+                if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Hal supply save");
+                std::cout<<"Hal supplies "<<script.story.stage<<" "<<int(supplies[902])<<" "<<int(supplies[892])<<" "<<int(supplies[936])<<std::endl;
+                enterWorld(3529);
+                crossGate(3529,18639);
+                if(room.objects.size()!=3) throw std::runtime_error("G System 02 objects");
+                interactDungeon(2760);
+                if(!confirmSave) throw std::runtime_error("G System 02 station");
+                field_key(SDLK_RETURN);
+                if(slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("G System 02 station save");
+                field_key(SDLK_RETURN);
+                if(prompt) throw std::runtime_error("Station dismissal");
+                crossGate(3758,18641);
+                player.pos=room.contact.center;
+                active=0;
+                if(!player.step(0,0) || !events() || script.story.stage!=54 || room.contact.id)
+                    throw std::runtime_error("G System 02 Aeon contact");
+                auto card=view.inventory.items[936];
+                view.inventory.items[936]=0;
+                crossGate(3267,18641);
+                if(script.story.system02) throw std::runtime_error("Missing card accepted");
+                view.inventory.items[936]=card;
+                crossGate(3267,18643);
+                if(script.story.system02!=Story::CardDoor || !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                    throw std::runtime_error("Card door persistence");
+                crossGate(3268,18643);
+                interactDungeon(1229);
+                if(room.system02Flags!=7) throw std::runtime_error("Switch not activated");
+                interactDungeon(1229);
+                if(script.story.system02!=7 || !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                    throw std::runtime_error("G System 02 switch persistence");
+                crossGate(3268,18645);
+                if(script.story.stage!=55 || !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                    throw std::runtime_error("G System 02 activation");
+                player.pos=room.contact.center;
+                active=0;
+                if(!player.step(0,0) || player.trigger(room)!=1739) throw std::runtime_error("Gavenger approach");
+                if(shots) view.capture="system02-core.bmp";
+                view.render(r,room,player,pilot,frame);
+                if(!events() || script.story.stage!=57 || room.contact.id || !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                    throw std::runtime_error("Gavenger return");
+                crossGate(3268,18643);
+                crossGate(3268,18645);
+                if(room.contact.id) throw std::runtime_error("Gavenger repeated");
+                crossGate(3268,18643);
+                crossGate(3267,18641);
+                if(room.contact.id) throw std::runtime_error("G System 02 repeated Aeon");
+                crossGate(3758,18639);
+                crossGate(3529,4);
+                std::cout<<"System 02 return "<<script.story.stage<<" "<<script.story.system02<<" "<<room.area<<std::endl;
+                enterWorld(3512);
+                crossGate(3512,18179);
+                interactDungeon(2725);
+                if(!confirmSave) throw std::runtime_error("DN10 station");
+                field_key(SDLK_RETURN);
+                if(slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("DN10 station save");
+                field_key(SDLK_RETURN);
+                crossGate(3066,18181);
+                if(room.defenders.size()!=5 || room.objects.size()!=5) throw std::runtime_error("DN10 roster");
+                for(unsigned id=1463;id<=1467;++id) {
+                    view.inventory.items[852]=99;
+                    view.inventory.items[858]=50;
+                    camp.refresh();
+                    fightDefender(id);
+                }
+                if(!room.defenders.empty()) throw std::runtime_error("DN10 room clear");
+                crossGate(3067,18181);
+                if(script.story.stage!=57) throw std::runtime_error("DN10 locked gate");
+                crossGate(3066,18179);
+                crossGate(3512,4);
+                enterWorld(3513);
+                crossGate(3513,18183);
+                auto beforeTremmie=checkpoint();
+                auto beforeTremmieOrder=camp.order;
+                for(int reply:{0,1}) {
+                    if(reply) {
+                        script.restoreStory(beforeTremmie.story);
+                        view.inventory=beforeTremmie.inventory;
+                        camp.order=beforeTremmieOrder;
+                        camp.refresh();
+                        room=load_room(archive,mods,{18183,3067});
+                        player=Player(room);
+                        active=0;
+                    }
+                    requestedChoice=reply;
+                    fightDefender(1462);
+                    if(answer!=reply || !script.story.tremmieJoined() || !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                        throw std::runtime_error("Tremmie recruitment");
+                }
+                crossGate(3513,4);
+                crossGate(3513,18183);
+                if(!room.defenders.empty()) throw std::runtime_error("Tremmie replay");
+                auto& party60=script.story;
+                auto savedAeon=party60.aeonHp, savedExp=party60.aeonExp;
+                camp.cmd=4;
+                arkKeys({SDLK_M,SDLK_RETURN,SDLK_UP});
+                if(camp.mode!=Camp::Switch || camp.who!=3) throw std::runtime_error("Tremmie selection");
+                if(shots) view.capture="tremmie-switch.bmp";
+                view.render(r,room,player,pilot,0.f);
+                field_key(SDLK_RETURN);
+                if(party60.thirdId()!=3 || camp.health(2)!=camp.maxFor(2) || !slot.write(checkpoint()) ||
+                   slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Tremmie slot");
+                script.restoreStory(slot.read(worldStatus)->story);
+                if(shots) view.capture="tremmie-party.bmp";
+                view.render(r,room,player,pilot,0.f);
+                camp.cmd=3;
+                arkKeys({SDLK_RETURN,SDLK_UP});
+                if(camp.who!=2 || camp.pilotName(2)!="Tremmie") throw std::runtime_error("Tremmie status");
+                if(shots) view.capture="tremmie-status.bmp";
+                view.render(r,room,player,pilot,0.f);
+                field_key(SDLK_M);
+                camp.cmd=camp.who=0;
+                crossGate(3067,18181);
+                if(party60.stage!=61) throw std::runtime_error("DN10 unlock");
+                fightDefender(1465);
+                std::cout<<"Tremmie party "<<initialTeam.third.id<<" "<<initialTeam.thirdParts[0]<<" "
+                         <<initialTeam.thirdMax<<" "<<initialTeam.count[2]<<" "<<initialTeam.choice(2,0).item<<" "
+                         <<initialTeam.choice(2,1).item<<" "<<initialTeam.choice(2,2).item<<" "<<initialTeam.choice(2,3).item<<" "
+                         <<initialTeam.choice(2,4).item<<" "<<party60.tremmieExp<<std::endl;
+                if(initialTeam.third.id!=3 || initialTeam.thirdParts[0]!=1 || !party60.tremmieExp ||
+                   party60.aeonHp!=savedAeon || party60.aeonExp!=savedExp || !slot.write(checkpoint()) ||
+                   slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Tremmie settlement");
+                camp.cmd=4;
+                arkKeys({SDLK_M,SDLK_RETURN,SDLK_DOWN,SDLK_DOWN,SDLK_RETURN,SDLK_M});
+                if(party60.thirdId()!=1 || party60.thirdHp()!=savedAeon) throw std::runtime_error("Restore Aeon");
+                camp.cmd=camp.who=0;
+                crossGate(3067,18183);
+                crossGate(3513,4);
+                if(party60.stage!=62 || !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                    throw std::runtime_error("DN10 world introduction");
+                std::cout<<"DN10 return "<<script.story.stage<<" "<<room.area<<" "<<answer<<std::endl;
+                enterWorld(3537);
+                crossGate(3537,6);
+                if(party60.stage!=64) throw std::runtime_error("El Dar Samnia entry");
+                crossGate(3589,17671);
+                if(party60.stage!=65) throw std::runtime_error("Olivia introduction");
+                crossGate(3590,17673);
+                if(room.contact.id!=1929) throw std::runtime_error("Samnia side contact");
+                player.pos=room.contact.center;
+                active=0;
+                if(!events() || !party60.samniaSeen || room.contact.id) throw std::runtime_error("Samnia conversation");
+                crossGate(3590,17671);
+                crossGate(3590,17673);
+                if(room.contact.id) throw std::runtime_error("Repeated Samnia conversation");
+                crossGate(3590,17671);
+                crossGate(3589,6);
+                crossGate(3537,4);
+                enterWorld(3501);
+                crossGate(3501,4);
+                if(party60.stage!=65) throw std::runtime_error("Mining Base lock");
+                enterWorld(3537);
+                crossGate(3537,6);
+                crossGate(3589,17671);
+                crossGate(3592,17683);
+                crossGate(3598,17685);
+                crossGate(3599,17687);
+                crossGate(2867,17701);
+                if(room.contact.id!=1928) throw std::runtime_error("Elder contact");
+                player.pos=room.contact.center;
+                active=0;
+                if(!events() || party60.stage!=67 || room.contact.id) throw std::runtime_error("Elder meeting");
+                crossGate(2867,17687);
+                crossGate(2867,17701);
+                if(room.contact.id) throw std::runtime_error("Elder replay");
+                crossGate(2867,17687);
+                crossGate(3599,17685);
+                crossGate(3598,17683);
+                crossGate(3592,17671);
+                crossGate(3589,6);
+                crossGate(3537,4);
+                if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                    throw std::runtime_error("El Dar Samnia save");
+                crossGate(3537,6);
+                crossGate(3589,17671);
+                crossGate(3589,6);
+                crossGate(3537,4);
+                std::cout<<"El Dar Samnia return "<<party60.stage<<" "<<room.area<<" "<<party60.samniaSeen<<std::endl;
+                enterWorld(3501);
+                crossGate(3501,17981);
+                if(party60.stage!=70) throw std::runtime_error("Mining Base intro");
+                if(shots) view.capture="mine-entry.bmp";
+                view.render(r,room,player,pilot,frame);
+                interactDungeon(2704);
+                if(!confirmSave) throw std::runtime_error("Mining Base save");
+                field_key(SDLK_RETURN);
+                if(slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Mining Base save read");
+                field_key(SDLK_RETURN);
+                for(unsigned file=17981;file<=17999;file+=2) {
+                    auto probe=load_room(archive,mods,{file,0});
+                    std::cout<<"Mine room "<<file<<" "<<probe.defenders.size()<<" "<<probe.objects.size()<<std::endl;
+                }
+                fightDefender(1328);
+                crossGate(3656,17983);
+                fightDefender(1329);
+                loot(2176,889,1);
+                crossGate(3656,17981);
+                crossGate(3657,17985);
+                fightDefender(1327);
+                crossGate(3659,17987);
+                loot(2177,887,3); loot(2178,503,1); loot(2179,941,1);
+                crossGate(3659,17985);
+                crossGate(3657,17981);
+                crossGate(3658,17989);
+                loot(2180,891,1);
+                fightDefender(1325);
+                fightDefender(1326);
+                crossGate(3661,17991);
+                crossGate(3663,17995);
+                party60.tremmieUpgrade=8;
+                party60.thirdSlot=1;
+                fightDefender(1321);
+                fightDefender(1323);
+                crossGate(3665,17997);
+                loot(2181,892,1); loot(2182,896,15); loot(2183,437,1);
+                fightDefender(1322);
+                crossGate(3665,17995);
+                crossGate(3666,17999);
+                player.pos=room.contact.center;
+                active=0;
+                if(!events() || party60.stage!=70) throw std::runtime_error("Mine warning");
+                crossGate(3666,17995);
+                crossGate(3663,17991);
+                crossGate(3662,17993);
+                if(room.contact.id!=1330) throw std::runtime_error("Mine ambush contact");
+                player.pos=room.contact.center;
+                active=0;
+                if(!events() || party60.stage!=71 || room.contact.id) throw std::runtime_error("Mine ambush");
+                for(unsigned id:{1324u,1331u,1332u,1333u,1334u}) fightDefender(id);
+                crossGate(3662,17991);
+                if(party60.stage!=73 || !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                    throw std::runtime_error("Mine escape");
+                crossGate(3661,17989);
+                crossGate(3658,17981);
+                crossGate(3501,4);
+                std::cout<<"Mine return "<<party60.stage<<" "<<room.area<<" "<<party60.credits<<std::endl;
+                // Revisit with the newly recruited Dom and leave both reserves untouched.
+                enterWorld(3501);
+                crossGate(3501,17981);
+                auto reserveBefore=party60;
+                camp.cmd=4;
+                arkKeys({SDLK_M,SDLK_RETURN,SDLK_UP});
+                if(camp.mode!=Camp::Switch || camp.who!=4) throw std::runtime_error("Gavenger selection");
+                if(shots) view.capture="gavenger-switch.bmp";
+                view.render(r,room,player,pilot,0.f);
+                field_key(SDLK_RETURN);
+                if(party60.thirdId()!=4 || camp.health(2)!=camp.maxFor(2) || !slot.write(checkpoint()) ||
+                   slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Gavenger slot");
+                script.restoreStory(slot.read(worldStatus)->story);
+                if(shots) view.capture="gavenger-party.bmp";
+                view.render(r,room,player,pilot,0.f);
+                camp.cmd=3;
+                arkKeys({SDLK_RETURN,SDLK_UP});
+                if(camp.who!=2 || camp.pilotName(2)!="Gavenger") throw std::runtime_error("Gavenger status");
+                if(shots) view.capture="gavenger-status.bmp";
+                view.render(r,room,player,pilot,0.f);
+                field_key(SDLK_M);
+                camp.cmd=camp.who=0;
+                fightDefender(1328);
+                std::cout<<"Gavenger party "<<initialTeam.third.id<<" "<<initialTeam.thirdParts[0]<<" "
+                         <<initialTeam.thirdMax<<" "<<initialTeam.count[2];
+                for(int i=0;i<initialTeam.count[2];++i) std::cout<<" "<<initialTeam.choice(2,i).item<<"/"<<int(initialTeam.thirdPositions[i]);
+                std::cout<<" "<<party60.gavengerExp<<std::endl;
+                if(initialTeam.third.id!=4 || initialTeam.thirdParts[0]!=10 || party60.gavengerExp!=220 ||
+                   initialTeam.count[2]!=3 || initialTeam.choice(2,0).item!=552 || initialTeam.choice(2,1).item!=488 ||
+                   initialTeam.choice(2,2).item!=593 || initialTeam.thirdPositions!=std::array<uint16_t,6>{0,1,5,0,0,0} ||
+                   party60.aeonHp!=reserveBefore.aeonHp || party60.aeonExp!=reserveBefore.aeonExp ||
+                   party60.tremmieHp!=reserveBefore.tremmieHp || party60.tremmieExp!=reserveBefore.tremmieExp ||
+                   !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Gavenger settlement");
+                crossGate(3658,17989);
+                crossGate(3661,17991);
+                crossGate(3663,17995);
+                crossGate(3666,17999);
+                party60.gavengerUpgrade=8;
+                fightDefender(1335);
+                if(party60.stage!=79 || room.contact.id || !room.defenders.empty() ||
+                   !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Xamel settlement");
+                crossGate(3666,17995);
+                crossGate(3666,17999);
+                if(room.contact.id || !room.defenders.empty()) throw std::runtime_error("Xamel repeated");
+                crossGate(3666,17995);
+                crossGate(3663,17991);
+                crossGate(3661,17989);
+                crossGate(3658,17981);
+                crossGate(3501,4);
+                std::cout<<"Xamel return "<<party60.stage<<" "<<room.area<<std::endl;
+                enterWorld(3536);
+                crossGate(3536,18197);
+                if(party60.stage!=80 || room.contact.id!=1524 || !slot.write(checkpoint()) ||
+                   slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Eisengrad siege arrival");
+                if(shots) view.capture="siege-arrival.bmp";
+                view.render(r,room,player,pilot,frame);
+                crossGate(3518,4);
+                crossGate(3536,18197);
+                if(room.contact.id!=1524) throw std::runtime_error("Eisengrad siege revisit");
+                std::cout<<"Siege return "<<party60.stage<<" "<<room.area<<" "<<room.contact.id<<std::endl;
+                const auto siegeStart=checkpoint();
+                for(int reply:{0,1}) {
+                    if(reply) {
+                        script.restoreStory(siegeStart.story);
+                        room=load_room(archive,mods,{18197,3518},true,0,0,80);
+                        player=Player(room);
+                    }
+                    requestedChoice=reply;
+                    active=0;
+                    player.pos=room.contact.center;
+                    if(!events() || party60.stage!=81 || room.contact.id || answer!=0 ||
+                       !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                        throw std::runtime_error("Rezner recruitment");
+                    std::cout<<"Rezner reply "<<reply<<" "<<answer<<" "<<party60.reznerHp<<std::endl;
+                }
+                auto beforeGyan=party60;
+                camp.cmd=4;
+                arkKeys({SDLK_M,SDLK_RETURN,SDLK_UP});
+                if(camp.mode!=Camp::Switch || camp.who!=5) throw std::runtime_error("Rezner selection");
+                if(shots) view.capture="rezner-switch.bmp";
+                view.render(r,room,player,pilot,0.f);
+                field_key(SDLK_RETURN);
+                if(party60.thirdId()!=7 || camp.health(2)!=camp.maxFor(2) || !slot.write(checkpoint()) ||
+                   slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Rezner slot");
+                script.restoreStory(slot.read(worldStatus)->story);
+                if(shots) view.capture="rezner-party.bmp";
+                view.render(r,room,player,pilot,0.f);
+                camp.cmd=3;
+                arkKeys({SDLK_RETURN,SDLK_UP});
+                if(camp.who!=2 || camp.pilotName(2)!="Rezner") throw std::runtime_error("Rezner status");
+                if(shots) view.capture="rezner-status.bmp";
+                view.render(r,room,player,pilot,0.f);
+                field_key(SDLK_M);
+                camp.cmd=camp.who=0;
+                party60.reznerUpgrade=8;
+                crossGate(3072,18199);
+                fightDefender(1525);
+                std::cout<<"Rezner party "<<initialTeam.third.id<<" "<<initialTeam.thirdParts[0]<<" "
+                         <<initialTeam.thirdMax<<" "<<initialTeam.count[2];
+                for(int i=0;i<initialTeam.count[2];++i) std::cout<<" "<<initialTeam.choice(2,i).item<<"/"<<int(initialTeam.thirdPositions[i]);
+                std::cout<<" "<<party60.reznerExp<<std::endl;
+                if(initialTeam.third.id!=7 || initialTeam.thirdParts[0]!=13 || initialTeam.count[2]!=2 ||
+                   initialTeam.choice(2,0).item!=538 || initialTeam.choice(2,1).item!=424 ||
+                   initialTeam.thirdPositions!=std::array<uint16_t,6>{0,4,0,0,0,0} || party60.reznerExp!=420 ||
+                   party60.gavengerHp!=beforeGyan.gavengerHp || party60.gavengerExp!=beforeGyan.gavengerExp ||
+                   !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Rezner settlement");
+                fightDefender(1526); fightDefender(1527);
+                crossGate(3073,18201);
+                loot(2325,858,2); loot(2326,853,1); loot(2327,869,1);
+                for(unsigned id=1528;id<=1531;++id) fightDefender(id);
+                crossGate(3074,18203);
+                if(party60.stage!=83 || room.contact.id!=1539 || party60.siegeWins!=127 ||
+                   !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Siege advance");
+                std::cout<<"Siege advance "<<party60.stage<<" "<<room.area<<" "<<room.contact.id<<" "<<party60.siegeWins<<std::endl;
+                view.inventory.items[852]=80;
+                camp.refresh();
+                loot(2328,852,5); loot(2329,880,2); loot(2330,854,1);
+                player.pos=room.contact.center;
+                active=0;
+                if(!events() || room.contact.id || room.defenders.size()!=7) throw std::runtime_error("Siege wave");
+                if(shots) view.capture="siege-wave.bmp";
+                view.render(r,room,player,pilot,frame);
+                for(unsigned id=1532;id<=1538;++id) {
+                    fightDefender(id);
+                    if(id==1534) {
+                        if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Siege wave save");
+                        script.restoreStory(slot.read(worldStatus)->story);
+                        room=load_room(archive,mods,{18203,0},true,0,party60.siegeWins,party60.stage);
+                        if(room.contact.id || room.defenders.size()!=4) throw std::runtime_error("Siege wave restore");
+                    }
+                }
+                if(party60.stage!=84 || !room.defenders.empty() || room.contact.id ||
+                   !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Siege clear");
+                std::cout<<"Siege clear "<<party60.stage<<" "<<room.area<<" "<<party60.siegeWins<<" "<<party60.credits<<std::endl;
+                for(unsigned chest=2325;chest<=2330;++chest)
+                    if(!view.inventory.opened(chest)) throw std::runtime_error("Siege chest flag");
+                script.restoreStory(slot.read(worldStatus)->story);
+                if(!events() || quit || party60.stage!=86 || room.area!=17613 || party60.reznerJoined() ||
+                   party60.thirdSlot==3 || room.worldCell!=-1) throw std::runtime_error("Hal rescue transfer");
+                if(shots) view.capture="hal-rescue-awake.bmp";
+                view.render(r,room,player,pilot,frame);
+                crossGate(2841,17611);
+                if(party60.stage!=87) throw std::runtime_error("Gavenger corridor");
+                crossGate(2841,17613);
+                crossGate(2841,17611);
+                crossGate(2829,17571);
+                crossGate(3565,17569);
+                crossGate(3536,17569);
+                if(party60.stage!=87 || active!=3536) throw std::runtime_error("Premature departure");
+                std::cout<<"Eisengrad blocked "<<party60.stage<<" "<<room.area<<" "<<party60.credits<<std::endl;
+                // A synthetic world fixture exercises the save schema independently of the blocked gate.
+                enterWorld(3536);
+                if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Awakening save");
+                auto invalid=checkpoint();
+                invalid.story.thirdSlot=3;
+                if(slot.write(invalid) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Departed pilot save");
+                std::cout<<"Awakening fixture "<<party60.stage<<" "<<room.area<<" "<<party60.credits<<std::endl;
+                requestedChoice=0;
+                enterWorld(3534);
+                view.effectTicks=beforePaymentTicks;
+                view.fieldHud=std::move(beforePaymentHud);
+                script.durability=fieldLevel;
                 script.restoreStory(beforeArk.story);
                 view.inventory=beforeArk.inventory;
                 camp.order=beforeArkOrder;
@@ -3006,7 +5194,11 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                       (int(k[SDL_SCANCODE_I]) - int(k[SDL_SCANCODE_K])) * dt * 1.1f,
                       (int(k[SDL_SCANCODE_MINUS]) - int(k[SDL_SCANCODE_EQUALS])) * dt * 18.f);
         auto last=player.motion==1?player.animation_time:0.f;
-        player.move(buttons, dt);
+        if(moveField(buttons,dt)) {
+            if(quit) return FieldExit::Quit;
+            prev=SDL_GetTicksNS();
+            continue;
+        }
         sound::hover(player.motion==2);
         if(player.motion==1 && int(last*2)!=int(player.animation_time*2)) sound::play(0x10c);
         if (events()) prev = SDL_GetTicksNS();

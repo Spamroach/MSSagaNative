@@ -100,13 +100,17 @@
                 text(28,227,"Fritz",white);
                 text(285,227,"HP  "+std::to_string(menu.turn.partner.hp),white);
             }
-            text(320,380,"Credit     "+std::to_string(std::min(65535u,menu.setup.balance+menu.setup.credits))+" Ct",gold);
+            if(menu.setup.recruited()) {
+                text(28,254,menu.setup.thirdName(),white);
+                text(285,254,"HP  "+std::to_string(menu.turn.third.hp),white);
+            }
+            text(320,380,"Credit     "+std::to_string(std::min(Story::maxCredits,menu.setup.balance+menu.setup.credits))+" Ct",gold);
             check(SDL_SetTextureColorMod(font,255,255,255));
             return;
         }
-        if(menu.setup.paired()) {
+        if(menu.setup.paired() || menu.setup.recruited()) {
             if(menu.step==BattleMenu::Commands || menu.step==BattleMenu::Attack || menu.step==BattleMenu::Target)
-                text(14,58,menu.actor?"Fritz":pilot,gold);
+                text(14,58,menu.actor==2?menu.setup.thirdName():menu.actor?"Fritz":pilot,gold);
         }
         if(menu.step!=BattleMenu::Playback && enemy.hp>0) {
             constexpr SDL_Color colors[]={{50,50,50,140},{146,180,28,140},{192,163,2,140},
@@ -161,16 +165,16 @@
         } else if(menu.step==BattleMenu::Items || menu.step==BattleMenu::Recipient) {
             bool pick=menu.step==BattleMenu::Recipient;
             banner(pick?"Choose a Mobile Suit":"Select an item");
-            fill(screen(7,178,274,75),{12,30,58,237});
+            fill(screen(7,178,274,pick && menu.setup.recruited()?98:75),{12,30,58,237});
             text(16,183,pick?(menu.selected?"Regeneration Kit":"Repair Kit"):"Item",gold);
-            for(int i=0;i<2;++i) {
-                if(pick && i && !menu.setup.paired()) continue;
+            for(int i=0;i<(pick?3:2);++i) {
+                if(pick && menu.setup.ally(i).id==0xffff) continue;
                 float y=206.f+i*23;
                 if(i==(pick?menu.recipient:menu.selected)) fill(screen(11,y,265,19),{135,39,6,255});
-                bool enabled=pick?menu.eligible(menu.selected,i):menu.available(i)>0 && (menu.eligible(i,0)||menu.eligible(i,1));
+                bool enabled=pick?menu.eligible(menu.selected,i):menu.available(i)>0 && (menu.eligible(i,0)||menu.eligible(i,1)||menu.eligible(i,2));
                 auto color=enabled?white:SDL_Color{153,160,172,255};
-                text(16,y+1,pick?(i?"Fritz":pilot):(i?"Regeneration Kit":"Repair Kit"),color);
-                auto& ally=i?menu.setup.partner:menu.setup.player;
+                text(16,y+1,pick?(i==2?menu.setup.thirdName():i?"Fritz":pilot):(i?"Regeneration Kit":"Repair Kit"),color);
+                auto& ally=menu.setup.ally(i);
                 text(185,y+1,pick?"HP "+std::to_string(ally.hp):std::to_string(menu.available(i)),color);
             }
         } else if(menu.step==BattleMenu::Attack) {
@@ -183,7 +187,7 @@
             text(181,183,"ATK   EN",gold);
             for(int i=0;i<count;++i) {
                 auto& a=menu.setup.choice(menu.actor,i);
-                auto& f=menu.actor?menu.setup.partnerStats:menu.setup.stats[0];
+                auto& f=menu.actor==2?menu.setup.thirdStats:menu.actor?menu.setup.partnerStats:menu.setup.stats[0];
                 int power=a.power+(a.kind<5?f.melee+f.pilotMelee:f.ranged+f.pilotRanged);
                 float y=206.f+i*23;
                 fill(screen(11,y,251,19),i==menu.selected?SDL_Color{135,39,6,255}:SDL_Color{12,30,58,255});

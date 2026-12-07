@@ -64,12 +64,8 @@ struct Actor {
         }
     }
 };
-void load_actor(Cinema& movie,Actor& actor,View mdl) {
-    Room& room=movie.room;
+void load_nodes(Cinema& movie,Actor& actor,View model) {
     actor.first=movie.pose.size();
-    size_t t=132+word(mdl,120),size=word(mdl,124);
-    auto ids=load_textures(room,child(slice(mdl,t,size),22));
-    auto model=child(slice(mdl,t+size,word(mdl,128)),16);
     auto frames=child(model,14), records=child(frames,1);
     auto tags=chunks(frames,3);
     std::map<unsigned,int> mapping;
@@ -96,12 +92,49 @@ void load_actor(Cinema& movie,Actor& actor,View mdl) {
         }
         actor.nodes.push_back({parent,track,matrix(records,p,12),id,scale});
     }
+    movie.pose.resize(actor.first+actor.nodes.size());
+}
+void load_clump(Cinema& movie,Actor& actor,View textures,View model,bool effect=false) {
+    Room& room=movie.room;
+    auto ids=load_textures(room,child(textures,22));
+    load_nodes(movie,actor,model);
     std::map<std::array<uint32_t,4>,uint16_t> jointIds;
     auto geometries=chunks(child(model,26),15);
     for (auto atomic:chunks(model,20)) {
         auto item=child(atomic,1),geom=geometries.at(word(item,4));
         auto materials=material_list(room,geom,ids);
-        auto ext=child(geom,3),mesh=child(ext,0x50e),nat=child(ext,0x510);
+        auto ext=child(geom,3);
+        if(chunks(ext,0x510).empty()) {
+            // e470210m stores prelit, single-UV RenderWare triangles instead of VIF packets.
+            auto raw=child(geom,1);
+            auto flags=word(raw,0);
+            size_t count=word(raw,8),faces=word(raw,4);
+            size_t uv=16+4*count,indices=uv+8*count,positions=indices+8*faces+24;
+            valid((flags==0x1004f || flags==0x1000f) && word(raw,12)==1 &&
+                  positions+12*count==raw.size() && word(raw,positions-8)==1 &&
+                  word(item,0)<actor.nodes.size());
+            // e540207m has ten additive rings with a separate material alpha.
+            auto pass=effect?field_pass(chunks(child(model,14),3).at(word(item,0))):MaterialPass{};
+            auto& output=pass.alpha?room.flares.emplace_back(Part{0,{},pass}).triangles:room.triangles;
+            auto mats=chunks(child(geom,8),7);
+            auto vertex=[&](size_t index,unsigned alpha) {
+                size_t j=get<uint16_t>(raw,index);
+                valid(j<count);
+                size_t p=positions+12*j,c=16+4*j;
+                Vertex v{{real(raw,p),real(raw,p+4),real(raw,p+8)},real(raw,uv+8*j),real(raw,uv+8*j+4),
+                         raw[c],raw[c+1],raw[c+2]};
+                v.alpha=uint8_t((raw[c+3]*alpha+127)/255);
+                v.joint=uint16_t(1+actor.first+word(item,0));
+                return v;
+            };
+            for(size_t p=indices;p<indices+8*faces;p+=8) {
+                auto mat=get<uint16_t>(raw,p+4);
+                unsigned alpha=pass.alpha?child(mats.at(mat),1)[7]:255;
+                output.push_back({vertex(p+2,alpha),vertex(p,alpha),vertex(p+6,alpha),materials.at(mat)});
+            }
+            continue;
+        }
+        auto mesh=child(ext,0x50e),nat=child(ext,0x510);
         auto skin=chunks(ext,0x116);
         if (!skin.empty() && actor.inverseBind.empty()) {
             auto s=child(skin.front(),1);
@@ -159,7 +192,11 @@ void load_actor(Cinema& movie,Actor& actor,View mdl) {
         }
     }
     movie.pose.resize(actor.first+actor.nodes.size()+actor.weights.size());
-    valid(movie.pose.size()<=768);
+    if(room.area!=18855 && movie.pose.size()>1024) throw std::runtime_error("Town pose size "+std::to_string(movie.pose.size()));
+}
+void load_actor(Cinema& movie,Actor& actor,View mdl) {
+    size_t t=132+word(mdl,120),size=word(mdl,124);
+    load_clump(movie,actor,slice(mdl,t,size),child(slice(mdl,t+size,word(mdl,128)),16));
 }
 }
 struct Cinema::Data {
@@ -168,12 +205,14 @@ struct Cinema::Data {
     Clip path;
     struct Flare {
         size_t matrix;
+        size_t anchor{};
         XMFLOAT3 origin;
         XMFLOAT3 velocity{},offset{};
         int life{},period{},delay{};
         std::vector<std::pair<int,bool>> keys;
     };
     std::vector<Flare> flares;
+    std::vector<size_t> palette;
     int motion=-1;
     float elapsed{};
     std::array<XMFLOAT3,3> directions{};
@@ -181,20 +220,28 @@ struct Cinema::Data {
 Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path& mods,int id,int preset,int seatMotion)
     : data(std::make_shared<Data>()) {
     // Native slots 8..12 are cockpit previews. Keep them separate from SNE IDs.
-    valid(id>=0 && id<=26);
+    valid(id>=0 && id<=43);
+    bool rescue=id>=41;
+    bool zock=id==32,system02=id==34,xamel=id==38;
+    bool verde=id==27 || id==28;
     bool bedroom=id==26;
     bool marie=bedroom || (id>=13 && id<=15);
     bool ark=id>=22 && id<=25;
     bool orphanage=id>=17 && id<=20;
-    if(bedroom) id=19;
+    if(rescue) id-=16;
+    else if(xamel) id=24;
+    else if(system02) id=23;
+    else if(zock) id=22;
+    else if(verde) id-=7;
+    else if(bedroom) id=19;
     else if(ark) id-=7;
     else if(orphanage) id-=6;
     else if(marie) id-=5;
     auto load=[&](unsigned i){return load_asset(archive,mods,i).bytes;};
-    if (!marie && !orphanage && !ark && id>=8) {
+    if (!marie && !orphanage && !ark && !verde && !zock && !system02 && !xamel && !rescue && id>=8) {
         id-=3;
         // me010104m commands 1c, 22, 0d. Camera presets from func_00558DB0.
-        bool soldier=id==5,fritz=id==8,radio=id==13 || id==18;
+        bool soldier=id==5,fritz=id==8,aeon=id==26,guardian=id==27,hal=id==28,weaver=id==30,gavenger=id==32,tremmie=id==33,ambusher=id==34,rezner=id==36,sosei=id==37,radio=id==13 || id==18;
         auto table=load(2);
         size_t p=0x7f8f0+32*(preset>=0?preset:soldier?22:16);
         auto q=XMVectorSet(real(table,p+16),real(table,p+20),real(table,p+24),real(table,p+28));
@@ -209,20 +256,21 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
             actor.root=XMMatrixIdentity();
             if (n) {
                 int clipId=seatMotion?seatMotion:soldier?8948:fritz?6024:id==9?5865:id==6?5852:5876;
-                auto motion=load(radio?get<uint16_t>(table,0x88224+2*(clipId-10670)):soldier?23797:fritz?20941+clipId-6024:20773+clipId-5852);
+                auto motion=load((radio || aeon || guardian || hal || weaver || gavenger || tremmie || ambusher || rezner || sosei)?get<uint16_t>(table,0x88224+2*(clipId-10670)):soldier?23797:fritz?20941+clipId-6024:20773+clipId-5852);
                 auto m=member0(motion);
                 valid((get<uint16_t>(m,22)&32767)==clipId);
                 actor.clip=animation(m,true);
                 frames=std::max(1,int(std::round(actor.clip.duration*30)));
             }
-            auto raw=load(radio?(id==18?(n?19829:19772):(n?19797:19770)):n?(soldier?19822:fritz?19788:19786):(soldier?19764:fritz?19766:19762));
+            // Aeon's Zaku II body 7 has cockpit 1 in D_0058DD30 with rank 0.
+            auto raw=load(sosei?(n?19809:19764):rezner?(n?19793:19764):ambusher?(n?19826:19768):tremmie?(n?19789:19762):gavenger?(n?19790:19768):weaver?(n?19825:19764):hal?(n?19794:19764):guardian?(n?19841:19764):aeon?(n?19787:19764):radio?(id==18?(n?19829:19772):(n?19797:19770)):n?(soldier?19822:fritz?19788:19786):(soldier?19764:fritz?19766:19762));
             load_actor(*this,actor,member0(raw));
         }
         return;
     }
-    auto scenePack=load(bedroom?17346:ark?17284+id-15:id==14?17333:orphanage?17334+id-11:marie?17343+id-8:id<4?17311:id==4?17312:id==5?17313:17332);
+    auto scenePack=load(rescue?17277+id:xamel?17288:system02?17320:zock?17290:verde?17296+id-20:bedroom?17346:ark?17284+id-15:id==14?17333:orphanage?17334+id-11:marie?17343+id-8:id<4?17311:id==4?17312:id==5?17313:17332);
     valid(word(scenePack,0)==0x47524d);
-    size_t off=word(scenePack,12+4*((marie || orphanage || ark)?0:id<4?id:id<6?0:id-6));
+    size_t off=word(scenePack,12+4*((marie || orphanage || ark || verde || zock || system02 || xamel || rescue)?0:id<4?id:id<6?0:id-6));
     auto s=slice(scenePack,off,word(scenePack,off+4));
     valid(word(s,0)==unsigned(id));
     frames=get<uint16_t>(s,8);
@@ -252,7 +300,9 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
         screens.push_back(fx);
     }
     auto motion=[&](int a) {
-        auto bytes=load(get<uint16_t>(bmap,0x88224+2*(a-10670)));
+        // DM3 stores the camera after the three final actor clips in file order.
+        int slot=a==10813?10816:a>=10814 && a<=10816?a-1:a;
+        auto bytes=load(get<uint16_t>(bmap,0x88224+2*(slot-10670)));
         auto m=member0(bytes);
         valid(get<uint16_t>(m,22)==a);
         return animation(m,true);
@@ -280,23 +330,50 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
         }
     }
     room.area=0x20000+id;
-    auto pack=load(bedroom?19184:ark?(id==15?19155:id==16?19163:id==17?19173:19178):id==14?19149:orphanage?(id==11?19110:id==12?19115:19131):marie?(id==8?19087:id==9?19097:19107):id<4?19021:id==4?19047:id==5?19059:19073);
+    auto pack=load(rescue?(id==25?19246:id==26?19269:19291):xamel?19237:system02?19228:zock?19214:verde?(id==20?19189:19201):bedroom?19184:ark?(id==15?19155:id==16?19163:id==17?19173:19178):id==14?19149:orphanage?(id==11?19110:id==12?19115:19131):marie?(id==8?19087:id==9?19097:19107):id<4?19021:id==4?19047:id==5?19059:19073);
     world(room,member0(pack));
     pose.resize(1);
     for (auto& tri:room.triangles) for (auto* v:{&tri.a,&tri.b,&tri.c}) v->joint=1;
     for (int i=0;i<get<uint16_t>(s,10);++i) {
         size_t p=word(s,40)+32*i;
         unsigned model=get<uint16_t>(s,p);
-        if(model==30389 || model==30386 || model==30380 || model==10033 || (model>=10037 && model<=10040) || model==10044 || model==10045 || model==30373 || (model>=30355 && model<=30358) || model==30327 || model==30344 || model==30350 || model==10025 || model==10026 || model==10031 || model==10032 || (model>=10034 && model<=10036)) {
+        // SNE_DM effects use consecutive dictionaries, clumps, optional clips and timing.
+        static constexpr unsigned effects[]={202,206,210,213,216,219,222,225,228,232,235,239,243,246,249,252,256,260,264};
+        unsigned effect=model>=10055 && model<=10072?effects[model-10055]:0;
+        if(model==10056 || model==10071 || model==10072) {
+            auto& actor=data->actors.emplace_back();
+            actor.root=transform(s,p+4);
+            actor.clip=animation(load(effect+2),true);
+            auto body=load(effect+1),dict=load(effect);
+            load_clump(*this,actor,dict,child(body,16),false);
+            continue;
+        }
+        if(model==10051 || model==10052) {
+            // BMAP table 0x8bc16, e470210 mesh, dictionary and HAnim stream.
+            auto& actor=data->actors.emplace_back();
+            actor.root=transform(s,p+4);
+            if(model==10051) actor.clip=animation(load(191),true);
+            auto body=load(model==10051?189:194),dict=load(model==10051?190:193);
+            load_clump(*this,actor,dict,child(body,16),model==10052);
+            continue;
+        }
+        if(effect || model==30415 || model==30426 || model==30448 || model==30413 || model==30410 || model==10053 || model==10054 || model==10050 || (model>=30404 && model<=30406) || model==30399 || model==30389 || model==30386 || model==30380 || model==10033 || (model>=10037 && model<=10040) || model==10044 || model==10045 || model==30373 || (model>=30355 && model<=30358) || model==30327 || model==30344 || model==30350 || model==10025 || model==10026 || model==10031 || model==10032 || (model>=10034 && model<=10036)) {
             // RP PrtStd emitters. The texture reference follows the
             // standard emitter block. Each frame indexes one visibility channel.
             Bytes clump,dict,timing;
             if(model>=30000) {
-                auto pack=load(model==30389?19186:model==30386?19175:model==30380?19158:model==30373?19134:model>=30355?19099+model-30355:model==30327?19025:model==30344?19066:19083);
+                auto pack=load(model==30415?19247:model==30426?19270:model==30448?19303:model==30413?19241:model==30410?19232:model>=30404?19218+model-30404:model==30399?19206:model==30389?19186:model==30386?19175:model==30380?19158:model==30373?19134:model>=30355?19099+model-30355:model==30327?19025:model==30344?19066:19083);
                 auto m=member0(pack);
                 size_t size=word(m,124);
                 auto tex=slice(m,132,size),body=slice(m,132+size,word(m,128));
                 dict.assign(tex.begin(),tex.end()); clump.assign(body.begin(),body.end());
+            } else if(effect) {
+                dict=load(effect); clump=load(effect+1); timing=load(effects[model-10054]-1);
+            } else if(model==10053 || model==10054) {
+                unsigned file=model==10053?197:200;
+                clump=load(file); dict=load(file-1); timing=load(file+1);
+            } else if(model==10050) {
+                clump=load(186); dict=load(185); timing=load(188);
             } else {
                 unsigned file=model==10033?132:model==10037?135:model==10038?139:model==10039?143:
                               model==10040?146:model==10044?163:model==10045?167:model==10025?103:model==10026?106:model==10031?117:model==10032?129:model==10034?121:model==10035?124:126;
@@ -310,6 +387,16 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
                 auto local=matrix(fr,4+56*k,12);
                 parents.push_back(local*(parent<0?transform(s,p+4):parents.at(parent)));
             }
+            // Scene 22 animates emitter nodes independently of the three main actors.
+            size_t anchor=0;
+            bool animatedEffect=effect && effects[model-10054]-effect==4;
+            if(zock || animatedEffect || model==30448) {
+                auto& rig=data->actors.emplace_back();
+                rig.root=parents.at(0);
+                rig.clip=animatedEffect?animation(load(effect+2),true):model==10050?animation(load(187),true):motion(get<uint16_t>(s,p+2));
+                load_nodes(*this,rig,body);
+                anchor=rig.first;
+            }
             auto tags=chunks(child(body,14),3);
             for(auto at:chunks(body,20)) {
                 unsigned node=word(child(at,1),0);
@@ -322,6 +409,7 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
                 valid(length && length<=word(ext,base+152));
                 auto texture=ids.at(name(slice(ext,base+188,length)));
                 Data::Flare fx{pose.size()};
+                if(anchor) fx.anchor=anchor+node;
                 XMStoreFloat3(&fx.origin,parents.at(node).r[3]);
                 if(!timing.empty()) {
                     auto tag=word(child(tags.at(node),0x11e),4);
@@ -338,8 +426,9 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
                 int spacing=std::max(1,int(std::round(real(ext,base+40)*30)));
                 int batch=std::clamp(int(word(ext,base+48)),1,8);
                 int count=std::min({int(word(ext,base)),(life+spacing-1)/spacing*batch,32});
+                if(rescue) count=std::min(count,id==27?1:2);
                 if(orphanage) count=std::min(count,2);
-                valid(count>0 && pose.size()+count<=768);
+                valid(count>0 && pose.size()+count<1024);
                 auto& particles=room.flares.emplace_back();
                 particles.pass=field_pass(tags.at(node));
                 for(int slot=0;slot<count;++slot) {
@@ -398,7 +487,12 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
         auto raw=load(get<uint16_t>(bmap,cockpit?0x85570:0x85306-324*2+2*model));
         auto m=member0(raw);
         valid(get<uint16_t>(m,32)==(cockpit?1147:model));
-        load_actor(*this,actor,m);
+        if(model==449 && !word(m,124)) {
+            // FE840623 is an animated transform without any renderable atomics.
+            auto body=child(slice(m,132,word(m,128)),16);
+            valid(chunks(body,20).empty());
+            load_nodes(*this,actor,body);
+        } else load_actor(*this,actor,m);
         if(id>=1 && id<=3 && (model==1 || model==3)) {
             int channels=0;
             for(auto& n:actor.nodes) if(n.id>=6 && n.id<=25 && n.track>=0) {
@@ -422,6 +516,44 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
     pose.resize(room.rig.size());
     auto raw=load_asset(archive,mods,marker?19788:19786);
     load_actor(*this,actor,member0(raw.bytes));
+    if(!marker && room.area==17611 && room.worldCell>=941 && room.worldCell<=944)
+        room.clips[0]=animation(member0(load_asset(archive,mods,room.worldCell<943?20748:20752).bytes),true);
+    if(!marker && (room.area==18855 || (room.area==17613 && room.worldCell>=927 && room.worldCell<=930))) {
+        int line=room.worldCell;
+        unsigned clip=line<912?20735:line<=925?20748:line==927?20760:line==928?20727:line==929?20732:20718;
+        room.clips[0]=animation(member0(load_asset(archive,mods,clip).bytes),true);
+    }
+    if(!marker && room.area==17535 && room.worldCell>=428 && room.worldCell<=444) {
+        unsigned clip=room.worldCell<430?20735:room.worldCell<435 || room.worldCell>=443?20748:20732;
+        auto talk=load_asset(archive,mods,clip);
+        room.clips[0]=animation(member0(talk.bytes),true);
+    }
+    if(!marker && room.area==17607 && room.worldCell>=361 && room.worldCell<=372) {
+        // Scripttc member 1, motion commands at 770, 811, 882 and 1034.
+        unsigned clip=room.worldCell==361?20735:room.worldCell==366?20732:20752;
+        auto talk=load_asset(archive,mods,clip);
+        room.clips[0]=animation(member0(talk.bytes),true);
+    }
+    if(!marker && room.area==17607 && room.worldCell>=523 && room.worldCell<=544) {
+        // Scripttc member 1, hero motions 5796, 5813, 5812, 5810 and 5812.
+        unsigned clip=room.worldCell==523?20718:room.worldCell<531?20735:
+                      room.worldCell==531 || room.worldCell>=540?20734:20732;
+        auto talk=load_asset(archive,mods,clip);
+        room.clips[0]=animation(member0(talk.bytes),true);
+    }
+    if(!marker && room.area==17673 && room.worldCell>=701 && room.worldCell<=709) {
+        room.clips[0]=animation(member0(load_asset(archive,mods,room.worldCell<703?20752:20735).bytes),true);
+    }
+    if(!marker && room.area==17701 && room.worldCell>=679 && room.worldCell<=699) {
+        int id=room.worldCell;
+        unsigned motion=id==679?5796:id<=681?5813:id<=683?5830:id<=685?5812:id<=687?5830:
+                        id<=689?5821:id<=691?5810:5813;
+        room.clips[0]=animation(member0(load_asset(archive,mods,20718+motion-5796).bytes),true);
+    }
+    if(!marker && room.area==17671 && room.worldCell>=671 && room.worldCell<=678) {
+        auto talk=load_asset(archive,mods,room.worldCell<673?20735:20752);
+        room.clips[0]=animation(member0(talk.bytes),true);
+    }
     if(!marker && isTown(room.area)) for(auto& obj:room.objects) {
         if(!obj.modelFile) continue;
         auto& npc=data->actors.emplace_back();
@@ -430,6 +562,19 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
         auto idle=load_asset(archive,mods,obj.idleFile);
         load_actor(*this,npc,member0(model.bytes));
         npc.clip=animation(member0(idle.bytes),true);
+    }
+    if(room.area==18855) {
+        // Evaluate the entire cast, then upload only joints referenced by vertices.
+        std::vector<uint16_t> remap(pose.size());
+        for(auto& tri:room.triangles) for(auto* v:{&tri.a,&tri.b,&tri.c})
+            if(v->joint) remap.at(v->joint-1)=1;
+        for(size_t i=0;i<remap.size();++i) if(remap[i]) {
+            data->palette.push_back(i);
+            remap[i]=uint16_t(data->palette.size());
+        }
+        if(data->palette.size()>1024) throw std::runtime_error("Cast palette "+std::to_string(data->palette.size()));
+        for(auto& tri:room.triangles) for(auto* v:{&tri.a,&tri.b,&tri.c})
+            if(v->joint) v->joint=remap[v->joint-1];
     }
 }
 void Cinema::townPilot(Point position,float angle,int motion,float phase,float dt,std::vector<XMMATRIX>& matrices) {
@@ -440,11 +585,18 @@ void Cinema::townPilot(Point position,float angle,int motion,float phase,float d
         data->motion=motion;
     }
     matrices.resize(pose.size());
-    actor.sample(std::fmod(phase,1.f)*actor.clip.duration,matrices);
+    bool scripted=(room.area==17611 && room.worldCell>=941 && room.worldCell<=944) || room.area==18855 || (room.area==17613 && room.worldCell>=927 && room.worldCell<=930) || (room.area==17673 && room.worldCell>=701 && room.worldCell<=709) || (room.area==17701 && room.worldCell>=679 && room.worldCell<=699) || (room.area==17671 && room.worldCell>=671 && room.worldCell<=678) || (room.area==17607 && ((room.worldCell>=361 && room.worldCell<=372) ||
+                                     (room.worldCell>=523 && room.worldCell<=544))) ||
+                  (room.area==17535 && room.worldCell>=428 && room.worldCell<=444);
+    actor.sample(scripted?std::min(data->elapsed,actor.clip.duration):std::fmod(phase,1.f)*actor.clip.duration,matrices);
     data->elapsed+=dt;
     for(size_t i=1;i<data->actors.size();++i) {
         auto& npc=data->actors[i];
         npc.sample(std::fmod(data->elapsed,npc.clip.duration),matrices);
+    }
+    if(!data->palette.empty()) {
+        for(size_t i=0;i<data->palette.size();++i) matrices[i]=matrices[data->palette[i]];
+        matrices.resize(data->palette.size());
     }
 }
 void Cinema::stageActor(const std::filesystem::path& archive,const std::filesystem::path& mods,int motion,float dt,std::vector<XMMATRIX>& matrices) {
@@ -527,6 +679,7 @@ void Cinema::sample(float frame) {
             point+=XMLoadFloat3(&fx.offset)+XMLoadFloat3(&fx.velocity)*(age/30.f);
         }
         auto pos=XMVector3TransformCoord(point,view);
+        if(fx.anchor) pos=pose.at(fx.anchor).r[3]+XMVector3TransformNormal(point-XMLoadFloat3(&fx.origin),view);
         pose.at(fx.matrix)=active?XMMatrixTranslationFromVector(pos):XMMatrixTranslation(0,0,1);
     }
 }

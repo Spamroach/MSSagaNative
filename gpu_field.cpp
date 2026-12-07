@@ -22,10 +22,10 @@ cbuffer Scene : register(b0) {
     float4 eyeNear;
     float4 angles;
     float4 projection, depthParams;
-    row_major float4x4 bones[768];
-    float4 material[768];
+    float4 material[1024];
     float4 lightColor[3], lightDir[3];
 };
+cbuffer Pose : register(b1) { row_major float4x4 bones[1024]; };
 struct Out {
     float4 position : SV_Position;
     float2 uv : TEXCOORD;
@@ -91,9 +91,10 @@ struct MeshVertex {
 static_assert(sizeof(MeshVertex)==32);
 struct Scene {
     DirectX::XMFLOAT4 eyeNear, angles, projection, depthParams;
-    DirectX::XMFLOAT4X4 bones[768];
-    DirectX::XMFLOAT4 material[768],lightColor[3],lightDir[3];
+    DirectX::XMFLOAT4 material[1024],lightColor[3],lightDir[3];
 };
+struct PoseBuffer { DirectX::XMFLOAT4X4 bones[1024]; };
+static_assert(sizeof(PoseBuffer)==65536);
 struct Batch { unsigned texture, first, count; MaterialPass pass; };
 }
 
@@ -113,7 +114,7 @@ struct GpuField::State {
     ComPtr<ID3D11VertexShader> vertex;
     ComPtr<ID3D11PixelShader> pixel;
     ComPtr<ID3D11InputLayout> layout;
-    ComPtr<ID3D11Buffer> constants;
+    ComPtr<ID3D11Buffer> constants,poses;
     ComPtr<ID3D11CommandList> draws;
     D3D11_VIEWPORT viewport{};
     unsigned area = 0;
@@ -200,7 +201,10 @@ struct GpuField::State {
         hr(device->CreateInputLayout(elements,5,vs->GetBufferPointer(),vs->GetBufferSize(),&layout),"Vertex format");
         D3D11_BUFFER_DESC cb{};
         cb.ByteWidth=sizeof(Scene); cb.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
-        hr(device->CreateBuffer(&cb,nullptr,&constants),"Camera and pose buffer");
+        hr(device->CreateBuffer(&cb,nullptr,&constants),"Camera and material buffer");
+        // A full TN03 cast exceeds the old shared constant buffer. D3D11 permits 64 KiB per slot.
+        cb.ByteWidth=sizeof(PoseBuffer);
+        hr(device->CreateBuffer(&cb,nullptr,&poses),"Pose buffer");
     }
 
     // Record once per room. The command list owns references to the immutable
@@ -255,6 +259,7 @@ struct GpuField::State {
         cmd->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         cmd->VSSetShader(vertex.Get(),nullptr,0);
         cmd->VSSetConstantBuffers(0,1,constants.GetAddressOf());
+        cmd->VSSetConstantBuffers(1,1,poses.GetAddressOf());
         cmd->PSSetShader(pixel.Get(),nullptr,0);
         cmd->PSSetSamplers(0,1,sampler.GetAddressOf());
         MaterialPass active{};
@@ -301,7 +306,8 @@ void GpuField::waitForBenchmark() {
 void GpuField::draw(SDL_Renderer* renderer, const Room& room, Point eye, float angle, float pitch,
                     float focal, float nearClip, float farClip, std::span<const DirectX::XMMATRIX> bones,unsigned tick,bool cinematic) {
     Scene scene{};
-    if (bones.size()>std::size(scene.bones)) throw std::runtime_error("Too many field bones");
+    PoseBuffer pose{};
+    if (bones.size()>std::size(pose.bones)) throw std::runtime_error("Too many field bones");
     if (state->area != room.area || state->worldCell!=room.worldCell) state->upload(room);
     for(int i=0;i<3;++i) {
         auto [c,d]=room.lights[i];
@@ -315,8 +321,9 @@ void GpuField::draw(SDL_Renderer* renderer, const Room& room, Point eye, float a
     scene.angles={std::cos(angle),std::sin(angle),std::cos(pitch),std::sin(pitch)};
     const float yScale = focal / 192.f;
     scene.projection={yScale * (state->viewport.Height / state->viewport.Width), yScale, farClip, 0};
-    for (size_t i=0;i<bones.size();++i) DirectX::XMStoreFloat4x4(&scene.bones[i],bones[i]);
+    for (size_t i=0;i<bones.size();++i) DirectX::XMStoreFloat4x4(&pose.bones[i],bones[i]);
     if(!room.effects.empty()) {
+        if(room.rig.size()>std::size(scene.material)) throw std::runtime_error("Too many field materials");
         scene.projection.w=1;
         for(size_t i=0;i<room.rig.size();++i) {
             auto& bone=room.rig.at(i);
@@ -326,6 +333,7 @@ void GpuField::draw(SDL_Renderer* renderer, const Room& room, Point eye, float a
     if (!SDL_FlushRenderer(renderer)) throw std::runtime_error(SDL_GetError());
     state->worldCell=room.worldCell;
     state->context->UpdateSubresource(state->constants.Get(),0,nullptr,&scene,0,0);
+    state->context->UpdateSubresource(state->poses.Get(),0,nullptr,&pose,0,0);
     // Restore SDL's bindings before it composites the field, text, and HUD.
     state->context->ExecuteCommandList(state->draws.Get(),TRUE);
 }

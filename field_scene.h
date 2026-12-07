@@ -85,21 +85,23 @@ struct BattleShot {
 };
 struct BattleStage {
     std::array<BattleShot,4> shots;
-    size_t secondRig{},partnerRig{};
-    Point partner{};
+    size_t secondRig{},partnerRig{},thirdRig{};
+    Point partner{},third{};
     std::array<size_t,5> roots{};
     std::array<Point,5> positions{};
-    std::array<uint8_t,4> filter{};
+    std::array<uint8_t,4> filter{}, filterBottom{};
     Point ally{}, enemy{};
     float heading{}, pitch{}, nearClip{};
 };
 inline bool angelia(unsigned id) {
     return (id&1) && ((id>=17489 && id<=17505) || (id>=17519 && id<=17529));
 }
+inline bool portMarley(unsigned id) { return id>=17531 && id<=17567 && (id&1); }
+inline bool eisengrad(unsigned id) { return id>=17569 && id<=17663 && (id&1); }
 inline bool townInterior(unsigned id) {
-    return angelia(id) || ((id&1) && ((id>=17671 && id<=17717) || (id>=17939 && id<=17943)));
+    return portMarley(id) || eisengrad(id) || angelia(id) || ((id&1) && ((id>=17671 && id<=17717) || (id>=17939 && id<=17943)));
 }
-inline bool isTown(unsigned area) { return area==5 || area==6 || area==17515 || townInterior(area); }
+inline bool isTown(unsigned area) { return area==18855 || area==5 || area==6 || area==17515 || townInterior(area); }
 struct FieldObject {
     unsigned id;
     Point pos, center;
@@ -115,6 +117,7 @@ struct EncounterModel {
     Clip clip;
     int delay=-1;
     int object=-1;
+    unsigned doorFlag{};
 };
 struct DungeonCamera {
     int type{}, mode{};
@@ -132,11 +135,13 @@ struct SceneLight {
 struct Room {
     std::array<SceneLight,3> lights{};
     int worldCell=-1;
+    Point angeliaCenter{};
     Bytes encounters;
     Minimap minimap;
     DungeonCamera camera;
     BattleStage stage;
     Contact contact;
+    std::vector<Contact> defenders;
     std::vector<EncounterModel> effects;
     std::vector<FieldObject> objects;
     Point eye{};
@@ -151,6 +156,8 @@ struct Room {
     std::array<Clip,7> turnClips;
     std::vector<Atlas> textures;
     std::vector<Triangle> triangles;
+    unsigned system02Flags{}, movingDoor{};
+    float doorTime{};
     std::vector<Part> flares;
     std::vector<Face> floor;
     Point start{};
@@ -161,5 +168,6 @@ Arrival opening_transfer(const std::filesystem::path& archive, const std::filesy
 struct BattleSetup;
 Room load_first_arena(const std::filesystem::path& archive, const std::filesystem::path& mods,const BattleSetup* encounter=nullptr);
 Room load_overworld(const std::filesystem::path&,const std::filesystem::path&,int cell=14,unsigned marker=3523);
-Room load_room(const std::filesystem::path& archive, const std::filesystem::path& mods, Arrival arrival,bool cleared=false);
+Room farewell_room(const std::filesystem::path& archive,const std::filesystem::path& mods);
+Room load_room(const std::filesystem::path& archive, const std::filesystem::path& mods, Arrival arrival,bool cleared=false,unsigned verdeWins=0,unsigned defeated=0,unsigned stage=0,bool siegeCutaway=false);
 } // namespace field

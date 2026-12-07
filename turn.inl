@@ -59,7 +59,7 @@ struct FirstTurn {
     struct GlbRecBFA8 { s16 unk2; u8 unk5,unkF; };
     struct { u32 lcg[1]; } D_00437DD0;
     struct { u16 unk20; } unk22FC[983]{};
-    GlbRecBFA8 unkBFA8[14]{};
+    GlbRecBFA8 unkBFA8[std::tuple_size_v<decltype(BattleSetup::gear)>]{};
     GlbRecBFA8* GLB_EQUIP=unkBFA8;
     struct { u32 unk74{}; } unk1DA8[1];
     // Sento uses two names for the same party and enemy records. Keep both
@@ -96,6 +96,12 @@ struct FirstTurn {
             chara[2].msNo=2;
             msHp[2].maxHp=s.partnerMax;
         }
+        if(s.recruited()) {
+            mikata[2]=1; // Compact native record index. Keep the original pilot ID in Combatant.
+            static_cast<Combatant&>(chara[1])=s.third;
+            chara[1].msNo=1;
+            msHp[1].maxHp=s.thirdMax;
+        }
         teki=s.opponents;
         for(int i=0;i<5;++i) {
             if(teki[i].id==0xffff) continue;
@@ -104,7 +110,7 @@ struct FirstTurn {
             tekiHp[i].maxHp=s.units[i].maxHp;
             D_005DD8F0[i]=teki[i].maxCharge;
         }
-        for (int i=0;i<(s.terrain?14:4);i++) {
+        for (int i=0;i<(s.terrain?int(s.gear.size()):4);i++) {
             if(i>=12 && !s.gear[i].item) continue;
             if(s.terrain && i>=2 && i<12 && (i-2)%2>=s.units[(i-2)/2].count) continue;
             auto& g=s.gear[i];
@@ -113,7 +119,7 @@ struct FirstTurn {
             unkBFA8[i]={g.power,g.critical,g.kind};
         }
     }
-    const auto& stats(int id) const { if(id==1 && setup.paired()) return setup.partnerStats; if(id && setup.terrain) return setup.units.at(id-6).stats; require(id==0 || id==8); return setup.stats[id==8]; }
+    const auto& stats(int id) const { if(id==2 && setup.recruited()) return setup.thirdStats; if(id==1 && setup.paired()) return setup.partnerStats; if(id && setup.terrain) return setup.units.at(id-6).stats; require(id==0 || id==8); return setup.stats[id==8]; }
     Combatant& unit(int id) {
         if(id>=0 && id<6) return chara.at(mikata[id]);
         return teki.at(id-6);
@@ -147,10 +153,10 @@ struct FirstTurn {
     }
     void PS2_SysError2(const char*,int) { throw std::runtime_error("Invalid tutorial equipment"); }
     int SentoNaibu_GetSobiBuki(int id,u16* items,u16* mounts) {
-        if(id<2 && setup.terrain) {
+        if(id<3 && setup.terrain) {
             for(int i=0;i<setup.count[id];++i) {
                 items[i]=setup.choice(id,i).item;
-                mounts[i]=u16(func_00562130(items[i]));
+                mounts[i]=id==2?setup.thirdPositions[i]:u16(func_00562130(items[i]));
             }
             return setup.count[id];
         }
@@ -180,7 +186,7 @@ struct FirstTurn {
         if(c->unkD==4) {
             u8 user=c->unk0,target=c->unk1[0];
             int n=c->unkE==858;
-            require(user<2 && target<2 && (c->unkE==852 || n));
+            require(user<3 && target<3 && (c->unkE==852 || n));
             std::memset(act->chara,255,sizeof act->chara);
             auto& ally=unit(target);
             int before=ally.hp;
@@ -199,7 +205,7 @@ struct FirstTurn {
         std::memset(act->chara,255,sizeof act->chara);
         if(Naibu_GetNowHp(target)<=0) {
             if(counter) return;
-            int first=user<6?6:0, last=user<6?11:2;
+            int first=user<6?6:0, last=user<6?11:3;
             int next=first;
             while(next<last && Naibu_GetNowHp(next)<=0) ++next;
             if(next==last) return;
@@ -226,20 +232,20 @@ struct FirstTurn {
         out.hits.push_back({user,target,code,unit(user).charge,item.item,dmg[0],
                             unit(target).hp,counter!=0,func_00562130(item.item)==0,item.name});
     }
-    Turn calculate(const BattleCommand& player,u32 seed,const BattleCommand& queued={}) {
+    Turn calculate(const BattleCommand& player,u32 seed,const BattleCommand& queued={},const BattleCommand& second={}) {
         D_00437DD0.lcg[0]=seed;
         out.initialSeed=seed;
         SentoComd cmd[12]{};
-        for(auto* order:{&player,&queued}) {
+        for(auto* order:{&player,&queued,&second}) {
             if(order->actor==255) continue;
             int who=order->actor;
             if(order->kind==4) {
-                require(who<2 && Naibu_GetNowHp(who)>0 && order->targets[0]<2 &&
+                require(who<3 && Naibu_GetNowHp(who)>0 && order->targets[0]<3 &&
                         TekiMikataHantei(order->targets[0])==1);
                 cmd[who]=std::bit_cast<SentoComd>(*order);
                 continue;
             }
-            require(who<2 && Naibu_GetNowHp(who)>0 && order->targets[0]>=6 && order->targets[0]<=10 &&
+            require(who<3 && Naibu_GetNowHp(who)>0 && order->targets[0]>=6 && order->targets[0]<=10 &&
                     Naibu_GetNowHp(order->targets[0])>0 && order->targets[1]==255 && order->kind==1);
             bool available=false;
             for(int j=0;j<setup.count[who];++j) if(order->item==setup.choice(who,j).item) available=true;
@@ -255,7 +261,10 @@ struct FirstTurn {
                 for(int j=0;j<count;++j) {
                     auto& g=setup.gear[2+2*i+(first+j)%count];
                     if(g.cost>e.charge) continue;
-                    u8 victim=chara[0].hp<=0?1:setup.paired() && chara[2].hp>0?u8(roll(2)):0;
+                    u8 alive[3]{}, n=0;
+                    for(u8 a=0;a<3;++a) if(Naibu_GetNowHp(a)>0) alive[n++]=a;
+                    require(n>0);
+                    u8 victim=alive[n==1?0:roll(n)];
                     cmd[6+i]={u8(6+i),{victim,255},1,g.item,0xff};
                     break;
                 }
@@ -274,6 +283,7 @@ struct FirstTurn {
             u.charge=u8(std::min(SentoNaibu_GetMaxCharge(id),u.charge+2));
         }
         out.player=chara[mikata[0]];
+        if(setup.recruited()) out.third=chara[1];
         if(setup.paired()) out.partner=chara[2];
         out.enemies=teki;
         out.enemy=teki[player.kind==4?2:player.targets[0]-6];

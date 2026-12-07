@@ -8,16 +8,19 @@ struct Camp {
     FieldInventory& bag;
     uint8_t& durability;
     const std::string& pilot;
-    Starter unit, fritz;
+    Starter unit, fritz, hal, aeon, tremmie, gavenger, rezner;
+    const Starter& third() const { return story->thirdSlot==3?rezner:story->thirdSlot==2?gavenger:story->thirdSlot?tremmie:story->aeonActive()?aeon:hal; }
+    bool recruited() const { return story && story->thirdActive(); }
+    int partySize() const { return recruited()?3:joined()?2:1; }
     int who=0, slotIndex=0, destination=0;
     unsigned useItem=0;
     bool joined() const { return story && story->companion==2; }
-    std::string pilotName(int n) const { return n?"Fritz":pilot; }
-    int levelFor(int n) const { return n?story->fritzUpgrade:durability; }
-    int maxFor(int n) const { return n?fritz.maxHp(levelFor(1)):hp(); }
+    std::string pilotName(int n) const { return n==2?(story->thirdSlot==3?"Rezner":story->thirdSlot==2?"Gavenger":story->thirdSlot?"Tremmie":story->aeonActive()?"Aeon":"Hal"):n?"Fritz":pilot; }
+    int levelFor(int n) const { return n==2?story->thirdUpgrade():n?story->fritzUpgrade:durability; }
+    int maxFor(int n) const { return n==2?third().maxHp(levelFor(2)):n?fritz.maxHp(levelFor(1)):hp(); }
     int health(int n) const {
         if(!joined()) return hp();
-        return n?std::min(maxFor(1),int(story->fritzHp)):story->hp;
+        return n==2?std::min(maxFor(2),int(story->thirdHp())):n?std::min(maxFor(1),int(story->fritzHp)):story->hp;
     }
     bool canUse(unsigned id,int n) const {
         if(id==888) return levelFor(n)<8;
@@ -59,7 +62,7 @@ struct Camp {
     }
     Camp(SDL_Renderer* renderer,SDL_Texture* atlas,const Bytes& glb,FieldInventory& inventory,
          uint8_t& level,const std::string& who,bool fullStock)
-        :r(renderer),font(atlas),global(glb),bag(inventory),durability(level),pilot(who),unit(starter(glb)),fritz(starter(glb,2)) {
+        :r(renderer),font(atlas),global(glb),bag(inventory),durability(level),pilot(who),unit(starter(glb)),fritz(starter(glb,2)),hal(starter(glb,8)),aeon(starter(glb,1)),tremmie(starter(glb,3)),gavenger(starter(glb,4)),rezner(starter(glb,7)) {
         // GLB item list order is starting supplies, fitted parts, then pickups.
         auto add=[&](unsigned id,unsigned n) {
             if(!fullStock) bag.items.at(id)=uint8_t(std::min(99u,bag.items.at(id)+n));
@@ -92,6 +95,21 @@ struct Camp {
         auto partner=load_asset(archive,mods,504);
         for(unsigned i=0;i<3;++i) art.push_back(hud_texture(r,read_merged_picture(partner.bytes,i)));
         art.push_back(hud_texture(r,read_picture(load_asset(archive,mods,492).bytes,true)));
+        auto captain=load_asset(archive,mods,510);
+        for(unsigned i=0;i<3;++i) art.push_back(hud_texture(r,read_merged_picture(captain.bytes,i)));
+        art.push_back(hud_texture(r,read_picture(load_asset(archive,mods,498).bytes,true)));
+        auto recruit=load_asset(archive,mods,503);
+        for(unsigned i=0;i<3;++i) art.push_back(hud_texture(r,read_merged_picture(recruit.bytes,i)));
+        art.push_back(hud_texture(r,read_picture(load_asset(archive,mods,491).bytes,true)));
+        auto fourth=load_asset(archive,mods,505);
+        for(unsigned i=0;i<3;++i) art.push_back(hud_texture(r,read_merged_picture(fourth.bytes,i)));
+        art.push_back(hud_texture(r,read_picture(load_asset(archive,mods,493).bytes,true)));
+        auto fifth=load_asset(archive,mods,506);
+        for(unsigned i=0;i<3;++i) art.push_back(hud_texture(r,read_merged_picture(fifth.bytes,i)));
+        art.push_back(hud_texture(r,read_picture(load_asset(archive,mods,494).bytes,true)));
+        auto sixth=load_asset(archive,mods,509);
+        for(unsigned i=0;i<3;++i) art.push_back(hud_texture(r,read_merged_picture(sixth.bytes,i)));
+        art.push_back(hud_texture(r,read_picture(load_asset(archive,mods,497).bytes,true)));
     }
     int hp() const { return unit.maxHp(durability); }
     int group(unsigned id) const {
@@ -143,14 +161,21 @@ struct Camp {
             }
             break;
         case Switch:
-            if(dx || dy) who^=1;
+            if(dx || dy) {
+                int count=story->reznerJoined()?6:story->gavengerJoined()?5:story->tremmieJoined()?4:2;
+                who=(who+count+(dy?dy:dx))%count;
+            }
             if(ok) {
-                if(who && !story->hp) feedback="Repair the GM before moving Fritz to reserve.";
+                if(who>=2) {
+                    if(!story->hp && (story->reserve || !story->fritzHp) &&
+                       !(who==5?story->reznerHp:who==4?story->gavengerHp:who==3?story->tremmieHp:story->aeonHp)) feedback="Keep a functioning Mobile Suit active.";
+                    else { story->thirdSlot=uint16_t(who-2); mode=Commands; }
+                } else if(who && !story->hp) feedback="Repair the GM before moving Fritz to reserve.";
                 else { story->reserve=uint16_t(who); mode=Commands; }
             }
             break;
         case Status:
-            if(dy && joined()) who^=1;
+            if(dy && joined()) who=(who+partySize()+dy)%partySize();
             else if(dx || ok || dy) statusPage=1-statusPage;
             break;
         case Items: {
@@ -167,7 +192,7 @@ struct Camp {
             useItem=id;
             repair=id==852 || id==858;
             who=0;
-            if(joined() && !canUse(id,0) && canUse(id,1)) who=1;
+            while(who+1<partySize() && !canUse(id,who)) ++who;
             if(canUse(id,who)) {
                 beforeRepair=health(who);
                 mode=Target;
@@ -184,12 +209,15 @@ struct Camp {
             if(ok) { sortItems(); mode=Items; }
             break;
         case Target:
-            if(joined() && (dx || dy)) { who^=1; beforeRepair=health(who); }
+            if(joined() && (dx || dy)) { who=(who+partySize()+(dy?dy:dx))%partySize(); beforeRepair=health(who); }
             if(ok && order.at(cursor)==useItem && bag.items[useItem]) {
                 if(!canUse(useItem,who)) { feedback="Cannot use on this Mobile Suit."; break; }
                 if(repair) {
-                    auto& value=who?story->fritzHp:story->hp;
+                    auto& value=who==2?story->thirdHp():who?story->fritzHp:story->hp;
                     value=uint16_t(std::min(maxFor(who),beforeRepair+(useItem==858?50:150)));
+                } else if(who==2) {
+                    story->thirdHp()=uint16_t(health(2));
+                    ++story->thirdUpgrade();
                 } else if(who) {
                     story->fritzHp=uint16_t(health(1));
                     ++story->fritzUpgrade;
@@ -302,10 +330,18 @@ struct Camp {
                 text(197,167,stringAt(global,table(1)+124*story->companion,18),sky,8,16);
                 text(197,189,stringAt(global,table(0)+120*story->companion,14),white,9,22);
             }
+            if(recruited()) {
+                panel(118,232,385,65);
+                icon(story->thirdSlot==3?60:story->thirdSlot==2?56:story->thirdSlot?52:story->aeonActive()?48:44,123,232,64,64);
+                text(197,241,stringAt(global,table(1)+124*story->thirdId(),18),sky,8,16);
+                text(197,263,pilotName(2),white,9,22);
+                text(297,242,"HP "+std::to_string(health(2))+"/"+std::to_string(maxFor(2)),white,8,16);
+                text(297,264,"TP "+std::to_string(third().tp)+"   Active",gold,8,16);
+            }
             panel(8,377,152,52);
             icon(10,17,385,64,16);
             text(106,384,std::to_string(story?story->credits:credits),white,9,20);
-            text(17,405,moonArk(area)?"Moon Ark / "+std::to_string(1+(area-17953)/2):area==4?"World Map":area>=5?(area==7?"Dungeon":"Town"):"G System 01 / "+std::to_string(area),sky,8,16);
+            text(17,405,miningBase(area)?"Mining Base / "+std::to_string(1+(area-17981)/2):dn10(area)?"DN10 / "+std::to_string(1+(area-18179)/2):dn23(area)?"G System 02 / "+std::to_string(1+(area-18639)/2):pirateBase(area)?"Pirate Base / "+std::to_string(1+(area-18025)/2):dn13(area)?"Eisengrad / "+std::to_string(1+(area-18197)/2):fortVerde(area)?"Fort Verde / "+std::to_string(1+(area-18173)/2):moonArk(area)?"Moon Ark / "+std::to_string(1+(area-17953)/2):area==4?"World Map":area>=5?(area==7?"Dungeon":"Town"):"G System 01 / "+std::to_string(area),sky,8,16);
         } else if(mode==Equip) {
             help=feedback.empty()?"Up/Down: equipment    Left/Right: owner    Confirm: apply":feedback;
             panel(8,57,496,312);
@@ -328,13 +364,18 @@ struct Camp {
             text(25,291,"GM",sky,9,18); text(156,291,name(unit.mounts[0])+" / "+name(unit.mounts[1]),white,8,18);
             text(25,321,"Zaku I",sky,9,18); text(156,321,name(fritz.mounts[0]),white,8,18);
         } else if(mode==Switch) {
-            help=feedback.empty()?"Choose Fritz's position and confirm.":feedback;
-            panel(85,128,342,147);
+            help=feedback.empty()?(story->tremmieJoined()?"Choose Fritz's position or the third pilot.":"Choose Fritz's position and confirm."):feedback;
+            panel(85,128,342,story->reznerJoined()?264:story->gavengerJoined()?242:story->tremmieJoined()?217:147);
             text(106,145,"Fritz   /   Zaku I",gold,10,22);
             for(int i=0;i<2;++i) {
                 if(who==i) fill(100,184+32*i,312,26,red);
                 text(110,187+32*i,i?"Reserve":"Active",white,9,20);
                 if(story->reserve==i) text(328,187+32*i,"Current",gold,8,17);
+            }
+            if(story->tremmieJoined()) for(int i=0;i<(story->reznerJoined()?4:story->gavengerJoined()?3:2);++i) {
+                if(who==2+i) fill(100,252+32*i,312,26,red);
+                text(110,255+32*i,i==3?"Rezner / Gyan":i==2?"Gavenger / Dom":i?"Tremmie / GM Command":"Aeon / Zaku II",white,9,20);
+                if(story->thirdSlot==i) text(328,255+32*i,"Current",gold,8,17);
             }
         } else if(mode==Items || mode==Sort) {
             int start=std::max(0,cursor/2-12)*2;
@@ -367,17 +408,18 @@ struct Camp {
                 }
             }
         } else if(mode==Status) {
-            const auto& selectedUnit=who?fritz:unit;
-            unsigned pilotBase=table(0)+(who?240:0);
+            const auto& selectedUnit=who==2?third():who?fritz:unit;
+            unsigned pilotBase=table(0)+(who==2?120*story->thirdId():who?240:0);
             help=statusPage?"Mobile Suit    2 / 2":"Pilot    1 / 2";
             panel(8,55,496,367);
             text(24,68,pilotName(who),gold,10,22);
             text(199,68,name(selectedUnit.parts[0]),sky,10,22);
             fill(22,99,468,1,{98,133,170,255});
-            icon(34+who*3,28,103,128,128);
-            icon(35+who*3,28,231,128,128);
-            icon(36+who*3,28,359,128,63);
-            if(who) text(199,403,"EXP "+std::to_string(story->fritzExp),sky,8,16);
+            int portrait=who==2?(story->thirdSlot==3?57:story->thirdSlot==2?53:story->thirdSlot?49:story->aeonActive()?45:41):34+who*3;
+            icon(portrait,28,103,128,128);
+            icon(portrait+1,28,231,128,128);
+            icon(portrait+2,28,359,128,63);
+            if(who) text(199,403,"EXP "+std::to_string(who==2?story->thirdExp():story->fritzExp),sky,8,16);
             if(joined()) text(356,69,"Up/Down: pilot",sky,8,16);
             auto stat=[&](float y,std::string_view label,int value) {
                 text(199,y,label,sky,9,20);
@@ -389,9 +431,10 @@ struct Camp {
                 stat(145,"TP",selectedUnit.tp);
                 constexpr const char* labels[]{"Melee","Ranged","Reflexes","Skill","Mind"};
                 for(int i=0;i<5;++i) stat(174.f+29*i,labels[i],half(global,pilotBase+22+2*i));
-                text(199,336,"Mounted equipment",gold,9,20);
+                bool extra=selectedUnit.mounts[4]!=0xffff;
+                text(199,extra?317:336,"Mounted equipment",gold,9,20);
                 int row=0;
-                for(auto id:selectedUnit.mounts) if(id!=0xffff) text(199+143*(row%2),363.f+23*(row/2),name(id),white,8,16),++row;
+                for(auto id:selectedUnit.mounts) if(id!=0xffff) text(199+143*(row%2),(extra?339.f:363.f)+(extra?20:23)*(row/2),name(id),white,8,16),++row;
                 for(int i=0;i<2;++i) if(story && story->owner[i]==who+1)
                     text(199+143*(row%2),363.f+23*(row/2),name(Story::weapon[i]),white,8,16),++row;
             } else {
@@ -411,7 +454,7 @@ struct Camp {
             if(!feedback.empty()) help=feedback;
             else if(mode==Target && joined()) help="Up/Down: choose suit    Confirm: use item";
             int before=levelFor(who)-(mode==Target?0:1);
-            auto& chosen=who?fritz:unit;
+            auto& chosen=who==2?third():who?fritz:unit;
             int from=repair?beforeRepair:chosen.maxHp(before);
             int to=repair?std::min(maxFor(who),beforeRepair+(useItem==858?50:150)):chosen.maxHp(before+1);
             if(mode==Target && !canUse(useItem,who)) to=from;

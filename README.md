@@ -1,6 +1,6 @@
 # MS Saga Native
 
-Experimental, unofficial Windows x64 port of *MS Saga: A New Dawn*. The opening and early exploration are playable in parts. Expect unfinished scenes, combat behavior and progression. This is a source release.
+Experimental, unofficial Windows x64 port of *MS Saga: A New Dawn*. The automated story replay reaches stage 87 in Eisengrad. Continuous play from a new save remains unverified, and the ending is unavailable. This is a source release.
 
 **Bring your own unmodified US PlayStation 2 ISO (SLUS-21270).** No disc image, game executable, asset archive, artwork, audio, saves or prebuilt game is supplied. Please keep disc content out of commits, issues and pull requests.
 
@@ -28,24 +28,28 @@ After the tutorial, Fritz joins in a Zaku I. Press **M** on the field to open ca
 
 - **Equip** assigns the salvaged Zaku Machine Gun and Iron Axe. Select a row with Up/Down, choose the GM pilot, Fritz or Bag with Left/Right and confirm. Each item has one owner. Knuckle and the GM's Head Vulcan stay available.
 - **Switch** moves Fritz between active duty and reserve. **Status** uses Up/Down to change pilots and Left/Right to switch between pilot and suit details.
-- **Item** lets you target either suit. A Repair Kit restores up to 150 HP to an operational suit. A Regeneration Kit restores 50 HP to a disabled suit. Armor upgrades are applied separately.
+- **Item** lets you target an active suit. A Repair Kit restores up to 150 HP to an operational suit. A Regeneration Kit restores 50 HP to a disabled suit. Armor upgrades are applied separately.
 - During a world encounter, issue orders to each active pilot. Use **Fight** or **Item** and confirm a target. Press **Z** on Fritz's command screen to revise the first order. Inventory changes commit on victory. Retry restores the pre-battle state.
 
-F5 checkpoints preserve the equipment assignments, reserve choice, HP, EXP and upgrades. Previous A/B checkpoint files load with Fritz at full HP and salvage in the bag. Older builds cannot read the new C/D saves. Back up your save before switching versions.
+F5 checkpoints preserve the equipment assignments, reserve choice, HP, EXP and upgrades. Back up your save before switching versions. The current build reads older checkpoint formats, but earlier releases may reject newer saves.
 
 ## Visiting Marie
 
 After the first dungeon, enter world gate 3546 to receive a radio call and see the yard arrival. Follow the path into Marie's workshop through gate 2938. Press Confirm to advance dialogue. The G System demonstration runs two more scenes with timed subtitles and ADX sound. Finish the conversation to receive Marie's Introduction. You can save on the world map after either visit. Older builds do not recognize these later story stages.
 
-On returning to the world map, Fritz asks to visit the orphanage before Angelia. Walk onto the orphanage site near world coordinates (500, 850) to start the flashback. After the farewell, enter Angelia through gate 3534. Find Unicorn Base through doors 2803 and 2812. The meeting with Ox consumes the introduction and points you toward the Moon Ark. Return to the world map to save. Enter the Moon Ark at world gate 3500, southeast of Angelia. You can save inside the dungeon. The native route currently covers the first scripted Zaku II fight in room 11. Prepare both pilots before making contact. After the fight, the rescue scenes and personalized narration lead back to Marie’s workshop. Talk to Marie for a hint, then enter the bedroom through door 2939 to meet Aeon. After the call from Ox, revisit Unicorn Base in Angelia for the Fort Verde briefing. Use Up or Down and confirm to answer Ox. Both choices lead to stage 23, where you can return to the world map and save. Fort Verde itself is unfinished. Previous stage 18 saves resume at the rescue. Other enemy contacts, door conditions and later story are unfinished. The radio and workshop use simplified staging, and the cinematic effects and audio mix have not been matched to a console recording.
+On returning to the world map, Fritz asks to visit the orphanage before Angelia. Walk onto the orphanage site near world coordinates (500, 850) to start the flashback. After the farewell, enter Angelia through gate 3534. Find Unicorn Base through doors 2803 and 2812. The meeting with Ox consumes the introduction and points you toward the Moon Ark. Return to the world map to save. Enter the Moon Ark at world gate 3500, southeast of Angelia. You can save inside the dungeon. The first scripted Zaku II fight is in room 11. Prepare both pilots before making contact. After the fight, the rescue scenes and personalized narration lead back to Marie's workshop. Talk to Marie for a hint, then enter the bedroom through door 2939 to meet Aeon. After the call from Ox, revisit Unicorn Base in Angelia for the Fort Verde briefing. Use Up or Down and confirm to answer Ox. Both choices lead to stage 23, where you can return to the world map and save. Stage 18 saves resume at the rescue.
+
+## Fort Verde through Eisengrad
+
+The replay now covers Fort Verde, the first Eisengrad visit, Port Marley, the Pirate Base, G System 02, the mining base and the return to Eisengrad. It exercises third-pilot combat, party changes, treasure, mission rewards and checkpoint recovery. Tests use scripted positioning, extra supplies and selected battle conditions. Normal travel, combat balance and optional events still need testing.
+
+After the siege, Hal's rescue plays three animated scenes. Rezner leaves the party and the story resumes in the sleeping quarters. Leave the room to speak with Gavenger. **Stage 87 is the current stopping point.** The town exit shows the original unfinished-business message. The next guard encounter is pending.
 
 ## Towns and shopping
 
 Use world gates 3537 and 3546 to explore the two town areas. Walk into exits to change rooms. Face a resident or counter and press Confirm to talk. Advance through the merchant's greeting to trade. Use Up/Down to browse, Left/Right to switch between buying and selling, and Confirm twice to trade one item. Cancel backs out. Return to the world map to save.
 
-The replay checks 44 town maps and 37 interactions including four merchants and five readable shelves. The opening build uses default conversations and a native trade menu. Plot-dependent appearances, the scripted transfer at gate 2869, rest and garage services, and use of all shop equipment are still pending.
-
-The available party is limited to the two opening pilots. Equipment changes affect the attack list and combat results. Separate held models, full parts customization, techniques, status cures, leveling, drops, enemy tactics and later story events remain incomplete. The game cannot be played through to the end yet.
+The replay checks 111 town maps and 216 transfers. Some residents still use default conversations. Rest and garage services, equipment customization, combat techniques and enemy tactics remain incomplete. Camera staging, lighting, effects and audio timing can differ from the PS2 version.
 
 ## Development
 

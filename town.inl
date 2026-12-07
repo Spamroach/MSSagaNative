@@ -9,7 +9,7 @@ struct TownVisit {
     void open(const std::filesystem::path& archive,const std::filesystem::path& mods,
               const FieldObject& npc,unsigned area,Camp& camp,Page& prompt,unsigned storyMessage=0) {
         *this={};
-        unsigned file=storyMessage?25631:angelia(area)?(npc.shop==0?25579:25647):npc.shop!=0xffff?25595:(area==5 || area>=17939)?25725:25671;
+        unsigned file=storyMessage?25631:portMarley(area)?25653:eisengrad(area)?25659:angelia(area)?(npc.shop==0?25579:25647):npc.shop!=0xffff?25595:(area==5 || area>=17939)?25725:25671;
         lines=DungeonEvents::townMessage(load_asset(archive,mods,file).bytes,storyMessage?storyMessage:npc.message,camp.pilot);
         prompt=lines.front();
         lines.pop_front();
@@ -76,10 +76,10 @@ struct TownVisit {
             if(cost<0) result="Unavailable";
             else if(!selling && qty>=99) result="Inventory full";
             else if(!selling && cost>money) result="Insufficient funds";
-            else if(selling && cost>65535-money) result="Credit limit";
+            else if(selling && unsigned(cost)>Story::maxCredits-money) result="Credit limit";
             else if(!confirming) confirming=true;
             else {
-                money=uint16_t(money+(selling?cost:-cost));
+                if(selling) c.story->addCredits(cost); else money-=cost;
                 qty=uint8_t(qty+(selling?-1:1));
                 c.refresh();
                 result=selling?"Sold":"Purchased";

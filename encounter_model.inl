@@ -165,6 +165,7 @@ void field_object(Room& room,const std::filesystem::path& archive,const std::fil
     auto overlay=load_asset(archive,mods,2);
     View b=overlay.bytes;
     constexpr size_t base=0x516a80;
+    if(id==1229) return;
     if(!obj.chest()) {
         // MEFFECT 4, part 7, blue save point (D_00587510[2745].param == 0).
         auto part=word(b,0x5a3670-base+4*20);
@@ -186,7 +187,7 @@ void field_object(Room& room,const std::filesystem::path& archive,const std::fil
     valid(word(mdl,0)==0x4c444d);
     size_t tx=132+word(mdl,120),clump=tx+word(mdl,124);
     field_model(room,slice(mdl,clump,word(mdl,128)),mdl,slice(mdl,tx,word(mdl,124)),pos,-1,index);
-    auto msg=load_asset(archive,mods,moonArk(room.area)?25475:25543);
+    auto msg=load_asset(archive,mods,miningBase(room.area)?25479:dn10(room.area)?25511:dn23(room.area)?25563:pirateBase(room.area)?25487:dn13(room.area)?25523:fortVerde(room.area)?25507:moonArk(room.area)?25475:25543);
     View m=msg.bytes;
     valid(word(m,8)==4);
     for(size_t p=word(m,24);p+12<=m.size();p+=12) {

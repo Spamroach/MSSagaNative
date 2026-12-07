@@ -87,6 +87,7 @@ struct Mixer {
     Bank bank;
     std::map<int,Track> tracks;
     const Track* song=nullptr;
+    bool oneShot=false;
     size_t frame=0,next=0;
     float gain=1,target=1;
     int ramp=0;
@@ -104,7 +105,9 @@ struct Mixer {
         Track t;
         t.pcm=music_pcm(archive,mods,index);
         t.end=t.pcm.size()/2;
-        if(h.at(18)==4 && (h.at(34)||h.at(35)) && be(36)) {
+        // Short ADX v4 jingle headers carry the CRI signature in the loop field.
+        unsigned dataStart=4+unsigned(h[2])*256+h[3];
+        if(dataStart>=58 && h.at(18)==4 && (h.at(34)||h.at(35)) && be(36)) {
             t.begin=be(40); t.end=be(48);
             require(t.begin<t.end && t.end<=t.pcm.size()/2);
         }
@@ -119,7 +122,10 @@ struct Mixer {
                 if(ramp) { gain+=(target-gain)/ramp; --ramp; }
                 l=song->pcm[2*frame]*(.42f/32768)*gain;
                 r=song->pcm[2*frame+1]*(.42f/32768)*gain;
-                if(++frame==song->end) frame=song->begin;
+                if(++frame==song->end) {
+                    frame=song->begin;
+                    if(oneShot) song=nullptr;
+                }
                 if(l!=0 || r!=0) playedMusic=true;
             }
             for(auto& v:voices) if(auto c=v.clip) {
@@ -221,7 +227,8 @@ void music(int id,int from,int to,int ticks) {
         if(m.tracks.contains(id)) track=&m.tracks.at(id);
     }
     std::lock_guard guard(m.lock);
-    if(m.song!=track) { m.song=track; m.frame=0; }
+    m.oneShot=id==71 || id==72;
+    if(m.song!=track || m.oneShot) { m.song=track; m.frame=0; }
     m.ramp=ticks*(rate/30);
     m.target=to/127.f;
     m.gain=m.ramp?from/127.f:m.target;
