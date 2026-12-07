@@ -62,10 +62,14 @@ public:
     void leave(const std::string& pilot);
     int destination() const { return transfer; }
     bool fade = false;
-    Card card(int id,const Bytes* source=nullptr) const;
+    Card card(int id,const Bytes* source=nullptr,const std::string& pilot={}) const;
     static std::array<uint16_t,5> arkTeam(const Bytes&);
     void arkIntro(const Bytes&, BattleMenu&, const std::string&);
     void finishArkIntro();
+    void beginRescue(const Bytes& script);
+    int rescueScene(const Bytes& script);
+    int rescueCard(const Bytes& script);
+    void finishRescue(const Bytes& script);
     void enterMoonArk(const Bytes& script);
     void finishAngelia(const Bytes& script);
     void finishOrphanage(const Bytes& script);

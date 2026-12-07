@@ -877,7 +877,7 @@ struct Viewport {
         if (gpu) {
             try {
                 gpu->draw(r, room, poseCamera.eye, poseCamera.angle, poseCamera.pitch,
-                          poseCamera.focal, poseCamera.nearClip, poseCamera.farClip, pose,tick);
+                          poseCamera.focal, poseCamera.nearClip, poseCamera.farClip, pose,tick,film!=nullptr);
             } catch (const std::exception& e) {
                 std::cerr << "GPU field draw failed: " << e.what() << "\n";
                 software(r);
@@ -1197,8 +1197,12 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     };
     auto playCard=[&](int id) {
         Bytes source;
-        if(id>=123) source=load_asset(archive,mods,25579).bytes;
-        auto card=script.card(id,source.empty()?nullptr:&source);
+        if(id>=123) source=load_asset(archive,mods,id==193?25631:25579).bytes;
+        auto card=script.card(id,source.empty()?nullptr:&source,pilot);
+        if(smoke && id==193) {
+            if(card.lines.size()!=4 || !card.lines[2].text.starts_with(pilot)) throw std::runtime_error("Rescue card");
+            std::cout<<"Rescue card "<<card.hold<<" "<<card.fadeOut<<std::endl;
+        }
         auto start=SDL_GetTicksNS();
         for (int t=0;t<card.hold+card.fadeOut;++t) {
             if (!smoke && interrupted()) return false;
@@ -1217,7 +1221,8 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 y+=48;
             }
             check(SDL_SetTextureColorMod(font,255,255,255));
-            check(SDL_RenderPresent(r));
+            if(shots && id==193) view.capture="rescue-card.bmp";
+            view.present(r);
             if (!smoke) {
                 auto next=start+(t+1)*1000000000ull/30, now=SDL_GetTicksNS();
                 if (now<next) SDL_DelayNS(next-now);
@@ -1228,13 +1233,13 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     auto playScene = [&](int i) {
         Cinema scene(archive,mods,i>=15?i+7:i>=11?i+6:i>=8?i+5:i);
         Bytes townText;
-        if(i>=8) townText=load_asset(archive,mods,i>=15?25475:i>=11?25579:25631).bytes;
+        if(i>=8) townText=load_asset(archive,mods,i>=17?25631:i>=15?25475:i>=11?25579:25631).bytes;
         std::vector<Page> lines;
         for (auto cue:scene.cues) {
             if (cue.start>=cue.end || cue.end>scene.frames) throw std::runtime_error("Invalid scene timing");
             if(i>=8) {
                 auto text=DungeonEvents::townMessage(townText,cue.id,pilot);
-                if(text.size()!=1 || cue.id!=(i==16?162:i==15?159:i==14?127:i==13?114:i==9?75:80)+int(lines.size()))
+                if(text.size()!=1 || cue.id!=(i==18?186:i==17?183:i==16?162:i==15?159:i==14?127:i==13?114:i==9?75:80)+int(lines.size()))
                     throw std::runtime_error("Unexpected workshop subtitle");
                 lines.push_back(std::move(text.front()));
                 continue;
@@ -1284,6 +1289,8 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     for (auto& row:local.m) for (int k=0;k<3;++k) std::cout<<' '<<row[k];
                     std::cout<<std::endl;
                 }
+                if(shots && i==18 && t==15) view.capture="rescue-arrival.bmp";
+                if(shots && i==18 && t==896) view.capture="rescue-departure.bmp";
                 if(shots && i==15 && t==265) view.capture="ark-contact.bmp";
                 if(shots && i==16 && !t) view.capture="ark-charge.bmp";
                 if(i==1 && t==330) {
@@ -1398,7 +1405,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     player.facing=std::atan2(room.objects.back().pos.x-player.pos.x,room.objects.back().pos.z-player.pos.z);
                 }
                 if(staged) page.camera={1,ox?4758:natalie?(id>=112?4758:id==107 || id==108?4757:4756):first==68?4755:4758,12,85,0};
-                if(shots && &page==&pages.front() && (id==58 || id==59 || id==60 || id==68 || id==69 || id==87 || id==94 || id==101 || id==104 || id==107 || id==112 || id==119 || id==129 || id==142 || id==155 || id==176 || id==182)) view.capture=name.c_str();
+                if(shots && &page==&pages.front() && (id==58 || id==59 || id==60 || id==68 || id==69 || id==87 || id==94 || id==101 || id==104 || id==107 || id==112 || id==119 || id==129 || id==142 || id==155 || id==176 || id==182 || id==194 || id==201)) view.capture=name.c_str();
                 bool advance=false;
                 do {
                     view.render(r,room,player,pilot,frame,nullptr,&page);
@@ -1645,6 +1652,31 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         }
         return false;
     };
+    auto rescue=[&] {
+        sound::hover(false);
+        sound::music(0);
+        script.beginRescue(load_asset(archive,mods,17214).bytes);
+        playScene(script.rescueScene(load_asset(archive,mods,17234).bytes));
+        if(quit) return;
+        auto second=load_asset(archive,mods,17235);
+        playScene(script.rescueScene(second.bytes));
+        if(quit) return;
+        playCard(script.rescueCard(second.bytes));
+        if(quit) return;
+        room=load_room(archive,mods,{17939,2938},true);
+        player=Player(room);
+        active=player.trigger(room);
+        view.rig.fixed=true;
+        view.rig.arm=player.distance;
+        view.staged.reset();
+        sound::music(48);
+        storyTalk(25631,194,201);
+        if(!quit) script.finishRescue(load_asset(archive,mods,17174).bytes);
+    };
+    if(resume && script.story.stage==18) {
+        rescue();
+        if(quit) return FieldExit::Quit;
+    }
     auto field_key = [&](SDL_Keycode key) {
         if (smoke && !script.pages.empty() && script.pages.front().menu!=&roaming) {
             const auto& p=script.pages.front();
@@ -1672,8 +1704,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                             state.credits=uint16_t(std::min(65535u,state.credits+menu->setup.credits));
                             if(room.area==17973 && state.stage==18 && menu->setup.terrain==41) {
                                 storyTalk(25631,176,182,menu);
-                                room=load_room(archive,mods,{17973,3012},true);
-                                active=player.trigger(room);
+                                if(!quit) rescue();
                             }
                             camp.refresh();
                         } else if(menu->step==BattleMenu::Pending && confirm) {
@@ -2420,11 +2451,9 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 }
                 if(!roaming.won()) throw std::runtime_error("Ark victory");
                 field_key(SDLK_RETURN);
-                if(script.story.stage!=18 || room.contact.id || !script.pages.empty()) throw std::runtime_error("Ark result");
+                if(script.story.stage!=20 || room.area!=17939 || !script.pages.empty()) throw std::runtime_error("Ark result");
                 std::cout<<"Ark victory "<<script.story.hp<<" "<<script.story.fritzHp<<" "<<script.story.credits<<std::endl;
-                crossGate(3012,17971); crossGate(3008,17969); crossGate(3007,17967);
-                crossGate(3004,17961); crossGate(3003,17959); crossGate(3002,17955);
-                crossGate(3000,17953); crossGate(3500,4);
+                crossGate(2938,5); crossGate(3546,4);
                 if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Moon Ark exit");
                 auto afterBoss=load_room(archive,mods,{17973,3012},script.story.stage>=17);
                 if(afterBoss.contact.id) throw std::runtime_error("Ark boss replay");

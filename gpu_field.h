@@ -15,6 +15,6 @@ public:
     ~GpuField();
     void waitForBenchmark();
     void draw(SDL_Renderer* renderer, const Room& room, Point eye, float angle, float pitch,
-              float focal, float nearClip, float farClip, std::span<const DirectX::XMMATRIX> bones,unsigned tick);
+              float focal, float nearClip, float farClip, std::span<const DirectX::XMMATRIX> bones,unsigned tick,bool cinematic);
 };
 }

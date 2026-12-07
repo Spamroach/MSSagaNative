@@ -246,6 +246,40 @@ std::array<uint16_t,5> DungeonEvents::arkTeam(const Bytes& pack) {
     for(int i=0;i<5;++i) roster[i]=u16(enc,base+12*899+2+2*i);
     return roster;
 }
+void DungeonEvents::beginRescue(const Bytes& script) {
+    auto code=section(script,1);
+    require(story.stage==18 && code.size()>=1266 && u32(code,1254)==0x03c01629 &&
+            u32(code,1261)==0xc22ec021 && code[1265]==0xe0);
+    vars[0x16]=code[1257];
+    transfer=0x200+code[1265];
+}
+int DungeonEvents::rescueScene(const Bytes& script) {
+    auto code=section(script,1);
+    bool first=transfer==736;
+    size_t p=first?84:5;
+    require(story.stage==18 && vars[0x16]==(first?3:4) && transfer==(first?736:737) &&
+            code.size()>=p+5 && u32(code,p)==0xc026c01f && code[p+4]==(first?17:18));
+    if(first) {
+        require(code.size()>=122 && u16(code,115)==0x163c && u32(code,117)==0xc22ec021 && code[121]==0xe1);
+        ++vars[0x16];
+        transfer=0x200+code[121];
+    }
+    return code[p+4];
+}
+int DungeonEvents::rescueCard(const Bytes& script) {
+    auto code=section(script,1);
+    require(transfer==737 && vars[0x16]==4 && code.size()>=99 && u32(code,86)==0xc014c01f &&
+            code[90]==193 && u16(code,92)==0x163c && u32(code,94)==0xc02ec021 && code[98]==228);
+    ++vars[0x16];
+    transfer=code[98];
+    return code[90];
+}
+void DungeonEvents::finishRescue(const Bytes& script) {
+    auto code=section(script,1);
+    require(story.stage==18 && transfer==228 && vars[0x16]==5 && code.size()>=1467 && u32(code,1459)==0x14c00629 && u32(code,1463)==0x00c01629);
+    setStage(code[1462]);
+    vars[0x16]=0;
+}
 void DungeonEvents::enterMoonArk(const Bytes& script) {
     auto code=section(script,1);
     require(story.stage==15 && code.size()>=361 && u32(code,353)==0x10c00629 && u32(code,357)==0x00c01629);
@@ -268,14 +302,14 @@ void DungeonEvents::finishOrphanage(const Bytes& script) {
     setStage(code[567]);
     vars[0x16]=0;
 }
-Card DungeonEvents::card(int id,const Bytes* source) const {
+Card DungeonEvents::card(int id,const Bytes* source,const std::string& pilot) const {
     auto md=section(source?*source:messages,0);
     bool farewell=id==124;
-    if(source) {
-        require(id==123 || farewell);
-        id-=104;
-    }
-    require((source || id==22 || id==23) && u16(md,4)>unsigned(id+1) && u16(md,8+2*u16(md,4)+2*id)==unsigned(id+(source?104:0)));
+    require(source ? (id==123 || farewell || id==193) : (id==22 || id==23));
+    unsigned count=u16(md,4), index=0;
+    while(index<count && u16(md,8+2*count+2*index)!=id) ++index;
+    require(index+1<count);
+    id=int(index);
     auto p=u16(md,8+2*id), end=u16(md,10+2*id);
     require(p<end && end<=md.size());
     Card out;
@@ -298,6 +332,12 @@ Card DungeonEvents::card(int id,const Bytes* source) const {
         } else if (c==0xff) {
             require((farewell || out.fadeOut) && !out.lines.empty());
             return out;
+        } else if (c==0xf6) {
+            require(!pilot.empty() && u16(md,p)==0);
+            p+=2;
+            std::string text=pilot;
+            while(p<end && md[p]>=32 && md[p]<127) text+=char(md[p++]);
+            out.lines.push_back({out.hold,fadeIn,std::move(text)});
         } else if (c!=0xfe) {
             require(c>=32 && c<127);
             std::string text(1,char(c));

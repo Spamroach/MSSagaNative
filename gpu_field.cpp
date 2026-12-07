@@ -21,7 +21,7 @@ constexpr char shader[] = R"(
 cbuffer Scene : register(b0) {
     float4 eyeNear;
     float4 angles;
-    float4 projection;
+    float4 projection, depthParams;
     row_major float4x4 bones[768];
     float4 material[768];
     float4 lightColor[3], lightDir[3];
@@ -42,8 +42,8 @@ Out vs(float3 pos : POSITION, float2 uv : TEXCOORD, float4 color : COLOR, uint b
     float up = p.y*angles.z - forward*angles.w;
     float z = p.y*angles.w + forward*angles.z;
     // A common reversed depth mapping keeps suit and world depths comparable.
-    o.position = float4(right*projection.x,up*projection.y,0.3,z);
-    o.clipDistance = float2(z - (suit ? 0.3 : eyeNear.w),projection.z-z);
+    o.position = float4(right*projection.x,up*projection.y,depthParams.x,z);
+    o.clipDistance = float2(z - (suit ? depthParams.y : eyeNear.w),projection.z-z);
     o.uv = uv;
     o.color = color;
     if (bone > 1 && lightColor[0].w > 0 && dot(normal.xyz,normal.xyz)>0) {
@@ -90,7 +90,7 @@ struct MeshVertex {
 };
 static_assert(sizeof(MeshVertex)==32);
 struct Scene {
-    DirectX::XMFLOAT4 eyeNear, angles, projection;
+    DirectX::XMFLOAT4 eyeNear, angles, projection, depthParams;
     DirectX::XMFLOAT4X4 bones[768];
     DirectX::XMFLOAT4 material[768],lightColor[3],lightDir[3];
 };
@@ -299,7 +299,7 @@ void GpuField::waitForBenchmark() {
 }
 
 void GpuField::draw(SDL_Renderer* renderer, const Room& room, Point eye, float angle, float pitch,
-                    float focal, float nearClip, float farClip, std::span<const DirectX::XMMATRIX> bones,unsigned tick) {
+                    float focal, float nearClip, float farClip, std::span<const DirectX::XMMATRIX> bones,unsigned tick,bool cinematic) {
     Scene scene{};
     if (bones.size()>std::size(scene.bones)) throw std::runtime_error("Too many field bones");
     if (state->area != room.area || state->worldCell!=room.worldCell) state->upload(room);
@@ -308,6 +308,9 @@ void GpuField::draw(SDL_Renderer* renderer, const Room& room, Point eye, float a
         scene.lightColor[i]={c.x,c.y,c.z,c.x+c.y+c.z};
         scene.lightDir[i]={d.x,d.y,d.z,0};
     }
+    // Cinematics put the entire set on bones. Both the hardware depth
+    // range and the user clip plane must admit the camera's near distance.
+    scene.depthParams={cinematic?std::min(nearClip,.3f):.3f,cinematic?nearClip:.3f,0,0};
     scene.eyeNear={eye.x,eye.y,eye.z,nearClip};
     scene.angles={std::cos(angle),std::sin(angle),std::cos(pitch),std::sin(pitch)};
     const float yScale = focal / 192.f;
