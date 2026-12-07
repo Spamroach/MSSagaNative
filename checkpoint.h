@@ -1,6 +1,7 @@
 #pragma once
 #include <filesystem>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -20,9 +21,13 @@ struct FieldInventory {
 };
 struct Story {
     uint16_t stage=1,hp=0,experience=0,credits=200,companion=0xffff;
+    // A/B checkpoints end before these fields. A missing companion HP means full.
+    uint16_t fritzHp=0xffff, fritzExp{}, fritzUpgrade{}, reserve{};
+    std::array<uint16_t,2> owner{}; // Machine Gun, Iron Axe. 0 = bag, 1 = GM, 2 = Zaku I.
+    static constexpr unsigned weapon[2]{478,550};
     bool operator==(const Story&) const = default;
 };
-static_assert(sizeof(Story)==10);
+static_assert(sizeof(Story)==22 && offsetof(Story,fritzHp)==10);
 struct Checkpoint {
     std::string pilot;
     float x, y, z, yaw, facing;

@@ -1,5 +1,6 @@
 #pragma once
 #include "assets.h"
+#include "checkpoint.h"
 #include <array>
 #include <string>
 
@@ -18,6 +19,7 @@ struct TurnHit {
     int delta{}, hp{};
     bool counter{};
     bool closeAttack{};
+    bool healing() const { return item==852 || item==858; }
     bool melee() const { return closeAttack || counter; }
     float contact() const { return counter?.50777775f:melee()?.84f:1.0f; }
     float damageTime() const { return contact()+(counter?.20222225f:.21f); }
@@ -29,7 +31,8 @@ struct Turn {
     std::vector<TurnHit> hits;
     uint32_t rng{}, afterDecision{}, initialSeed{};
     int speed[2]{};
-    Combatant player, enemy;
+    std::array<int,2> used{};
+    Combatant player, enemy, partner;
     std::array<Combatant,5> enemies{};
 };
 struct BattleSetup {
@@ -42,7 +45,15 @@ struct BattleSetup {
     uint8_t strategy{}, enemyIntent{};
     static constexpr uint32_t firstSeed=0x3dbdc949u;
     std::array<Fighter,2> stats{};
-    std::array<Attack,12> gear{};
+    std::array<Attack,14> gear{};
+    Combatant partner;
+    Fighter partnerStats{};
+    int partnerMax{};
+    std::array<int,2> stock{};
+    std::array<std::array<int,4>,2> equipped{{{0,1},{0}}};
+    int count[2]{2,1};
+    bool paired() const { return partner.id!=0xffff; }
+    const Attack& choice(int who,int index) const { return gear.at(equipped.at(who).at(index)); }
     struct Opponent {
         Fighter stats{};
         std::string name;
@@ -68,8 +79,17 @@ struct BattleCommand {
 };
 static_assert(sizeof(BattleCommand)==18);
 struct BattleMenu {
-    BattleCommand command;
-    enum Step { Commands, Attack, Target, Playback, Pending } step{Commands};
+    BattleCommand command, queued;
+    int actor{},recipient{};
+    int available(int n) const { return setup.stock[n]-int(queued.kind==4 && queued.item==(n?858:852)); }
+    bool eligible(int n,int who) const {
+        if(who && !setup.paired()) return false;
+        int hp=who?setup.partner.hp:setup.player.hp;
+        return n?hp==0:hp>0 && hp<(who?setup.partnerMax:setup.playerMax);
+    }
+    void submit();
+    bool defeated() const { return turn.player.hp<=0 && (!setup.paired() || turn.partner.hp<=0); }
+    enum Step { Commands, Attack, Target, Playback, Pending, Items, Recipient } step{Commands};
     SntCmdWork wheel;
     BattleSetup setup;
     Turn turn;
@@ -82,6 +102,7 @@ struct BattleMenu {
     void cycle(int direction);
     int focus() const;
     int shownHp(int i) const;
+    Combatant allyShown(int who) const;
     bool won() const;
     float elapsed{};
     struct Slot { int x,y,alpha,priority; };
@@ -97,6 +118,7 @@ struct Starter {
     // ComonNaibu_CulcKaizoParam, durability branch. Each step truncates the cumulative gain.
     int maxHp(int level) const { return stats[0]+int(bodyHp*10.f/100.f*level+10*level); }
 };
-Starter starter(const Bytes& global);
-BattleSetup firstBattle(const Bytes& global, const Bytes& sento, const std::array<unsigned,5>& enemies,unsigned durability=0,unsigned terrain=0);
+void verifyBattleSlots(const BattleSetup& setup);
+Starter starter(const Bytes& global,unsigned pilot=0);
+BattleSetup firstBattle(const Bytes& global, const Bytes& sento, const std::array<unsigned,5>& enemies,unsigned durability=0,unsigned terrain=0,const Story* story=nullptr);
 }

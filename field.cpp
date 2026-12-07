@@ -372,16 +372,17 @@ struct Vanguard {
             textures.push_back(std::move(t));
         };
         upload(0, read_picture(load_asset(archive,mods,0x1ea).bytes,true));
+        upload(1,read_picture(load_asset(archive,mods,492).bytes,true));
         auto win = load_asset(archive,mods,0x2a2);
         for (unsigned i : {1u,2u,3u,4u,5u,6u}) upload(half(0x5c7ff8-0x516a80+i*4),read_merged_picture(win.bytes,i));
         auto effects=load_asset(archive,mods,0x3d6);
         for(unsigned i=2;i<=5;++i) upload(50+i,read_merged_picture(effects.bytes,i));
     }
 #include "battle_hud.inl"
-    void draw(SDL_Texture* font, const std::string& pilot, Combatant player) {
-        rear();
-        auto rect = [](float x,float y,float w,float h) {
-            return SDL_FRect{inset+(5+x)*1.25f,(336+y)*(480.f/448),w*1.25f,h*(480.f/448)};
+    void draw(SDL_Texture* font, const std::string& pilot, Combatant player,bool partner=false) {
+        if(!partner) rear();
+        auto rect = [partner](float x,float y,float w,float h) {
+            return SDL_FRect{inset+(5+x+(partner?169:0))*1.25f,(336+y)*(480.f/448),w*1.25f,h*(480.f/448)};
         };
         constexpr size_t base = 0x516a80;
         for (int i : {1,2,3,4,5,6,7,10,11,12}) {
@@ -400,7 +401,7 @@ struct Vanguard {
             size_t p = 0x5c9038 - base + 16*index;
             int uv = digit < 0 ? half(p+4) : 17+digit;
             size_t tex = 0x5c8cc8 - base + 10*uv;
-            auto* t = slots.at(half(tex));
+            auto* t = slots.at(partner && half(tex)==0?1:half(tex));
             if (!t) throw std::runtime_error("Missing vanguard sprite");
             SDL_FRect src{float(half(tex+2)),float(half(tex+4)),float(half(tex+6)),float(half(tex+8))};
             auto dst = rect(half(p+6)+dx,half(p+8),src.w,src.h);
@@ -654,7 +655,9 @@ struct Viewport {
         auto* hit=menu && menu->step==BattleMenu::Playback?&menu->turn.hits.at(menu->action):nullptr;
         float phase=hit?menu->actionTime:0.f;
         bool closeRange=hit && hit->melee();
-        Point gm=room.stage.ally, foe=wild?room.stage.positions.at(menu->focus()):room.stage.enemy;
+        bool paired=wild && menu->setup.paired();
+        bool partnerFocus=paired && (hit?(hit->target==1 || (!hit->healing() && hit->actor==1)):menu->actor==1);
+        Point gm=partnerFocus?room.stage.partner:room.stage.ally, foe=wild?room.stage.positions.at(menu->focus()):room.stage.enemy;
         if (closeRange) {
             // Move to the 15-unit contact distance and stay there for the counter.
             float dx=foe.x-gm.x,dz=foe.z-gm.z;
@@ -710,25 +713,28 @@ struct Viewport {
                     anchor=XMMatrixRotationY(facing)*XMMatrixTranslation(pos.x,pos.y,pos.z);
                     if(!menu->shownHp(n)) anchor=XMMatrixTranslation(0,-1000,0);
                     activeClip=&baseClip; time=battleTime;
-                    if(hit && n==menu->focus() && hit->delta<0 && !hit->actor && phase>=hit->contact()) {
+                    if(hit && n==menu->focus() && hit->delta<0 && hit->actor<6 && phase>=hit->contact()) {
                         float t=phase-hit->contact();
                         if(t<.35f) anchor=XMMatrixRotationX(-.14f*std::sin(t*9))*anchor;
                     }
                 }
-            } else if (combat && (i == 0 || i == room.stage.secondRig)) {
-                auto pos=i?foe:gm;
-                float facing=wild?std::atan2(foe.x-gm.x,foe.z-gm.z):i?0.f:XM_PI;
+            } else if (combat && (i==0 || i==room.stage.secondRig || (paired && i==room.stage.partnerRig))) {
+                bool enemy=i==room.stage.secondRig;
+                bool partner=paired && i==room.stage.partnerRig;
+                bool active=enemy || partner==partnerFocus;
+                auto pos=enemy?foe:active?gm:partner?room.stage.partner:room.stage.ally;
+                float facing=wild?std::atan2(foe.x-pos.x,foe.z-pos.z):enemy?0.f:XM_PI;
                 activeClip=&baseClip;
                 time=battleTime;
-                if (hit) {
-                    bool attacking=(i!=0)==(hit->actor>=6);
-                    if(closeRange) facing=std::atan2(foe.x-gm.x,foe.z-gm.z)+(i?XM_PI:0.f)-((i!=0)==hit->enemyRush()?1.f/30:0.f);
+                if (hit && active) {
+                    bool attacking=enemy==(hit->actor>=6);
+                    if(closeRange) facing=std::atan2(foe.x-gm.x,foe.z-gm.z)+(enemy?XM_PI:0.f)-(enemy==hit->enemyRush()?1.f/30:0.f);
                     if (attacking && closeRange) {
                         if(phase<1.6f || hit->hp) {
-                            activeClip=&room.turnClips[hit->actor==8?(hit->counter?1:5):0];
+                            activeClip=&room.turnClips[hit->item==550?(hit->counter?1:5):0];
                             time=std::min(hit->counter?phase:phase*40/41,activeClip->duration);
                         }
-                    } else if (attacking && hit->actor==8 && phase<1.45f) {
+                    } else if (attacking && (hit->actor==8 || hit->item==478) && phase<1.45f) {
                         float fire=phase-20.f/30;
                         activeClip=&room.turnClips[fire<0?3:4];
                         time=fire<0?std::max(0.f,fire+.5f):std::fmod(fire,activeClip->duration);
@@ -752,6 +758,8 @@ struct Viewport {
                     }
                     std::cout<<"\n";
                 }
+                if(paired && !menu->allyShown(partner).hp && !(hit && active && !hit->hp && hit->target<6))
+                    pos.y=-1000;
                 anchor=XMMatrixRotationY(facing)*XMMatrixTranslation(pos.x,pos.y,pos.z);
             }
             const auto& bone = room.rig[i];
@@ -992,7 +1000,10 @@ struct Viewport {
                         Vanguard::displayedHp(shown.hp,event.hp,phase-hit->damageTime());
                 }
             }
-            if(!menu || !menu->won()) hud->draw(font,pilot,shown);
+            if(!menu || !menu->won()) {
+                hud->draw(font,pilot,shown);
+                if(paired) hud->draw(font,"Fritz",menu->allyShown(1),true);
+            }
         } else if (!page && !film && (room.area<=4 || room.area==7)) {
             if (!fieldHud) fieldHud=std::make_unique<FieldHud>(r,archive,mods);
             fieldHud->draw(room,player,dt);
@@ -1354,6 +1365,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     auto restartBattle=[&] {
         roaming={};
         roaming.setup=initialTeam;
+        roaming.actor=initialTeam.player.hp?0:1;
         roaming.seed=encounterSeed;
         roaming.target=4;
         roaming.cycle(1);
@@ -1362,9 +1374,10 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         constexpr unsigned terrain[]{0,1,2,3,4,5,6,7,1,2,5,6};
         std::array<unsigned,5> roster;
         std::copy(roll.members.begin(),roll.members.end(),roster.begin());
-        initialTeam=firstBattle(script.gameData(),{},roster,script.durability,terrain[attr>=12?attr-4:attr]);
+        initialTeam=firstBattle(script.gameData(),{},roster,script.durability,terrain[attr>=12?attr-4:attr],&script.story);
         initialTeam.player.hp=std::min(int(script.story.hp),initialTeam.playerMax);
         initialTeam.balance=script.story.credits;
+        initialTeam.stock={view.inventory.items[852],view.inventory.items[858]};
         encounterSeed=roll.seed;
         restartBattle();
         Page page{};
@@ -1393,7 +1406,13 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                         if(menu->won()) {
                             auto& state=script.story;
                             state.hp=uint16_t(menu->turn.player.hp);
-                            state.experience=uint16_t(std::min(65535u,state.experience+menu->setup.experience));
+                            view.inventory.items[852]=uint8_t(menu->setup.stock[0]);
+                            view.inventory.items[858]=uint8_t(menu->setup.stock[1]);
+                            if(menu->setup.paired()) {
+                                state.fritzHp=uint16_t(menu->turn.partner.hp);
+                                if(state.fritzHp) state.fritzExp=uint16_t(std::min(65535u,state.fritzExp+menu->setup.experience));
+                            }
+                            if(state.hp) state.experience=uint16_t(std::min(65535u,state.experience+menu->setup.experience));
                             state.credits=uint16_t(std::min(65535u,state.credits+menu->setup.credits));
                             camp.refresh();
                         } else if(menu->step==BattleMenu::Pending && confirm) {
@@ -1928,6 +1947,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         std::cout<<"Encounter roll "<<step<<" "<<probe.team<<" "<<walker.terrain;
         for(auto id:probe.members) std::cout<<" "<<id;
         std::cout<<std::endl;
+        script.story.reserve=1; // Keep the solo reference fight as a regression.
         auto beforeFight=checkpoint();
         auto beforeTicks=view.effectTicks;
         auto formation=[&](unsigned team) {
@@ -1963,10 +1983,20 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     bool load=false;
                     for(auto id:test.members) if(id!=0xffff && !models.at(id)) models[id]=load=true;
                     if(load) load_first_arena(archive,mods,&initialTeam);
+                    script.pages.clear();
+                    script.story.reserve=0;
+                    startBattle(test,walker.terrain);
+                    for(int unit=0;unit<2;++unit) {
+                        roaming.tick(.2f);
+                        for(int i=0;i<3;++i) roaming.input(0x40);
+                    }
+                    if(roaming.step!=BattleMenu::Playback || !roaming.setup.paired())
+                        throw std::runtime_error("Missing party turn");
                 } catch(const std::exception& e) {
                     ++failures;
                     std::cout<<"ENC failure "<<t<<" "<<e.what()<<std::endl;
                 }
+                script.story.reserve=1;
                 script.pages.clear();
             }
             std::cout<<"ENC audit "<<std::count(used.begin(),used.end(),true)<<" teams "
@@ -1974,6 +2004,8 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             if(failures) throw std::runtime_error("World encounter coverage failed");
         }
         startBattle(probe,walker.terrain);
+        verifyBattleSlots(initialTeam);
+        std::cout<<"Party slots: active, reserve, empty, status and KO OK"<<std::endl;
         auto combatFrame=[&](const char* name) {
             if(shots) view.capture=name;
             view.render(r,room,player,pilot,1.f/60,nullptr,&script.pages.front());
@@ -2042,6 +2074,137 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             if(!script.pages.empty() || checkpoint()!=beforeFight) throw std::runtime_error("World rollback");
         }
         camp.refresh();
+        // Assign salvage through camp and exercise the actual two-command path.
+        script.story.reserve=0;
+        const auto stockParty=checkpoint();
+        auto stockOrder=camp.order;
+        auto keys=[&](std::initializer_list<SDL_Keycode> sequence) {
+            for(auto key:sequence) field_key(key);
+        };
+        auto campFrame=[&](const char* name) {
+            if(shots) view.capture=name;
+            view.render(r,room,player,pilot,0.f);
+        };
+        keys({SDLK_M,SDLK_DOWN,SDLK_DOWN,SDLK_RETURN,SDLK_RIGHT,SDLK_RETURN,SDLK_DOWN,SDLK_LEFT,SDLK_RETURN});
+        if(camp.mode!=Camp::Equip || script.story.owner!=std::array<uint16_t,2>{1,2})
+            throw std::runtime_error("Party equipment assignment");
+        campFrame("party-equip.bmp");
+        keys({SDLK_Z,SDLK_DOWN,SDLK_RETURN,SDLK_DOWN});
+        campFrame("fritz-status.bmp");
+        keys({SDLK_Z,SDLK_DOWN,SDLK_RETURN,SDLK_RIGHT,SDLK_RETURN});
+        if(!script.story.reserve) throw std::runtime_error("Reserve assignment");
+        keys({SDLK_RETURN,SDLK_LEFT,SDLK_RETURN,SDLK_M});
+        if(script.story.reserve || camp.mode!=Camp::Closed) throw std::runtime_error("Active assignment");
+        view.render(r,room,player,pilot,0.f);
+        startBattle(probe,walker.terrain);
+        if(!initialTeam.paired() || initialTeam.choice(0,2).item!=478 || initialTeam.choice(1,1).item!=550)
+            throw std::runtime_error("Loadout did not reach battle");
+        unsigned acted=0;
+        for(int round=0;round<12 && !roaming.won();++round) {
+            roaming.tick(.2f);
+            if(!round) {
+                keys({SDLK_RETURN,SDLK_RETURN,SDLK_RETURN,SDLK_Z});
+                if(roaming.actor || roaming.queued.actor!=255) throw std::runtime_error("Order cancellation");
+                roaming.tick(.2f);
+            }
+            if(roaming.setup.player.hp) keys({SDLK_RETURN,SDLK_UP,SDLK_RETURN,SDLK_RETURN});
+            if(roaming.setup.partner.hp) {
+                roaming.tick(.2f);
+                keys({SDLK_RETURN,SDLK_UP});
+                if(!round) combatFrame("fritz-command.bmp");
+                keys({SDLK_RETURN,SDLK_RIGHT,SDLK_RETURN});
+            }
+            if(roaming.step!=BattleMenu::Playback) throw std::runtime_error("Party turn did not start");
+            for(auto& h:roaming.turn.hits) {
+                if(!h.counter && ((h.actor==0 && h.item==478) || (h.actor==1 && h.item==550))) acted|=1u<<h.actor;
+                std::cout<<"Party action "<<int(h.actor)<<" "<<int(h.target)<<" "<<h.item<<" "<<h.delta<<std::endl;
+            }
+            bool captured=false;
+            for(int i=0;i<1500 && roaming.step==BattleMenu::Playback;++i) {
+                if(!round && !captured && roaming.turn.hits[roaming.action].actor==1 && roaming.actionTime>=.8f)
+                    { captured=true; combatFrame("fritz-action.bmp"); }
+                else roaming.tick(1.f/60);
+            }
+            if(roaming.step!=BattleMenu::Pending || roaming.defeated()) throw std::runtime_error("Party playback");
+            if(!roaming.won()) field_key(SDLK_RETURN);
+        }
+        if(!roaming.won() || acted!=3) throw std::runtime_error("Party attacks");
+        combatFrame("party-result.bmp");
+        field_key(SDLK_RETURN);
+        if(script.story.fritzHp!=roaming.turn.partner.hp || script.story.fritzExp!=initialTeam.experience ||
+           !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Party save");
+        std::cout<<"Party victory "<<script.story.hp<<" "<<script.story.fritzHp<<" "<<script.story.fritzExp<<std::endl;
+        // Only Fritz is standing. Revive the leader, then use one shared kit.
+        script.story.hp=0;
+        if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+            throw std::runtime_error("Disabled leader save");
+        view.render(r,room,player,pilot,0.f);
+        startBattle(probe,walker.terrain);
+        auto finishRound=[&]() {
+            if(roaming.step!=BattleMenu::Playback) throw std::runtime_error("Missing kit turn");
+            for(int i=0;i<1500 && roaming.step==BattleMenu::Playback;++i) roaming.tick(1.f/60);
+            if(roaming.step!=BattleMenu::Pending || roaming.defeated()) throw std::runtime_error("Lost kit turn");
+            field_key(SDLK_RETURN);
+        };
+        roaming.tick(.2f);
+        keys({SDLK_UP,SDLK_RETURN,SDLK_DOWN,SDLK_RETURN});
+        if(roaming.actor!=1 || roaming.step!=BattleMenu::Recipient || roaming.recipient!=0)
+            throw std::runtime_error("Fritz revival targeting");
+        combatFrame("party-revive.bmp");
+        field_key(SDLK_RETURN);
+        if(!roaming.turn.player.hp || roaming.turn.player.flags || roaming.turn.used[1]!=1)
+            throw std::runtime_error("Battle regeneration");
+        finishRound();
+        roaming.tick(.2f);
+        keys({SDLK_UP,SDLK_RETURN,SDLK_RETURN,SDLK_RETURN});
+        if(roaming.queued.kind!=4 || roaming.available(0)!=initialTeam.stock[0]-1)
+            throw std::runtime_error("Reserved battle item");
+        field_key(SDLK_Z);
+        if(roaming.available(0)!=initialTeam.stock[0]) throw std::runtime_error("Canceled battle item");
+        roaming.tick(.2f);
+        keys({SDLK_UP,SDLK_RETURN,SDLK_RETURN,SDLK_RETURN});
+        roaming.tick(.2f);
+        keys({SDLK_RETURN,SDLK_RETURN,SDLK_RETURN});
+        if(roaming.turn.used[0]!=1 || roaming.turn.player.hp<=50) throw std::runtime_error("Battle repair");
+        finishRound();
+        for(int round=0;round<10 && !script.pages.empty();++round) {
+            for(int actor=0;actor<2 && roaming.step==BattleMenu::Commands;++actor) {
+                roaming.tick(.2f);
+                keys({SDLK_RETURN,SDLK_RETURN,SDLK_RETURN});
+            }
+            finishRound();
+        }
+        if(!script.pages.empty() || !script.story.hp || view.inventory.items[852]+1!=initialTeam.stock[0] ||
+           view.inventory.items[858]+1!=initialTeam.stock[1]) throw std::runtime_error("Battle kit settlement");
+        std::cout<<"Party kits: revive, cancel, repair, settlement OK"<<std::endl;
+        view.inventory=stockParty.inventory;
+        camp.refresh();
+        script.story.fritzHp=0;
+        camp.cmd=0;
+        keys({SDLK_M,SDLK_RETURN});
+        auto selectKit=[&](unsigned id) {
+            auto found=std::find(camp.order.begin(),camp.order.end(),id);
+            if(found==camp.order.end()) throw std::runtime_error("No test kit");
+            camp.cursor=int(found-camp.order.begin());
+        };
+        selectKit(858);
+        auto disabled=checkpoint();
+        keys({SDLK_RETURN,SDLK_Z});
+        if(checkpoint()!=disabled) throw std::runtime_error("Canceled regeneration");
+        keys({SDLK_RETURN,SDLK_RETURN,SDLK_RETURN});
+        if(script.story.fritzHp!=50 || view.inventory.items[858]+1!=disabled.inventory.items[858])
+            throw std::runtime_error("Regeneration Kit");
+        selectKit(852);
+        field_key(SDLK_RETURN);
+        if(!camp.who) field_key(SDLK_DOWN);
+        campFrame("fritz-repair.bmp");
+        keys({SDLK_RETURN,SDLK_M});
+        if(script.story.fritzHp!=camp.maxFor(1) || view.inventory.items[852]+1!=disabled.inventory.items[852])
+            throw std::runtime_error("Fritz field repair");
+        script.story=stockParty.story;
+        view.inventory=stockParty.inventory;
+        camp.order=stockOrder;
+        camp.refresh(); camp.cmd=camp.cursor=camp.who=0;
         view.effectTicks=beforeTicks;
         auto landing=player;
         player.pos={598,1.3f,720};

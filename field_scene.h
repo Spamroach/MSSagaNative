@@ -84,7 +84,8 @@ struct BattleShot {
 };
 struct BattleStage {
     std::array<BattleShot,4> shots;
-    size_t secondRig{};
+    size_t secondRig{},partnerRig{};
+    Point partner{};
     std::array<size_t,5> roots{};
     std::array<Point,5> positions{};
     std::array<uint8_t,4> filter{};

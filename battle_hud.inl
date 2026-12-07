@@ -96,9 +96,17 @@
             }
             text(28,200,"Lv 1   "+pilot,white);
             text(285,200,"HP  "+std::to_string(menu.turn.player.hp),white);
+            if(menu.setup.paired()) {
+                text(28,227,"Fritz",white);
+                text(285,227,"HP  "+std::to_string(menu.turn.partner.hp),white);
+            }
             text(320,380,"Credit     "+std::to_string(std::min(65535u,menu.setup.balance+menu.setup.credits))+" Ct",gold);
             check(SDL_SetTextureColorMod(font,255,255,255));
             return;
+        }
+        if(menu.setup.paired()) {
+            if(menu.step==BattleMenu::Commands || menu.step==BattleMenu::Attack || menu.step==BattleMenu::Target)
+                text(14,58,menu.actor?"Fritz":pilot,gold);
         }
         if(menu.step!=BattleMenu::Playback && enemy.hp>0) {
             constexpr SDL_Color colors[]={{50,50,50,140},{146,180,28,140},{192,163,2,140},
@@ -150,16 +158,32 @@
             };
             int front=menu.placement(0).priority>menu.placement(1).priority?0:1;
             side(1-front); side(front);
+        } else if(menu.step==BattleMenu::Items || menu.step==BattleMenu::Recipient) {
+            bool pick=menu.step==BattleMenu::Recipient;
+            banner(pick?"Choose a Mobile Suit":"Select an item");
+            fill(screen(7,178,274,75),{12,30,58,237});
+            text(16,183,pick?(menu.selected?"Regeneration Kit":"Repair Kit"):"Item",gold);
+            for(int i=0;i<2;++i) {
+                if(pick && i && !menu.setup.paired()) continue;
+                float y=206.f+i*23;
+                if(i==(pick?menu.recipient:menu.selected)) fill(screen(11,y,265,19),{135,39,6,255});
+                bool enabled=pick?menu.eligible(menu.selected,i):menu.available(i)>0 && (menu.eligible(i,0)||menu.eligible(i,1));
+                auto color=enabled?white:SDL_Color{153,160,172,255};
+                text(16,y+1,pick?(i?"Fritz":pilot):(i?"Regeneration Kit":"Repair Kit"),color);
+                auto& ally=i?menu.setup.partner:menu.setup.player;
+                text(185,y+1,pick?"HP "+std::to_string(ally.hp):std::to_string(menu.available(i)),color);
+            }
         } else if(menu.step==BattleMenu::Attack) {
             banner(label(0x5dd180),false);
-            fill(screen(7,178,259,75),{34,63,139,255});
+            int count=menu.setup.count[menu.actor];
+            fill(screen(7,178,259,75+23.f*(count-2)),{34,63,139,255});
             SDL_Color l{23,40,70,235},right{22,70,124,235};
-            shade(screen(9,180,255,71),l,l,right,right);
+            shade(screen(9,180,255,71+23.f*(count-2)),l,l,right,right);
             text(16,183,label(0x5ce068),gold);
             text(181,183,"ATK   EN",gold);
-            for(int i=0;i<2;++i) {
-                auto& a=menu.setup.gear[i];
-                auto& f=menu.setup.stats[0];
+            for(int i=0;i<count;++i) {
+                auto& a=menu.setup.choice(menu.actor,i);
+                auto& f=menu.actor?menu.setup.partnerStats:menu.setup.stats[0];
                 int power=a.power+(a.kind<5?f.melee+f.pilotMelee:f.ranged+f.pilotRanged);
                 float y=206.f+i*23;
                 fill(screen(11,y,251,19),i==menu.selected?SDL_Color{135,39,6,255}:SDL_Color{12,30,58,255});
@@ -168,7 +192,7 @@
                 text(236,y+1,std::to_string(a.cost),gold);
             }
         } else if(menu.step==BattleMenu::Target) {
-            banner(menu.setup.gear[menu.selected].name+(wild?"    Left / Right to select target":""));
+            banner(menu.setup.choice(menu.actor,menu.selected).name+(wild?"    Left / Right to select target":""));
             auto p=projectHud(foe,6);
             icon(54,{0,0,46,46},p.x-23,p.y-23);
             icon(55,{0,0,64,20},p.x-32,p.y-44);
@@ -178,9 +202,9 @@
             float t=menu.actionTime-hit.damageTime();
             bool miss=hit.code==12;
             auto digits=std::to_string(std::abs(hit.delta));
-            banner(t<0?hit.name:miss?"Miss":label(0x5cdef0)+digits+label(0x5cdf08));
+            banner(t<0?hit.name:hit.healing()?"HP restored  "+digits:miss?"Miss":label(0x5cdef0)+digits+label(0x5cdf08));
             if(t>=0 && t<1) {
-                auto p=projectHud(hit.target?foe:gm,11);
+                auto p=projectHud(hit.target>=6?foe:gm,11);
                 float x=p.x-(miss?28.5f:7.f*digits.size()+2);
                 for(char digit:digits) {
                     size_t q=0x5c67b8-imageBase+10*(miss?14:digit-'0');
@@ -189,7 +213,7 @@
                     x+=14;
                 }
             }
-        } else banner(menu.turn.player.hp?"Confirm for next command":"Defeat    Confirm to retry");
+        } else banner(!menu.defeated()?"Confirm for next command":"Defeat    Confirm to retry");
         check(SDL_SetTextureAlphaMod(font,255));
         check(SDL_SetTextureColorMod(font,255,255,255));
     }

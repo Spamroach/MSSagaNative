@@ -504,6 +504,10 @@ Room load_first_arena(const std::filesystem::path& archive, const std::filesyste
         v->r = brighten(v->r); v->g = brighten(v->g); v->b = brighten(v->b);
     }
     load_suit(room,archive,mods);
+    if(encounter && encounter->paired()) {
+        room.stage.partnerRig=room.rig.size();
+        load_suit(room,archive,mods,true);
+    }
     room.stage.secondRig = room.rig.size();
     if(!encounter) load_suit(room,archive,mods,true);
     else {
@@ -558,6 +562,7 @@ Room load_first_arena(const std::filesystem::path& archive, const std::filesyste
     // file offsets correspond to D_005950C0 and D_0059EAB8 respectively.
     auto point = [&](size_t p) { return Point{real(s,p),real(s,p+4),real(s,p+8)}; };
     room.stage.ally = point(0x7e640);
+    room.stage.partner = point(0x7e640+12);
     for(int i=0;i<5;++i) room.stage.positions[i]=point(0x7e640+(6+i)*12);
     room.stage.enemy = point(0x7e640 + 8*12);
     // SEC_StartEnshutsuCamera, D_0059EAB8. The tutorial captures use

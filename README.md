@@ -24,7 +24,16 @@ Set display, input and mod options in the launcher. Start with mods disabled. Us
 
 The current build includes title and name entry, opening scenes, G System 01, the tutorial fight, early world travel and random encounters. Choose Fight, pick a weapon, switch targets with Left or Right and confirm. Up to five opponents can act. Confirm victory to keep HP, EXP and credit changes. Confirm defeat to retry or press Z to return to the field.
 
-The player currently controls one suit. Enemy tactics, camera work, animation, leveling, drops, party commands and later story events remain incomplete. The game cannot be played through to the end yet.
+After the tutorial, Fritz joins in a Zaku I. Press **M** on the field to open camp.
+
+- **Equip** assigns the salvaged Zaku Machine Gun and Iron Axe. Select a row with Up/Down, choose the GM pilot, Fritz or Bag with Left/Right and confirm. Each item has one owner. Knuckle and the GM's Head Vulcan stay available.
+- **Switch** moves Fritz between active duty and reserve. **Status** uses Up/Down to change pilots and Left/Right to switch between pilot and suit details.
+- **Item** lets you target either suit. A Repair Kit restores up to 150 HP to an operational suit. A Regeneration Kit restores 50 HP to a disabled suit. Armor upgrades are applied separately.
+- During a world encounter, issue orders to each active pilot. Use **Fight** or **Item** and confirm a target. Press **Z** on Fritz's command screen to revise the first order. Inventory changes commit on victory. Retry restores the pre-battle state.
+
+F5 checkpoints preserve the equipment assignments, reserve choice, HP, EXP and upgrades. Previous A/B checkpoint files load with Fritz at full HP and salvage in the bag. Older builds cannot read the new C/D saves. Back up your save before switching versions.
+
+The available party is limited to the two opening pilots. Equipment changes affect the attack list and combat results. Separate held models, full parts customization, techniques, status cures, leveling, drops, enemy tactics and later story events remain incomplete. The game cannot be played through to the end yet.
 
 ## Development
 
@@ -45,6 +54,6 @@ try {
 }
 ```
 
-The formation sweep checks one turn for each referenced world team. A separate replay plays through a two-enemy encounter and checks targeting and retry with mixed and five-enemy groups. These tests do not establish full PS2 parity.
+The formation sweep checks one solo and one two-pilot turn for each referenced world team. A separate replay plays through a two-enemy encounter and checks targeting and retry with mixed and five-enemy groups. It also checks equipment, shared kit reservations, revival, save migration and a two-pilot victory. These tests do not establish full PS2 parity.
 
 This project is unaffiliated with the original developers and rights holders. All game content and trademarks belong to their respective owners.

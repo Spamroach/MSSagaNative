@@ -59,12 +59,22 @@ struct FirstTurn {
     struct GlbRecBFA8 { s16 unk2; u8 unk5,unkF; };
     struct { u32 lcg[1]; } D_00437DD0;
     struct { u16 unk20; } unk22FC[983]{};
-    GlbRecBFA8 unkBFA8[12]{};
+    GlbRecBFA8 unkBFA8[14]{};
     GlbRecBFA8* GLB_EQUIP=unkBFA8;
     struct { u32 unk74{}; } unk1DA8[1];
-    struct { u8 unk0{}; } unkB90[1];
-    u8 unkB89[1]{};
-    struct { u16 unk0=0xffff; } unk12F60[5];
+    // Sento uses two names for the same party and enemy records. Keep both
+    // views on a single set of slots, including three reserve positions.
+    struct Ally : Combatant { u8 msNo{}; };
+    std::array<Ally,6> chara{};
+    std::array<Combatant,5> teki{};
+    u8 mikata[6]{255,255,255,255,255,255};
+    struct Limit { int maxHp{}; };
+    Limit msHp[6]{},tekiHp[5]{};
+    struct { u8 hpNo{}; } tekiKind[270]{};
+    u8 D_005DD8F0[5]{};
+    // The initial party has no resistance parts.
+    struct { u8 unk0{}; } unkB90[6];
+    u8* unkB89=mikata;
     struct { u16 unk2{}; } unk12FB0[270];
     struct { u32 unk5C{}; } unk1BAE8[1];
     struct { u8 unk1C[3]; } unk12024[1]{};
@@ -76,20 +86,38 @@ struct FirstTurn {
     const BattleSetup& setup;
     Turn out;
     explicit FirstTurn(const BattleSetup& s):setup(s) {
-        out.player=s.player;
-        out.enemy=s.opponents[2];
-        out.enemies=s.opponents;
-        for(int i=0;i<5;++i) unk12F60[i].unk0=s.opponents[i].id;
-        for (int i=0;i<(s.terrain?12:4);i++) {
-            if(s.terrain && i>=2 && (i-2)%2>=s.units[(i-2)/2].count) continue;
+        mikata[0]=0;
+        static_cast<Combatant&>(chara[0])=s.player;
+        msHp[0].maxHp=s.playerMax;
+        if(!chara[0].hp) chara[0].flags=0x40;
+        if(s.paired()) {
+            mikata[1]=2;
+            static_cast<Combatant&>(chara[2])=s.partner;
+            chara[2].msNo=2;
+            msHp[2].maxHp=s.partnerMax;
+        }
+        teki=s.opponents;
+        for(int i=0;i<5;++i) {
+            if(teki[i].id==0xffff) continue;
+            require(teki[i].id<std::size(tekiKind));
+            tekiKind[teki[i].id].hpNo=u8(i);
+            tekiHp[i].maxHp=s.units[i].maxHp;
+            D_005DD8F0[i]=teki[i].maxCharge;
+        }
+        for (int i=0;i<(s.terrain?14:4);i++) {
+            if(i>=12 && !s.gear[i].item) continue;
+            if(s.terrain && i>=2 && i<12 && (i-2)%2>=s.units[(i-2)/2].count) continue;
             auto& g=s.gear[i];
             require(g.item<983);
             unk22FC[g.item].unk20=u16(i);
             unkBFA8[i]={g.power,g.critical,g.kind};
         }
     }
-    const auto& stats(int id) const { if(id && setup.terrain) return setup.units.at(id-6).stats; require(id==0 || id==8); return setup.stats[id==8]; }
-    Combatant& unit(int id) { if(id && setup.terrain) return out.enemies.at(id-6); require(id==0 || id==8); return id==0?out.player:out.enemy; }
+    const auto& stats(int id) const { if(id==1 && setup.paired()) return setup.partnerStats; if(id && setup.terrain) return setup.units.at(id-6).stats; require(id==0 || id==8); return setup.stats[id==8]; }
+    Combatant& unit(int id) {
+        if(id>=0 && id<6) return chara.at(mikata[id]);
+        return teki.at(id-6);
+    }
     int Naibu_GetMsSpeed(int i) { return stats(i).speed; }
     int Naibu_GetCharHanno(int i) { return stats(i).reaction; }
     int Naibu_GetMsKakuto(int i) { return stats(i).melee; }
@@ -97,17 +125,16 @@ struct FirstTurn {
     int Naibu_GetCharKakuto(int i) { return stats(i).pilotMelee; }
     int Naibu_GetCharShageki(int i) { return stats(i).pilotRanged; }
     int Naibu_GetMsSoko(int i) { return stats(i).armor; }
-    int Naibu_GetNowHp(int i) { return i==0 || (i>=6 && i<=10 && unk12F60[i-6].unk0!=0xffff)?unit(i).hp:0; }
-    int Naibu_GetMaxHp(int i) { return i==0?setup.playerMax:setup.units.at(i-6).maxHp; }
-    int Naibu_GetNowTp(int i) { return unit(i).tp; }
-    int Naibu_HpZogen(int i,int delta) { return unit(i).hp=std::clamp(unit(i).hp+delta,0,Naibu_GetMaxHp(i)); }
-    int SentoNaibu_GetNowCharge(int i) { return unit(i).charge; }
-    int SentoNaibu_KodoKanoChk(int i) { return Naibu_GetNowHp(i)>0?0:-1; }
-    int TekiMikataHantei(int i) { return i==0?1:i>=6 && i<=10 && unk12F60[i-6].unk0!=0xffff?2:-1; }
-    int Naibu_MsJyotaiChk(int i,int flag) { return flag==6 && !Naibu_GetNowHp(i); }
-    // Both prologue units begin without status effects, skills or special parts.
-    int Naibu_GetMsJyotaiIjyo(int,s8*) { return 0; }
-    int Naibu_CharJyotaiChk(int,int) { return 0; }
+    // Naibu_SetMsJyotaiIjyo case 6. Other effects require the special parts table.
+    int Naibu_SetMsJyotaiIjyo(u8 id,s8 effect) {
+        require(effect==6);
+        if(TekiMikataHantei(id)<0) return -1;
+        auto& u=unit(id);
+        if(u.flags&0x40) return 2;
+        u.flags=0x40;
+        u.status&=0x30;
+        return 1;
+    }
     int SentoNaibu_SentoTokushuChk(int,int) { return 0; }
     void func_005645E0(SentoComd* c) { require(!unit(c->unk0).status && !unit(c->unk0).flags); }
     int Naibu_GetCharSeishin(int) { throw std::runtime_error("Unexpected spirit modifier"); }
@@ -120,6 +147,13 @@ struct FirstTurn {
     }
     void PS2_SysError2(const char*,int) { throw std::runtime_error("Invalid tutorial equipment"); }
     int SentoNaibu_GetSobiBuki(int id,u16* items,u16* mounts) {
+        if(id<2 && setup.terrain) {
+            for(int i=0;i<setup.count[id];++i) {
+                items[i]=setup.choice(id,i).item;
+                mounts[i]=u16(func_00562130(items[i]));
+            }
+            return setup.count[id];
+        }
         if(id && setup.terrain) {
             int count=setup.units.at(id-6).count;
             for(int i=0;i<count;i++) {
@@ -134,19 +168,45 @@ struct FirstTurn {
         }
         return 2;
     }
+#define NAIBU_DATA this
 #define GLB_DATA this
 #include "turn_recovered.inl"
 #undef GLB_DATA
+#undef NAIBU_DATA
     u32 roll(u32 n) { return ((RND_Godo0()>>8)*n)>>24; }
     // Single valid target, no cover, status, evade parts or multi-hit effects.
     // Retain the random target shuffle even with one eligible target.
     void func_00557128(SentoComd* c,SentoActResult* act,u8 counter,u8 confused) {
+        if(c->unkD==4) {
+            u8 user=c->unk0,target=c->unk1[0];
+            int n=c->unkE==858;
+            require(user<2 && target<2 && (c->unkE==852 || n));
+            std::memset(act->chara,255,sizeof act->chara);
+            auto& ally=unit(target);
+            int before=ally.hp;
+            if((n && before) || (!n && (!before || before>=Naibu_GetMaxHp(target)))) return;
+            require(out.used[n]<setup.stock[n]);
+            ++out.used[n];
+            if(n) ally.flags&=~0x40;
+            int after=Naibu_HpZogen(target,n?50:150);
+            act->chara[0]=user; act->chara[1]=target;
+            out.hits.push_back({user,target,0,unit(user).charge,c->unkE,after-before,after,false,false,
+                                n?"Regeneration Kit":"Repair Kit"});
+            return;
+        }
         require(!confused && c->unkD==1 && c->unkE<983);
         u8 user=c->unk0,target=c->unk1[0];
-        if(!Naibu_GetNowHp(target)) return;
+        std::memset(act->chara,255,sizeof act->chara);
+        if(Naibu_GetNowHp(target)<=0) {
+            if(counter) return;
+            int first=user<6?6:0, last=user<6?11:2;
+            int next=first;
+            while(next<last && Naibu_GetNowHp(next)<=0) ++next;
+            if(next==last) return;
+            target=u8(next);
+        }
         const auto& item=setup.gear[unk22FC[c->unkE].unk20];
         require(item.item==c->unkE && target!=user && (counter || unit(user).charge>=item.cost));
-        std::memset(act->chara,255,sizeof act->chara);
         act->chara[0]=user; act->chara[1]=target;
         for(int n=0;n<20;) {
             auto a=roll(11),b=roll(11);
@@ -166,42 +226,57 @@ struct FirstTurn {
         out.hits.push_back({user,target,code,unit(user).charge,item.item,dmg[0],
                             unit(target).hp,counter!=0,func_00562130(item.item)==0,item.name});
     }
-    Turn calculate(const BattleCommand& player,u32 seed) {
-        require(player.actor==0 && player.targets[0]>=6 && player.targets[0]<=10 && Naibu_GetNowHp(player.targets[0])>0 && player.targets[1]==255 && player.kind==1 &&
-            (player.item==setup.gear[0].item || player.item==setup.gear[1].item));
+    Turn calculate(const BattleCommand& player,u32 seed,const BattleCommand& queued={}) {
         D_00437DD0.lcg[0]=seed;
         out.initialSeed=seed;
         SentoComd cmd[12]{};
-        cmd[0]=std::bit_cast<SentoComd>(player);
+        for(auto* order:{&player,&queued}) {
+            if(order->actor==255) continue;
+            int who=order->actor;
+            if(order->kind==4) {
+                require(who<2 && Naibu_GetNowHp(who)>0 && order->targets[0]<2 &&
+                        TekiMikataHantei(order->targets[0])==1);
+                cmd[who]=std::bit_cast<SentoComd>(*order);
+                continue;
+            }
+            require(who<2 && Naibu_GetNowHp(who)>0 && order->targets[0]>=6 && order->targets[0]<=10 &&
+                    Naibu_GetNowHp(order->targets[0])>0 && order->targets[1]==255 && order->kind==1);
+            bool available=false;
+            for(int j=0;j<setup.count[who];++j) if(order->item==setup.choice(who,j).item) available=true;
+            require(available);
+            cmd[who]=std::bit_cast<SentoComd>(*order);
+        }
         if(setup.terrain) {
             for(int i=0;i<5;++i) {
-                auto& e=out.enemies[i];
+                auto& e=teki[i];
                 if(e.id==0xffff || e.hp<=0) continue;
                 int count=setup.units[i].count;
                 int first=count>1?roll(count):0;
                 for(int j=0;j<count;++j) {
                     auto& g=setup.gear[2+2*i+(first+j)%count];
                     if(g.cost>e.charge) continue;
-                    cmd[6+i]={u8(6+i),{0,255},1,g.item,0xff};
+                    u8 victim=chara[0].hp<=0?1:setup.paired() && chara[2].hp>0?u8(roll(2)):0;
+                    cmd[6+i]={u8(6+i),{victim,255},1,g.item,0xff};
                     break;
                 }
             }
         } else {
-        auto decision=choose(seed,out.enemy.charge);
+        auto decision=choose(seed,teki[2].charge);
         out.afterDecision=D_00437DD0.lcg[0];
         cmd[8]={8,{decision.target,255},decision.kind,decision.waza,decision.unk4};
         }
-        out.speed[0]=SentoNaibu_GetHayasa(0); out.speed[1]=SentoNaibu_GetHayasa(player.targets[0]);
+        out.speed[0]=SentoNaibu_GetHayasa(player.actor); out.speed[1]=SentoNaibu_GetHayasa(player.targets[0]);
         SK_ConfusionCheck(cmd);
         SK_SentoKeisanMain(cmd);
         out.rng=D_00437DD0.lcg[0];
-        for (auto* u:{&out.player,&out.enemy}) if (u->hp>0)
-            u->charge=u8(std::min(int(u->maxCharge),u->charge+2));
-        if(setup.terrain) {
-            for(auto& e:out.enemies) if(e.id!=0xffff && e.hp>0)
-                e.charge=u8(std::min(int(e.maxCharge),e.charge+2));
-            out.enemy=out.enemies[player.targets[0]-6];
+        for(u8 id=0;id<=10;++id) if(Naibu_GetNowHp(id)>0) {
+            auto& u=unit(id);
+            u.charge=u8(std::min(SentoNaibu_GetMaxCharge(id),u.charge+2));
         }
+        out.player=chara[mikata[0]];
+        if(setup.paired()) out.partner=chara[2];
+        out.enemies=teki;
+        out.enemy=teki[player.kind==4?2:player.targets[0]-6];
         require(!out.hits.empty());
         return std::move(out);
     }

@@ -31,15 +31,17 @@ uint32_t checksum(const Record& r, size_t length = sizeof(Record) - sizeof(uint3
     return h;
 }
 static_assert(sizeof(FieldInventory)==96+983);
-uint32_t saveHash(const Record& r,const FieldInventory& inventory,const Story* story=nullptr) {
+uint32_t saveHash(const Record& r,const FieldInventory& inventory,const Story* story=nullptr,size_t length=sizeof(Story)) {
     auto h=checksum(r);
     for(auto byte:inventory.flags) h=(h^byte)*16777619u;
     for(auto byte:inventory.items) h=(h^byte)*16777619u;
-    if(story) for(auto byte:std::bit_cast<std::array<uint8_t,sizeof(Story)>>(*story)) h=(h^byte)*16777619u;
+    if(story) for(size_t i=0;i<length;++i) h=(h^reinterpret_cast<const uint8_t*>(story)[i])*16777619u;
     return h;
 }
 bool valid(const Checkpoint& c) {
-    if(c.story!=Story{} && (!c.fullStock || (c.story.stage!=4 && c.story.stage!=6) || c.story.companion!=2 || !c.story.hp)) return false;
+    if(c.story!=Story{} && (!c.fullStock || (c.story.stage!=4 && c.story.stage!=6) || c.story.companion!=2 || (!c.story.hp && (!c.story.fritzHp || c.story.reserve || c.story.fritzHp==0xffff)))) return false;
+    if(c.story.fritzUpgrade>8 || c.story.reserve>1 || (c.story.fritzHp!=0xffff && c.story.fritzHp>1000)) return false;
+    for(int i=0;i<2;++i) if(c.story.owner[i]>2 || (c.story.owner[i] && !c.inventory.items[Story::weapon[i]])) return false;
     if(c.durability>8 || (!c.fullStock && c.durability)) return false;
     for(auto count:c.inventory.items) if(count>99) return false;
     if (!(c.pitch >= -1.15f && c.pitch <= .08f && c.distance >= 15 && c.distance <= 44)) return false;
@@ -78,7 +80,7 @@ bool SaveSlot::write(const Checkpoint& c) const {
     r.tag[11]=char(c.durability);
     std::copy(c.pilot.begin(), c.pilot.end(), r.name);
     bool extended=c.story!=Story{};
-    if(extended) r.tag[4]=c.mapCamera?'B':'A';
+    if(extended) r.tag[4]=c.mapCamera?'D':'C';
     r.hash = saveHash(r,c.inventory,extended?&c.story:nullptr);
     auto tmp = file;
     tmp += L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
@@ -108,11 +110,13 @@ std::optional<Checkpoint> SaveSlot::read(std::string& status) const {
     if (!in.read(reinterpret_cast<char*>(&r), prefix)) return {};
     FieldInventory inventory{};
     Story story;
-    bool progress=r.tag[4]=='A' || r.tag[4]=='B';
+    bool party=r.tag[4]=='C' || r.tag[4]=='D';
+    size_t storyBytes=party?sizeof(Story):offsetof(Story,fritzHp);
+    bool progress=party || r.tag[4]=='A' || r.tag[4]=='B';
     bool stock=progress || r.tag[4]=='6' || r.tag[4]=='7';
     auto durability=uint8_t(stock?r.tag[11]:0);
     bool extended=stock || r.tag[4]=='4' || r.tag[4]=='5';
-    bool mapCamera = r.tag[4]=='B' || r.tag[4] == '3' || r.tag[4]=='5' || r.tag[4]=='7';
+    bool mapCamera = r.tag[4]=='D' || r.tag[4]=='B' || r.tag[4] == '3' || r.tag[4]=='5' || r.tag[4]=='7';
     if (r.tag[4] == '1') {
         uint32_t oldHash;
         if (!in.read(reinterpret_cast<char*>(&oldHash), 4) || oldHash != checksum(r, prefix)) return {};
@@ -121,8 +125,8 @@ std::optional<Checkpoint> SaveSlot::read(std::string& status) const {
     } else if (r.tag[4] == '2' || mapCamera || extended) {
         if (!in.read(reinterpret_cast<char*>(&r) + prefix, sizeof r - prefix)) return {};
         if(extended && !in.read(reinterpret_cast<char*>(&inventory),sizeof inventory)) return {};
-        if(progress && !in.read(reinterpret_cast<char*>(&story),sizeof story)) return {};
-        if(r.hash!=(extended?saveHash(r,inventory,progress?&story:nullptr):checksum(r))) return {};
+        if(progress && !in.read(reinterpret_cast<char*>(&story),storyBytes)) return {};
+        if(r.hash!=(extended?saveHash(r,inventory,progress?&story:nullptr,storyBytes):checksum(r))) return {};
         r.tag[4] = '1';
         if(stock) r.tag[11]=0;
     } else return {};
@@ -167,6 +171,21 @@ void SaveSlot::test_storage() const {
         auto legacy=c;
         legacy.mapCamera=version=='3';
         if(read(status)!=legacy) throw std::runtime_error("Camera checkpoint migration failed");
+    }
+    for(char version:{'A','B'}) {
+        Checkpoint old=c;
+        old.fullStock=true;
+        old.mapCamera=version=='B';
+        old.story={4,75,10,218,2};
+        r.tag[4]=version;
+        constexpr size_t n=offsetof(Story,fritzHp);
+        r.hash=saveHash(r,old.inventory,&old.story,n);
+        std::ofstream(file,std::ios::binary).write(reinterpret_cast<const char*>(&r),sizeof r)
+            .write(reinterpret_cast<const char*>(&old.inventory),sizeof old.inventory)
+            .write(reinterpret_cast<const char*>(&old.story),n);
+        if(read(status)!=old) throw std::runtime_error("Companion save migration");
+        old.story.owner[0]=2;
+        if(write(old)) throw std::runtime_error("Accepted missing equipment");
     }
     r.tag[4] = '1';
     constexpr size_t prefix = offsetof(Record, pitch);

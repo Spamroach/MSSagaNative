@@ -76,6 +76,31 @@ struct Records {
 };
 }
 
+void verifyBattleSlots(const BattleSetup& setup) {
+    auto calc=std::make_unique<FirstTurn>(setup);
+    auto& c=*calc;
+    // A non-identity party permutation and a reserve unit exercise the actual
+    // recovered accessors without adding synthetic characters to a live save.
+    c.mikata[1]=4; c.mikata[5]=2;
+    c.chara[4].msNo=3; c.msHp[3].maxHp=130;
+    c.chara[4].hp=78; c.chara[4].charge=7; c.chara[4].tp=16;
+    c.chara[2].hp=35;
+    require(c.TekiMikataHantei(1)==1 && c.TekiMikataHantei(7)==2);
+    require(c.Naibu_GetNowHp(1)==78 && c.Naibu_GetMaxHp(1)==130 && c.Naibu_GetNowTp(1)==16);
+    require(c.SentoNaibu_GetNowCharge(1)==7 && c.SentoNaibu_GetMaxCharge(1)==10);
+    require(c.SentoNaibu_KodoKanoChk(1)==0 && c.SentoNaibu_KodoKanoChk(5)==-1);
+    for(u8 id:{2,6,11,255}) {
+        require(c.TekiMikataHantei(id)==-1 && c.Naibu_GetNowHp(id)==-1 && c.Naibu_GetMaxHp(id)==-1);
+        require(c.Naibu_HpZogen(id,1)==-1 && c.SentoNaibu_GetNowCharge(id)==-1);
+    }
+    c.chara[4].status=0x34;
+    require(c.Naibu_CharJyotaiChk(1,2)==1 && c.SentoNaibu_KodoKanoChk(1)==-1);
+    require(c.Naibu_HpZogen(1,100)==130 && c.Naibu_HpZogen(1,-131)==0);
+    require(c.chara[4].status==0x30 && c.Naibu_MsJyotaiChk(1,6)==1 && c.SentoNaibu_KodoKanoChk(1)==-1);
+    require(c.Naibu_HpZogen(7,-999)==0 && c.Naibu_MsJyotaiChk(7,6)==1 && c.SentoNaibu_KodoKanoChk(7)==-1);
+    require(c.Naibu_GetNowHp(0)==setup.player.hp && c.Naibu_GetNowHp(8)==setup.opponents[2].hp);
+}
+
 BattleMenu::Slot BattleMenu::placement(int side) const {
     s16 x,y,dx,dy,priority;
     float scale;
@@ -89,7 +114,7 @@ void BattleMenu::tick(float dt) {
         const auto& hit=turn.hits.at(action);
         bool melee=hit.melee();
         auto crosses=[&](float t){ return actionTime<t && actionTime+dt>=t; };
-        if(crosses(melee?.33f:20.f/30)) sound::play(melee?0x125:0x10e);
+        if(crosses(melee?.33f:20.f/30)) sound::play(hit.healing()?0xfd:melee?0x125:0x10e);
         if(hit.delta<0 && crosses(hit.contact())) sound::play(melee?0x11e:0x11a);
         if(!hit.hp && crosses(hit.contact()+.3f)) sound::play(0x11f);
         actionTime+=dt;
@@ -99,11 +124,12 @@ void BattleMenu::tick(float dt) {
         }
         return;
     }
+    if(step==Commands && setup.terrain) wheel.cmdOk[3]=(available(0)>0 || available(1)>0)?0:-1;
     elapsed += dt*60;
     while (elapsed >= 1) { func_00582D40(&wheel); elapsed -= 1; }
 }
 bool BattleMenu::won() const {
-    if(step!=Pending || turn.player.hp<=0) return false;
+    if(step!=Pending || defeated()) return false;
     if(!setup.terrain) return !turn.enemy.hp;
     for(auto& e:turn.enemies) if(e.id!=0xffff && e.hp>0) return false;
     return true;
@@ -118,7 +144,18 @@ void BattleMenu::cycle(int direction) {
 int BattleMenu::focus() const {
     if(step!=Playback) return target;
     auto& hit=turn.hits.at(action);
-    return (hit.actor?hit.actor:hit.target)-6;
+    if(hit.healing()) return target;
+    return (hit.actor>=6?hit.actor:hit.target)-6;
+}
+Combatant BattleMenu::allyShown(int who) const {
+    if(step==Pending) return who?turn.partner:turn.player;
+    auto shown=who?setup.partner:setup.player;
+    if(step==Playback) for(size_t j=0;j<=action;++j) {
+        auto& h=turn.hits[j];
+        if(h.actor==who) shown.charge=h.charge;
+        if(h.target==who && (j<action || actionTime>=h.damageTime())) shown.hp=h.hp;
+    }
+    return shown;
 }
 int BattleMenu::shownHp(int i) const {
     if(step==Pending) return turn.enemies[i].hp;
@@ -129,14 +166,54 @@ int BattleMenu::shownHp(int i) const {
     }
     return hp;
 }
+void BattleMenu::submit() {
+    if(actor==0 && setup.paired() && setup.partner.hp>0) {
+        queued=command;
+        command={}; actor=1; selected=0; step=Commands; wheel={}; elapsed=0;
+        return;
+    }
+    auto calc=std::make_unique<FirstTurn>(setup);
+    turn=calc->calculate(command,seed,queued);
+    for(int i=0;i<2;++i) setup.stock[i]-=turn.used[i];
+    action=0; actionTime=0;
+    step=Playback;
+}
 bool BattleMenu::input(uint16_t pad) {
+    if(step==Items || step==Recipient) {
+        if(pad==0x20) {
+            if(step==Recipient) step=Items;
+            else { step=Commands; wheel={}; selected=0; elapsed=0; }
+            sound::play(0xfe);
+        } else if(pad&0xf000) {
+            if(step==Items) selected^=1;
+            else if(setup.paired()) recipient^=1;
+            sound::play(0xfc);
+        } else if(pad==0x40) {
+            if(step==Items) {
+                recipient=eligible(selected,0)?0:1;
+                if(available(selected)<=0 || !eligible(selected,recipient)) { sound::play(0xff); return false; }
+                step=Recipient;
+            } else {
+                if(!eligible(selected,recipient)) { sound::play(0xff); return false; }
+                command={}; command.actor=u8(actor); command.kind=4;
+                command.targets[0]=u8(recipient); command.targets[1]=255;
+                command.item=selected?858:852;
+                submit();
+            }
+            sound::play(0xfd);
+        }
+        return false;
+    }
     if (step==Attack || step==Target || step==Pending) {
         if(pad==0x20 || pad==0x40) sound::play(pad==0x20?0xfe:0xfd);
         else if(step==Attack && (pad==0x1000 || pad==0x4000)) sound::play(0xfc);
     }
     if (step == Pending) {
         if(pad!=0x40 && pad!=0x20) return false;
-        if(won() || !turn.player.hp) return true;
+        if(won() || defeated()) return true;
+        setup.partner=turn.partner;
+        actor=turn.player.hp?0:1;
+        queued={};
         setup.player=turn.player;
         if(setup.terrain) {
             setup.opponents=turn.enemies;
@@ -159,8 +236,18 @@ bool BattleMenu::input(uint16_t pad) {
         return false;
     }
     if (step == Commands) {
-        if (pad == 0x20) return !rounds;
+        if (pad == 0x20) {
+            if(queued.actor!=255) {
+                actor=0; command={}; queued={}; wheel={}; selected=0; elapsed=0;
+                return false;
+            }
+            return !rounds;
+        }
+        if(setup.terrain && (available(0)>0 || available(1)>0)) wheel.cmdOk[3]=0;
         commandPad(&wheel,pad);
+        if(wheel.result==1 && wheel.unk4==3) {
+            selected=0; step=Items; wheel.suspend=1;
+        }
         if (wheel.result == 1 && wheel.unk4 == 0) {
             step = Attack;
             wheel.suspend = 1;
@@ -171,14 +258,14 @@ bool BattleMenu::input(uint16_t pad) {
             wheel.result = -1;
             wheel.suspend = 0;
             wheel.state = 1;
-        } else if (pad == 0x1000 || pad == 0x4000) selected ^= 1;
+        } else if (pad == 0x1000 || pad == 0x4000) selected=(selected+setup.count[actor]+(pad==0x1000?-1:1))%setup.count[actor];
         else if (pad == 0x40) {
             // func_0051D7E0 cases 1 and 2, SELLIST_BukiGetInfo.
-            const auto& choice = setup.attacks[selected];
-            if(setup.gear[selected].cost>setup.player.charge) { sound::play(0xff); return false; }
-            command.actor = 0;
+            const auto& choice=setup.choice(actor,selected);
+            if(choice.cost>(actor?setup.partner:setup.player).charge) { sound::play(0xff); return false; }
+            command.actor = u8(actor);
             command.kind = 1;
-            command.item = choice.item | (choice.mount == 4 ? 0x8000 : 0);
+            command.item = choice.item | (!setup.terrain && setup.attacks[selected].mount==4 ? 0x8000 : 0);
             command.extra = 0xff;
             step = Target;
         }
@@ -196,11 +283,7 @@ bool BattleMenu::input(uint16_t pad) {
             for (int i=0; i<5; ++i) if (i==target && setup.opponents[i].id!=0xffff) {
                 command.targets[0] = uint8_t(i+6);
                 command.targets[1] = 0xff;
-                // Start the tutorial from the isolated slot 5 random stream.
-                auto calc=std::make_unique<FirstTurn>(setup);
-                turn=calc->calculate(command,seed);
-                action=0; actionTime=0;
-                step = Playback;
+                submit();
                 break;
             }
         }
@@ -208,7 +291,7 @@ bool BattleMenu::input(uint16_t pad) {
     return false;
 }
 
-static GlbCharaUnit loadStarter(const Bytes& global,Records& db) {
+static GlbCharaUnit loadStarter(const Bytes& global,Records& db,unsigned pilot=0) {
     require(get<uint32_t>(global,0)==0x47524d && get<uint32_t>(global,4)==global.size()
             && get<uint32_t>(global,8)==12);
     auto items = table(global,2,983*40);
@@ -217,7 +300,7 @@ static GlbCharaUnit loadStarter(const Bytes& global,Records& db) {
     for (size_t i=0; i<db.items.size(); ++i) db.items[i] = get<Item>(items,i*40+32);
     for (size_t i=0; i<db.parts.size(); ++i) db.parts[i] = get<Part>(parts,i*20+2);
     for (size_t i=0; i<db.equipment.size(); ++i) db.equipment[i] = get<GlbEquipInfo>(equip,i*32+8);
-    auto gm = get<GlbCharaUnit>(table(global,1,124),0);
+    auto gm = get<GlbCharaUnit>(table(global,1,124*(pilot+1)),124*pilot);
     // Title setup runs func_0051B9D0 before func_0051BD78.
     for (int i=0; i<6; ++i) {
         if (gm.sobi[i].itemNo != 0xffff)
@@ -228,22 +311,22 @@ static GlbCharaUnit loadStarter(const Bytes& global,Records& db) {
     db.GLB_SetCharaUnitStatus(&gm);
     return gm;
 }
-static Starter describe(const Bytes& global,const GlbCharaUnit& gm,const Records& db) {
+static Starter describe(const Bytes& global,const GlbCharaUnit& gm,const Records& db,unsigned pilot=0) {
     Starter result;
     std::copy_n(gm.parts,6,result.parts.begin());
     result.mounts={gm.sobi[0].itemNo,gm.sobi[1].itemNo};
     result.stats={gm.unk16,gm.unk18,gm.unk1A,gm.unk1C,gm.unk1E};
-    result.tp=get<u16>(table(global,0,120),20);
+    result.tp=get<u16>(table(global,0,120*(pilot+1)),120*pilot+20);
     result.cost=gm.unk15;
     result.bodyHp=db.GLB_PARTS(db.GLB_ITEM(gm.parts[0])->infoNo).unk2;
     return result;
 }
-Starter starter(const Bytes& global) {
+Starter starter(const Bytes& global,unsigned pilot) {
     Records db{};
-    auto gm=loadStarter(global,db);
-    return describe(global,gm,db);
+    auto gm=loadStarter(global,db,pilot);
+    return describe(global,gm,db,pilot);
 }
-BattleSetup firstBattle(const Bytes& global,const Bytes& sento,const std::array<unsigned,5>& enemies,unsigned durability,unsigned terrain) {
+BattleSetup firstBattle(const Bytes& global,const Bytes& sento,const std::array<unsigned,5>& enemies,unsigned durability,unsigned terrain,const Story* story) {
     Records db{};
     auto gm=loadStarter(global,db);
     auto party=describe(global,gm,db);
@@ -336,6 +419,25 @@ BattleSetup firstBattle(const Bytes& global,const Bytes& sento,const std::array<
         result.opponents[i] = {e.unk0,e.unk2,e.unk4,e.unk8,db.limits[i],e.unkA,e.unkC};
     }
     result.playerMax=result.player.hp; result.enemyMax=result.opponents[2].hp;
+    if(terrain && story) {
+        if(story->companion==2 && !story->reserve) {
+            auto ms=loadStarter(global,db,2);
+            auto companion=describe(global,ms,db,2);
+            auto pilot=table(global,0,360).subspan(240,120);
+            result.partnerMax=companion.maxHp(story->fritzUpgrade);
+            result.partner={2,u16(companion.tp),std::min(int(story->fritzHp),result.partnerMax),ms.unk15};
+            if(!result.partner.hp) result.partner.flags=0x40;
+            result.partnerStats={ms.unk18,ms.unk1A,ms.unk1C,ms.unk1E,get<s16>(pilot,22),
+                get<s16>(pilot,24),get<s16>(pilot,26)};
+            require(ms.sobi[0].itemNo==result.gear[0].item);
+        }
+        for(int i=0;i<2;++i) if(story->owner[i]) {
+            int who=story->owner[i]-1;
+            if(who && !result.paired()) continue;
+            result.gear[12+i]=weapon(u16(Story::weapon[i]));
+            result.equipped[who][result.count[who]++]=12+i;
+        }
+    }
     if(terrain) return result;
     // Preview the same decision on a separate calculator, without consuming turn RNG.
     auto preview=std::make_unique<FirstTurn>(result);
