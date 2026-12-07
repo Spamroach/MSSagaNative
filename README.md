@@ -37,13 +37,13 @@ F5 checkpoints preserve the equipment assignments, reserve choice, HP, EXP and u
 
 After the first dungeon, enter world gate 3546 to receive a radio call and see the yard arrival. Follow the path into Marie's workshop through gate 2938. Press Confirm to advance dialogue. The G System demonstration runs two more scenes with timed subtitles and ADX sound. Finish the conversation to receive Marie's Introduction. You can save on the world map after either visit. Older builds do not recognize these later story stages.
 
-On returning to the world map, Fritz asks to visit the orphanage before Angelia. The orphanage sequence and subsequent story are unfinished. The radio and workshop use simplified staging, and the cinematic effects and audio mix have not been matched to a console recording.
+On returning to the world map, Fritz asks to visit the orphanage before Angelia. Walk onto the orphanage site near world coordinates (500, 850) to start the flashback. After the farewell, enter Angelia through gate 3534. Find Unicorn Base through doors 2803 and 2812. The meeting with Ox consumes the introduction and points you toward the Moon Ark. Return to the world map to save. The Moon Ark investigation and later story are unfinished. The radio and workshop use simplified staging, and the cinematic effects and audio mix have not been matched to a console recording.
 
 ## Towns and shopping
 
 Use world gates 3537 and 3546 to explore the two town areas. Walk into exits to change rooms. Face a resident or counter and press Confirm to talk. Advance through the merchant's greeting to trade. Use Up/Down to browse, Left/Right to switch between buying and selling, and Confirm twice to trade one item. Cancel backs out. Return to the world map to save.
 
-The loader supports 29 town maps. Sixteen residents include the item shop, weapon shop and black market merchants. The opening build uses default conversations and a native trade menu. Plot-dependent appearances, the scripted transfer at gate 2869, rest and garage services, and use of all shop equipment are still pending.
+The replay checks 44 town maps and 37 interactions including four merchants and five readable shelves. The opening build uses default conversations and a native trade menu. Plot-dependent appearances, the scripted transfer at gate 2869, rest and garage services, and use of all shop equipment are still pending.
 
 The available party is limited to the two opening pilots. Equipment changes affect the attack list and combat results. Separate held models, full parts customization, techniques, status cures, leveling, drops, enemy tactics and later story events remain incomplete. The game cannot be played through to the end yet.
 

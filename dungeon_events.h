@@ -61,7 +61,9 @@ public:
     void leave(const std::string& pilot);
     int destination() const { return transfer; }
     bool fade = false;
-    Card card(int id) const;
+    Card card(int id,const Bytes* source=nullptr) const;
+    void finishAngelia(const Bytes& script);
+    void finishOrphanage(const Bytes& script);
     static std::deque<Page> townMessage(const Bytes&,int,const std::string&);
     Page itemMessage(int id,const std::string& name,unsigned quantity) const;
     Page subtitle(int id, const std::string& pilot);

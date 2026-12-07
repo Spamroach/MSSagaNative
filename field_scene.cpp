@@ -620,7 +620,7 @@ Room load_overworld(const std::filesystem::path& archive,const std::filesystem::
     for(int j=0;j<map[153];++j) {
         size_t p=gates+32*map[152]+36*j;
         unsigned file=get<uint16_t>(map,p+4)+17355;
-        unsigned area=file==18407?1:file==17937?5:file==17669?6:file==18647?7:0;
+        unsigned area=file==17489?17489:file==18407?1:file==17937?5:file==17669?6:file==18647?7:0;
         if(area) room.routes.push_back({get<uint16_t>(map,p),{area,get<uint16_t>(map,p+6)}});
     }
     valid(room.routes.size()>=4);
@@ -659,7 +659,8 @@ Room load_overworld(const std::filesystem::path& archive,const std::filesystem::
                 if(std::abs(face.plane[1])<1e-7f) continue;
                 face.terrain=get<uint16_t>(rec,2);
                 if(rec[0]==1) room.floor.push_back(face);
-                if(rec[0]==8) room.triggers.push_back({face,get<uint16_t>(rec,2),8});
+                if(rec[0]==8 || (rec[0]==4 && face.terrain==4744))
+                    room.triggers.push_back({face,face.terrain,rec[0]});
             }
         }
     }
@@ -668,11 +669,11 @@ Room load_overworld(const std::filesystem::path& archive,const std::filesystem::
 }
 
 Room load_room(const std::filesystem::path& archive, const std::filesystem::path& mods, Arrival arrival,bool cleared) {
-    valid((arrival.area >= 1 && arrival.area <= 7 && arrival.area!=4) || townInterior(arrival.area));
+    valid((arrival.area >= 1 && arrival.area <= 7 && arrival.area!=4) || isTown(arrival.area));
     Room room;
     room.area = arrival.area;
     // dn18a01..03 each have a MAP descriptor followed by a scene archive.
-    unsigned index = townInterior(room.area)?room.area:room.area==5?17937:room.area==6?17669:room.area==7?18647:18407 + 2 * (arrival.area - 1);
+    unsigned index = room.area==17515 || townInterior(room.area)?room.area:room.area==5?17937:room.area==6?17669:room.area==7?18647:18407 + 2 * (arrival.area - 1);
     auto desc = load_asset(archive, mods, index);
     View map = desc.bytes;
     valid(word(map, 0) == 0x50414d && word(map, 12) == map.size() && map.size() >= 172);
@@ -737,8 +738,10 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
         // CmmvTalkEvent rows in msg_td0/msg_tm0. Only permanent residents
         // use the default line here. Guest appearances require story flags.
         bool desert=index<17937;
-        unsigned mapId=desert?94+(index-17669)/2:227+(index-17937)/2;
-        auto msg=load_asset(archive,mods,desert?25595:25631);
+        unsigned mapId=angelia(index)?4+(index-17489)/2:index==17515?17:desert?94+(index-17669)/2:227+(index-17937)/2;
+        Bytes directory;
+        if(angelia(index)) directory=load_asset(archive,mods,2).bytes;
+        auto msg=load_asset(archive,mods,angelia(index) || index==17515?25579:desert?25595:25631);
         View data=msg.bytes;
         size_t begin=word(data,20),end=word(data,8)>3?word(data,24):data.size();
         valid(begin<=end && end<=data.size());
@@ -762,14 +765,25 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
                 if(mapId==114 && obj.id==178) { obj.shop=8; obj.message=4443; }
                 if(mapId==113 && obj.id==186) { obj.shop=9; obj.message=4431; }
                 if(mapId==104 && obj.id==212) { obj.shop=10; obj.message=4455; }
+                if(mapId==24 && obj.id==76) { obj.shop=0; obj.message=4335; }
                 if(!obj.message || obj.message==65535) continue;
                 obj.pos={real(n,24),real(n,28),real(n,32)};
                 obj.center={obj.pos.x+real(n,48),obj.pos.y+real(n,52),obj.pos.z+real(n,56)};
                 obj.yaw=real(n,40);
                 obj.radius=real(n,12);
                 obj.reach=real(n,20);
+                if(obj.message>=4786 && obj.message<=4790) {
+                    // Readable shelves use NPC interaction volumes, without a visible actor.
+                    room.objects.push_back(obj);
+                    continue;
+                }
                 obj.modelFile=19782+get<uint16_t>(n,6)+(obj.id==12?3:0);
-                switch(get<uint16_t>(n,62)) {
+                if(angelia(index)) {
+                    int idle=get<uint16_t>(n,62);
+                    if(idle<5000 || idle>=10670) continue;
+                    obj.modelFile=get<uint16_t>(directory,0x85306+2*(int(get<uint16_t>(n,6))-324));
+                    obj.idleFile=get<uint16_t>(directory,0x88224+2*(idle-10670));
+                } else switch(get<uint16_t>(n,62)) {
                 case 5022: obj.idleFile=20207; break;
                 case 5280: obj.idleFile=20368; break;
                 case 5366: obj.idleFile=20437; break;

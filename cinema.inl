@@ -181,14 +181,16 @@ struct Cinema::Data {
 Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path& mods,int id,int preset,int seatMotion)
     : data(std::make_shared<Data>()) {
     // Native slots 8..12 are cockpit previews. Keep them separate from SNE IDs.
-    valid(id>=0 && id<=16);
+    valid(id>=0 && id<=21);
     bool marie=id>=13 && id<=15;
-    if(marie) id-=5;
+    bool orphanage=id>=17 && id<=20;
+    if(orphanage) id-=6;
+    else if(marie) id-=5;
     auto load=[&](unsigned i){return load_asset(archive,mods,i).bytes;};
-    if (!marie && id>=8) {
+    if (!marie && !orphanage && id>=8) {
         id-=3;
         // me010104m commands 1c, 22, 0d. Camera presets from func_00558DB0.
-        bool soldier=id==5,fritz=id==8,radio=id==13;
+        bool soldier=id==5,fritz=id==8,radio=id==13 || id==18;
         auto table=load(2);
         size_t p=0x7f8f0+32*(preset>=0?preset:soldier?22:16);
         auto q=XMVectorSet(real(table,p+16),real(table,p+20),real(table,p+24),real(table,p+28));
@@ -209,19 +211,19 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
                 actor.clip=animation(m,true);
                 frames=std::max(1,int(std::round(actor.clip.duration*30)));
             }
-            auto raw=load(radio?(n?19797:19770):n?(soldier?19822:fritz?19788:19786):(soldier?19764:fritz?19766:19762));
+            auto raw=load(radio?(id==18?(n?19829:19772):(n?19797:19770)):n?(soldier?19822:fritz?19788:19786):(soldier?19764:fritz?19766:19762));
             load_actor(*this,actor,member0(raw));
         }
         return;
     }
-    auto scenePack=load(marie?17343+id-8:id<4?17311:id==4?17312:id==5?17313:17332);
+    auto scenePack=load(id==14?17333:orphanage?17334+id-11:marie?17343+id-8:id<4?17311:id==4?17312:id==5?17313:17332);
     valid(word(scenePack,0)==0x47524d);
-    size_t off=word(scenePack,12+4*(marie?0:id<4?id:id<6?0:id-6));
+    size_t off=word(scenePack,12+4*((marie || orphanage)?0:id<4?id:id<6?0:id-6));
     auto s=slice(scenePack,off,word(scenePack,off+4));
     valid(word(s,0)==unsigned(id));
     frames=get<uint16_t>(s,8);
     auto cmd=word(s,72);
-    valid(get<uint16_t>(s,cmd)==73+id && !get<uint16_t>(s,cmd+2));
+    valid(get<uint16_t>(s,cmd)==73+id+(id>=12) && !get<uint16_t>(s,cmd+2));
     sound=17049+get<uint16_t>(s,cmd)-73;
     auto bmap=load(2);
     for(int j=0;j<get<uint16_t>(s,26);++j) {
@@ -232,6 +234,8 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
         size_t p=word(s,64)+8*j;
         Screen fx{get<uint16_t>(s,p),get<uint16_t>(s,p+2),get<int16_t>(s,p+4)};
         if(fx.id<0) continue;
+        // Two SNE_TA2 flash records have a zero end time.
+        if(id==12 && fx.id==9 && !fx.end) fx.end=fx.start+1;
         valid(fx.start<=fx.end && fx.end<=frames);
         if(fx.id<=19) {
             auto def=get<std::array<uint8_t,4>>(bmap,0x59adf0-0x516a80+fx.id*4);
@@ -240,7 +244,7 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
             size_t def=0x59aea8-0x516a80+20*(fx.id-31);
             fx.colors=get<std::array<uint8_t,16>>(bmap,def);
             fx.additive=word(bmap,def+16)!=0;
-        } else valid(fx.id==22);
+        } else valid(fx.id==22 || fx.id==21);
         screens.push_back(fx);
     }
     auto motion=[&](int a) {
@@ -260,8 +264,8 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
     data->path=motion(get<uint16_t>(s,cam+40));
     // EvtScene_Init creates an ambient and up to two oriented lights.
     int lights=get<uint16_t>(s,12);
-    valid(lights>=1 && lights<=3);
-    for(int j=0;j<lights;++j) {
+    valid(lights>=1 && lights<=4);
+    for(int j=0;j<std::min(lights,3);++j) {
         size_t p=word(s,44)+48*j;
         valid(get<int16_t>(s,p+2)==(j?1:0) && get<int16_t>(s,p+4)==-1);
         auto c=get<std::array<uint8_t,3>>(s,p+8);
@@ -272,26 +276,27 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
         }
     }
     room.area=0x20000+id;
-    auto pack=load(marie?(id==8?19087:id==9?19097:19107):id<4?19021:id==4?19047:id==5?19059:19073);
+    auto pack=load(id==14?19149:orphanage?(id==11?19110:id==12?19115:19131):marie?(id==8?19087:id==9?19097:19107):id<4?19021:id==4?19047:id==5?19059:19073);
     world(room,member0(pack));
     pose.resize(1);
     for (auto& tri:room.triangles) for (auto* v:{&tri.a,&tri.b,&tri.c}) v->joint=1;
     for (int i=0;i<get<uint16_t>(s,10);++i) {
         size_t p=word(s,40)+32*i;
         unsigned model=get<uint16_t>(s,p);
-        if((model>=30355 && model<=30358) || model==30327 || model==30344 || model==30350 || model==10025 || model==10026 || model==10031 || model==10032 || (model>=10034 && model<=10036)) {
+        if(model==10033 || (model>=10037 && model<=10040) || model==10044 || model==10045 || model==30373 || (model>=30355 && model<=30358) || model==30327 || model==30344 || model==30350 || model==10025 || model==10026 || model==10031 || model==10032 || (model>=10034 && model<=10036)) {
             // RP PrtStd emitters. The texture reference follows the
             // standard emitter block. Each frame indexes one visibility channel.
             Bytes clump,dict,timing;
             if(model>=30000) {
-                auto pack=load(model>=30355?19099+model-30355:model==30327?19025:model==30344?19066:19083);
+                auto pack=load(model==30373?19134:model>=30355?19099+model-30355:model==30327?19025:model==30344?19066:19083);
                 auto m=member0(pack);
                 size_t size=word(m,124);
                 auto tex=slice(m,132,size),body=slice(m,132+size,word(m,128));
                 dict.assign(tex.begin(),tex.end()); clump.assign(body.begin(),body.end());
             } else {
-                unsigned file=model==10025?103:model==10026?106:model==10031?117:model==10032?129:model==10034?121:model==10035?124:126;
-                clump=load(file); dict=load(file+1); timing=load(file==121 || file==124?file-1:file+2);
+                unsigned file=model==10033?132:model==10037?135:model==10038?139:model==10039?143:
+                              model==10040?146:model==10044?163:model==10045?167:model==10025?103:model==10026?106:model==10031?117:model==10032?129:model==10034?121:model==10035?124:126;
+                clump=load(file); dict=load(file+1); timing=load(file==121 || file==124 || file==163 || file==167?file-1:file==135 || file==139?file+3:file+2);
             }
             auto ids=load_textures(room,child(dict,22));
             auto body=child(clump,16),fr=child(child(body,14),1);
@@ -306,9 +311,12 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
                 unsigned node=word(child(at,1),0);
                 auto ext=child(child(at,3),0x130);
                 size_t base=148;
-                while(base+200<=ext.size() && !(word(ext,base+148)==6 && word(ext,base+152)==68)) base+=4;
-                valid(base+200<=ext.size() && node>=2);
-                auto texture=ids.at(name(slice(ext,base+188,12)));
+                // The embedded RenderWare texture has a variable-length name chunk.
+                while(base+188<=ext.size() && !(word(ext,base+148)==6 && word(ext,base+176)==2)) base+=4;
+                valid(base+188<=ext.size() && node>=2);
+                auto length=word(ext,base+180);
+                valid(length && length<=word(ext,base+152));
+                auto texture=ids.at(name(slice(ext,base+188,length)));
                 Data::Flare fx{pose.size()};
                 XMStoreFloat3(&fx.origin,parents.at(node).r[3]);
                 if(!timing.empty()) {
@@ -326,6 +334,7 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
                 int spacing=std::max(1,int(std::round(real(ext,base+40)*30)));
                 int batch=std::clamp(int(word(ext,base+48)),1,8);
                 int count=std::min({int(word(ext,base)),(life+spacing-1)/spacing*batch,32});
+                if(orphanage) count=std::min(count,2);
                 valid(count>0 && pose.size()+count<=768);
                 auto& particles=room.flares.emplace_back();
                 particles.pass=field_pass(tags.at(node));
@@ -410,6 +419,7 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
     auto raw=load_asset(archive,mods,marker?19788:19786);
     load_actor(*this,actor,member0(raw.bytes));
     if(!marker && isTown(room.area)) for(auto& obj:room.objects) {
+        if(!obj.modelFile) continue;
         auto& npc=data->actors.emplace_back();
         npc.root=XMMatrixRotationY(obj.yaw)*XMMatrixTranslation(obj.pos.x,obj.pos.y,obj.pos.z);
         auto model=load_asset(archive,mods,obj.modelFile);

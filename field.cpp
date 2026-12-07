@@ -328,11 +328,15 @@ struct FieldCamera {
         if(page && isTown(room.area) && page->camera.mode==1) {
             for(auto& m:room.markers) if(m.id==unsigned(page->camera.marker)) {
                 Point target=player.pos;
-                if(room.area==17939) target={-3.7f,.95f,3.45f};
+                if(room.area==17505) target={0,1.f,-2.2f};
+                else if(room.area==17515) {
+                    auto other=room.objects.back().pos;
+                    target={(player.pos.x+other.x)/2,1.05f,(player.pos.z+other.z)/2};
+                } else if(room.area==17939) target={-3.7f,.95f,3.45f};
                 else target.y+=.9f;
                 float dx=target.x-m.pos.x,dz=target.z-m.pos.z;
                 return {m.pos,std::atan2(dx,-dz),std::atan2(target.y-m.pos.y,std::hypot(dx,dz)),
-                        room.area==17939?440.f:700.f,.1f};
+                        room.area==17505?330.f:room.area==17515?320.f:room.area==17939?440.f:700.f,.1f};
             }
         }
         if (page && page->camera.mode == 1 && (page->camera.angle == 20 || page->camera.angle==284)) {
@@ -624,15 +628,16 @@ struct Viewport {
         }
         bool combat = page && page->inBattle;
         bool storySeat=page && (page->messageId==31 || (page->messageId>=47 && page->messageId<=54));
-        bool call=page && !film && fieldRoom.area==4 && ((page->messageId>=58 && page->messageId<=67) || (page->messageId>=92 && page->messageId<=99));
+        bool call=page && !film && fieldRoom.area==4 && ((page->messageId>=58 && page->messageId<=67) || (page->messageId>=92 && page->messageId<=103) || (page->messageId>=118 && page->messageId<=122) || (page->messageId>=125 && page->messageId<=139));
         if(call) {
             int id=page->messageId;
-            int actor=id>=92?(id==93 || id==94 || id==96 || id==99?3:1):
+            int actor=id>=125?(id==126 || id==130 || id==132?3:id==129 || id==135 || id==137 || id==139?47:1):
+                      id>=100?(id==100 || id==102 || id==119 || id==121?3:1):id>=92?(id==93 || id==94 || id==96 || id==99?3:1):
                       id==58?1:(id&1) && id!=67?3:12;
             if(!radio || radioActor!=actor) {
                 radioActor=actor;
-                radio=std::make_unique<Cinema>(archive,mods,actor==1?9:actor==3?11:16,
-                    actor==1?18:actor==3?9:0,actor==1?5852:actor==3?6024:6803);
+                radio=std::make_unique<Cinema>(archive,mods,actor==1?9:actor==3?11:actor==47?21:16,
+                    actor==1?18:actor==3?9:0,actor==1?5852:actor==3?6024:actor==47?9550:6803);
                 radioFrame=0;
             }
             radio->sample(radioFrame);
@@ -1191,7 +1196,9 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         return false;
     };
     auto playCard=[&](int id) {
-        auto card=script.card(id);
+        Bytes source;
+        if(id>=123) source=load_asset(archive,mods,25579).bytes;
+        auto card=script.card(id,source.empty()?nullptr:&source);
         auto start=SDL_GetTicksNS();
         for (int t=0;t<card.hold+card.fadeOut;++t) {
             if (!smoke && interrupted()) return false;
@@ -1219,15 +1226,15 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         return true;
     };
     auto playScene = [&](int i) {
-        Cinema scene(archive,mods,i>=8?i+5:i);
+        Cinema scene(archive,mods,i>=11?i+6:i>=8?i+5:i);
         Bytes townText;
-        if(i>=8) townText=load_asset(archive,mods,25631).bytes;
+        if(i>=8) townText=load_asset(archive,mods,i>=11?25579:25631).bytes;
         std::vector<Page> lines;
         for (auto cue:scene.cues) {
             if (cue.start>=cue.end || cue.end>scene.frames) throw std::runtime_error("Invalid scene timing");
             if(i>=8) {
                 auto text=DungeonEvents::townMessage(townText,cue.id,pilot);
-                if(text.size()!=1 || cue.id!=(i==9?75:80)+int(lines.size()))
+                if(text.size()!=1 || cue.id!=(i==14?127:i==13?114:i==9?75:80)+int(lines.size()))
                     throw std::runtime_error("Unexpected workshop subtitle");
                 lines.push_back(std::move(text.front()));
                 continue;
@@ -1330,7 +1337,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     WorldEncounters encounters;
     auto enterWorld=[&](unsigned gate=3523) {
         encounters={};
-        auto next=load_overworld(archive,mods,gate==3537?28:14,gate);
+        auto next=load_overworld(archive,mods,gate==3537?28:gate==3534?15:14,gate);
         Player landing(next);
         room=std::move(next);
         player=std::move(landing);
@@ -1347,17 +1354,19 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         auto text=load_asset(archive,mods,file);
         auto oldPos=player.pos;
         auto oldFacing=player.facing;
-        bool staged=file==25631;
+        bool natalie=file==25579 && first==104;
+        bool ox=first==140;
+        bool staged=file==25631 || natalie || ox;
         auto cell=room.worldCell;
         if(staged) {
             auto marker=[&](unsigned id) {
                 for(auto m:room.markers) if(m.id==id) return m;
                 throw std::runtime_error("Missing workshop marker");
             };
-            auto hero=marker(first==68?4753:4756),friendPos=marker(first==68?4754:4757);
+            auto hero=marker(ox?4755:natalie || first==68?4753:4756),friendPos=marker(ox?4756:natalie?4755:first==68?4754:4757);
             player.pos=hero.pos; player.facing=hero.yaw;
             FieldObject guest{};
-            guest.id=3; guest.modelFile=19788; guest.idleFile=first==68?20906:20886;
+            guest.id=natalie?51:3; guest.modelFile=natalie?19833:19788; guest.idleFile=natalie?24666:first==68?20906:20886;
             guest.pos=friendPos.pos; guest.yaw=friendPos.yaw;
             room.objects.push_back(guest);
             room.worldCell=first;
@@ -1367,14 +1376,22 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             auto pages=DungeonEvents::townMessage(text.bytes,id,pilot);
             if(pages.empty()) throw std::runtime_error("Missing story dialogue");
             for(auto& page:pages) {
+                if(id==142 && view.inventory.items[932]) {
+                    view.inventory.items[932]=0;
+                    camp.refresh();
+                }
                 if(id==87 && !view.inventory.items[932]) {
                     view.inventory.items[932]=1;
                     camp.refresh();
                     sound::play(0x10b);
                 }
                 std::string name="story"+std::to_string(id)+".bmp";
-                if(staged) page.camera={1,first==68?4755:4758,12,85,0};
-                if(shots && &page==&pages.front() && (id==58 || id==59 || id==60 || id==68 || id==69 || id==87 || id==94)) view.capture=name.c_str();
+                if(natalie && id>=112) {
+                    for(auto& mark:room.markers) if(mark.id==4754) player.pos=mark.pos;
+                    player.facing=std::atan2(room.objects.back().pos.x-player.pos.x,room.objects.back().pos.z-player.pos.z);
+                }
+                if(staged) page.camera={1,ox?4758:natalie?(id>=112?4758:id==107 || id==108?4757:4756):first==68?4755:4758,12,85,0};
+                if(shots && &page==&pages.front() && (id==58 || id==59 || id==60 || id==68 || id==69 || id==87 || id==94 || id==101 || id==104 || id==107 || id==112 || id==119 || id==129 || id==142)) view.capture=name.c_str();
                 bool advance=false;
                 do {
                     view.render(r,room,player,pilot,frame,nullptr,&page);
@@ -1414,6 +1431,47 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         if (id == active) return false;
         active = id;
         if (!id) return false;
+        if(room.area==4 && id==3534 && script.story.stage<10) {
+            storyTalk(25639,57,57);
+            return false;
+        }
+        if(room.area==4 && id==4744) {
+            if(script.story.stage!=10) return false;
+            sound::hover(false);
+            storyTalk(25639,101,103);
+            if(quit) return false;
+            sound::music(0);
+            playScene(11);
+            if(quit) return false;
+            // e100201scr transfers to map 17, TN01A16. The flashback
+            // temporarily owns the room until map 732 resumes the world.
+            auto outside=std::move(room);
+            auto previous=std::move(player);
+            room=load_room(archive,mods,{17515,0},true);
+            player=Player(room);
+            sound::music(60);
+            storyTalk(25579,104,113);
+            if(quit) return false;
+            sound::music(0);
+            playScene(12);
+            if(quit) return false;
+            playScene(13);
+            if(quit) return false;
+            room=std::move(outside);
+            player=std::move(previous);
+            sound::music(47);
+            storyTalk(25579,118,122);
+            if(quit) return false;
+            if(playCard(123) && !quit) playCard(124);
+            if(quit) return false;
+            script.finishOrphanage(load_asset(archive,mods,17230).bytes);
+            enterWorld(4744);
+            return true;
+        }
+        if(room.area==4 && script.story.stage==10 && (id==3534 || id==3500 || id==3510)) {
+            storyTalk(25639,100,100);
+            return false;
+        }
         if(room.area==1 && id==3523 && script.story.stage>=6) {
             enterWorld();
             return true;
@@ -1462,6 +1520,17 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             };
             sound::hover(false);
             sound::play(0x109);
+            if(room.area==4 && id==3534 && script.story.stage==12) {
+                storyTalk(25639,126,126);
+                if(quit) return false;
+                sound::music(0);
+                playScene(14);
+                if(quit) return false;
+                sound::music(65);
+                storyTalk(25579,129,139);
+                if(quit) return false;
+                script.finishAngelia(load_asset(archive,mods,17231).bytes);
+            }
             bool yard=room.area==4 && id==3546 && script.story.stage==6;
             bool workshop=room.area==5 && id==2938 && script.story.stage==7;
             if(yard) {
@@ -1484,6 +1553,11 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             view.rig.arm = player.distance;
             active = player.trigger(room);
             fade(false);
+            if(room.area==17505 && script.story.stage==13) {
+                storyTalk(25579,140,153);
+                if(quit) return false;
+                script.finishAngelia(load_asset(archive,mods,17162).bytes);
+            }
             if(yard) {
                 storyTalk(25631,68,68);
                 if(quit) return false;
@@ -2078,9 +2152,9 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             throw std::runtime_error("Gate transfer failed "+std::to_string(gate));
         };
         int residents=0,merchants=0,rooms=0,transfers=0;
-        for(unsigned file=17669;file<=17943;file+=2) {
+        for(unsigned file=17489;file<=17943;file+=2) {
             unsigned area=file==17669?6:file==17937?5:file;
-            if(!isTown(area)) continue;
+            if(!isTown(area) || area==17515) continue;
             std::cout<<"Checking town "<<file<<std::endl;
             auto test=load_room(archive,mods,{area,0},true);
             Player guest(test);
@@ -2109,10 +2183,10 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 if(!probe.stock.empty()) ++merchants;
             }
         }
-        if(rooms!=29 || residents!=16 || merchants!=3) throw std::runtime_error("Town coverage");
+        if(rooms!=44 || residents!=37 || merchants!=4) throw std::runtime_error("Town coverage");
         std::cout<<"Town audit "<<rooms<<" "<<residents<<" "<<merchants<<" "<<transfers<<std::endl;
         auto routes=room.routes;
-        for(auto route:routes) if(route.destination.area>=5) {
+        for(auto route:routes) if(route.destination.area>=5 && route.id!=3534) {
             enterWorld(route.id);
             crossGate(route.id,route.destination.area);
             std::cout<<"Visit "<<room.area<<" gate "<<route.id<<std::endl;
@@ -2151,6 +2225,29 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 if(script.story.stage!=10 || view.inventory.items[932]!=1) throw std::runtime_error("Workshop replay");
                 crossGate(2938,5); crossGate(3546,4);
                 std::cout<<"Workshop return "<<script.story.stage<<" "<<int(view.inventory.items[932])<<std::endl;
+                crossGate(4744,4);
+                if(script.story.stage!=12 || view.inventory.items[932]!=1 ||
+                   !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                    throw std::runtime_error("Orphanage return");
+                std::cout<<"Orphanage return "<<script.story.stage<<" "<<player.pos.x<<" "<<player.pos.z<<std::endl;
+                crossGate(3534,17489);
+                if(script.story.stage!=13 || view.inventory.items[932]!=1) throw std::runtime_error("Angelia arrival");
+                if(shots) view.capture="angelia.bmp";
+                view.render(r,room,player,pilot,frame);
+                crossGate(3534,4);
+                if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Angelia save");
+                crossGate(3534,17489);
+                crossGate(2802,17529);
+                talk(76,"angelia-store.bmp");
+                if(visit.stock.size()!=3) throw std::runtime_error("Angelia shop");
+                field_key(SDLK_Z);
+                crossGate(2802,17489);
+                crossGate(2803,17501); crossGate(2812,17505);
+                if(script.story.stage!=15 || view.inventory.items[932]) throw std::runtime_error("Ox handoff");
+                talk(60,"unicorn-book.bmp");
+                crossGate(2812,17501); crossGate(2803,17489); crossGate(3534,4);
+                if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Unicorn Base save");
+                std::cout<<"Angelia return "<<script.story.stage<<" "<<int(view.inventory.items[932])<<std::endl;
                 // Restore the existing stage-six encounter fixture.
                 script.setStage(6);
                 view.inventory.items[932]=0; camp.refresh();

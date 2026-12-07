@@ -237,9 +237,30 @@ void DungeonEvents::run(unsigned member, const std::string& pilot, bool scene, b
     require(false);
 }
 
-Card DungeonEvents::card(int id) const {
-    auto md=section(messages,0);
-    require((id==22 || id==23) && u16(md,4)>unsigned(id+1) && u16(md,8+2*u16(md,4)+2*id)==unsigned(id));
+void DungeonEvents::finishAngelia(const Bytes& script) {
+    auto code=section(script,1);
+    require(story.stage==12 || story.stage==13);
+    size_t p=story.stage==12?673:1155;
+    require(p+8<=code.size() && u32(code,p)==(story.stage==12?0x0dc00629u:0x0fc00629u)
+            && u32(code,p+4)==0x00c01629);
+    setStage(code[p+3]);
+    vars[0x16]=0;
+}
+void DungeonEvents::finishOrphanage(const Bytes& script) {
+    auto code=section(script,1);
+    require(story.stage==10 && code.size()>=573 && u32(code,564)==0x0cc00629 &&
+            u32(code,568)==0x00c01629 && code[572]==0x7f);
+    setStage(code[567]);
+    vars[0x16]=0;
+}
+Card DungeonEvents::card(int id,const Bytes* source) const {
+    auto md=section(source?*source:messages,0);
+    bool farewell=id==124;
+    if(source) {
+        require(id==123 || farewell);
+        id-=104;
+    }
+    require((source || id==22 || id==23) && u16(md,4)>unsigned(id+1) && u16(md,8+2*u16(md,4)+2*id)==unsigned(id+(source?104:0)));
     auto p=u16(md,8+2*id), end=u16(md,10+2*id);
     require(p<end && end<=md.size());
     Card out;
@@ -260,7 +281,7 @@ Card DungeonEvents::card(int id) const {
             if (c==0xfc) out.green=true;
             ++p;
         } else if (c==0xff) {
-            require(out.fadeOut && !out.lines.empty());
+            require((farewell || out.fadeOut) && !out.lines.empty());
             return out;
         } else if (c!=0xfe) {
             require(c>=32 && c<127);
@@ -307,6 +328,11 @@ static void decodePages(View md,Page page,std::deque<Page>& pages,const std::str
         if(c==0x81) {
             require(next()==0xa2);
             line+="Menu"; colors.insert(colors.end(),4,true); continue;
+        }
+        if (c == 0xfa && id>=4786 && id<=4790) {
+            require(u32(md,p)==0);
+            p+=4;
+            continue;
         }
         if (c == 0xf2) continue;
         if (c == 0xea && id==95) { require(next()==0); continue; }

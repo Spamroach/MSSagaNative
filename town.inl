@@ -9,12 +9,12 @@ struct TownVisit {
     void open(const std::filesystem::path& archive,const std::filesystem::path& mods,
               const FieldObject& npc,unsigned area,Camp& camp,Page& prompt) {
         *this={};
-        unsigned file=npc.shop?25595:(area==5 || area>=17939)?25725:25671;
+        unsigned file=angelia(area)?(npc.shop==0?25579:25647):npc.shop!=0xffff?25595:(area==5 || area>=17939)?25725:25671;
         lines=DungeonEvents::townMessage(load_asset(archive,mods,file).bytes,npc.message,camp.pilot);
         prompt=lines.front();
         lines.pop_front();
         title=prompt.speaker;
-        if(!npc.shop) return;
+        if(npc.shop==0xffff) return;
         // US SLUS glb_shop and 12-entry merchandise rows.
         std::ifstream exe(archive.parent_path()/"SLUS_212.70",std::ios::binary);
         auto read=[&](unsigned address) {
