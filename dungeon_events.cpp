@@ -274,6 +274,24 @@ int DungeonEvents::rescueCard(const Bytes& script) {
     transfer=code[98];
     return code[90];
 }
+int DungeonEvents::beginBedroom(const Bytes& town,const Bytes& scene) {
+    auto door=section(town,2), code=section(scene,1);
+    // scripttm trigger 2939 redirects through e200101scr, then returns to map 229.
+    require(story.stage==20 && door.size()>=334 && u32(door,324)==0xcb24c01f && door[328]==0x7b &&
+            u32(door,329)==0xc22ec021 && door[333]==0xe2);
+    require(code.size()>=55 && u32(code,5)==0xc026c01f && code[9]==19 &&
+            u16(code,48)==0x163c && u32(code,50)==0xc02ec021 && code[54]==229);
+    transfer=code[54];
+    vars[0x16]=1;
+    return code[9];
+}
+void DungeonEvents::finishBedroom(const Bytes& town) {
+    auto code=section(town,1);
+    require(story.stage==20 && transfer==229 && vars[0x16]==1 && code.size()>=2426 &&
+            u32(code,2418)==0x16c00629 && u32(code,2422)==0x00c01629);
+    setStage(code[2421]);
+    vars[0x16]=0;
+}
 void DungeonEvents::finishRescue(const Bytes& script) {
     auto code=section(script,1);
     require(story.stage==18 && transfer==228 && vars[0x16]==5 && code.size()>=1467 && u32(code,1459)==0x14c00629 && u32(code,1463)==0x00c01629);
@@ -381,7 +399,9 @@ static void decodePages(View md,Page page,std::deque<Page>& pages,const std::str
     while (p < end) {
         auto c = next();
         if(c==0x81) {
-            require(next()==0xa2);
+            auto trail=next();
+            if(trail==0x46) { line+=':'; colors.push_back(yellow); continue; }
+            require(trail==0xa2);
             line+="Menu"; colors.insert(colors.end(),4,true); continue;
         }
         if (c == 0xfa && id>=4786 && id<=4790) {

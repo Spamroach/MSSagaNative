@@ -332,11 +332,24 @@ struct FieldCamera {
                 else if(room.area==17515) {
                     auto other=room.objects.back().pos;
                     target={(player.pos.x+other.x)/2,1.05f,(player.pos.z+other.z)/2};
-                } else if(room.area==17939) target={-3.7f,.95f,3.45f};
+                } else if(room.area==17941) {
+                    target={-.8f,1.f,-.9f};
+                    if(page->camera.marker==4756 && room.objects.size()>=2) {
+                        // Actor-relative cuts use the opposite speaker's shoulder.
+                        auto fritz=room.objects[room.objects.size()-2].pos;
+                        bool onFritz=page->camera.offset==3;
+                        auto eye=onFritz?player.pos:fritz;
+                        target=onFritz?fritz:player.pos;
+                        eye.x-=.55f; eye.y+=1.45f; target.y+=1.25f;
+                        float x=target.x-eye.x,z=target.z-eye.z;
+                        return {eye,std::atan2(x,-z),std::atan2(target.y-eye.y,std::hypot(x,z)),330.f,.1f};
+                    }
+                }
+                else if(room.area==17939) target={-3.7f,.95f,3.45f};
                 else target.y+=.9f;
                 float dx=target.x-m.pos.x,dz=target.z-m.pos.z;
                 return {m.pos,std::atan2(dx,-dz),std::atan2(target.y-m.pos.y,std::hypot(dx,dz)),
-                        room.area==17505?330.f:room.area==17515?320.f:room.area==17939?440.f:700.f,.1f};
+                        room.area==17505?330.f:room.area==17515?320.f:room.area==17939?440.f:room.area==17941?365.f:700.f,.1f};
             }
         }
         if (page && page->camera.mode == 1 && (page->camera.angle == 20 || page->camera.angle==284)) {
@@ -1239,7 +1252,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             if (cue.start>=cue.end || cue.end>scene.frames) throw std::runtime_error("Invalid scene timing");
             if(i>=8) {
                 auto text=DungeonEvents::townMessage(townText,cue.id,pilot);
-                if(text.size()!=1 || cue.id!=(i==18?186:i==17?183:i==16?162:i==15?159:i==14?127:i==13?114:i==9?75:80)+int(lines.size()))
+                if(text.size()!=1 || cue.id!=(i==19?203:i==18?186:i==17?183:i==16?162:i==15?159:i==14?127:i==13?114:i==9?75:80)+int(lines.size()))
                     throw std::runtime_error("Unexpected workshop subtitle");
                 lines.push_back(std::move(text.front()));
                 continue;
@@ -1289,6 +1302,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     for (auto& row:local.m) for (int k=0;k<3;++k) std::cout<<' '<<row[k];
                     std::cout<<std::endl;
                 }
+                if(shots && i==19 && t==546) view.capture="aeon-wakes.bmp";
                 if(shots && i==18 && t==15) view.capture="rescue-arrival.bmp";
                 if(shots && i==18 && t==896) view.capture="rescue-departure.bmp";
                 if(shots && i==15 && t==265) view.capture="ark-contact.bmp";
@@ -1365,6 +1379,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         auto oldFacing=player.facing;
         bool natalie=file==25579 && first==104;
         bool ox=first==140;
+        bool bedroom=first==204;
         bool staged=(file==25631 && !aftermath) || natalie || ox;
         auto cell=room.worldCell;
         if(staged) {
@@ -1372,12 +1387,19 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 for(auto m:room.markers) if(m.id==id) return m;
                 throw std::runtime_error("Missing workshop marker");
             };
-            auto hero=marker(ox?4755:natalie || first==68?4753:4756),friendPos=marker(ox?4756:natalie?4755:first==68?4754:4757);
+            auto hero=marker(bedroom?4754:ox?4755:natalie || first==68?4753:4756),friendPos=marker(bedroom?4755:ox?4756:natalie?4755:first==68?4754:4757);
             player.pos=hero.pos; player.facing=hero.yaw;
             FieldObject guest{};
             guest.id=natalie?51:3; guest.modelFile=natalie?19833:19788; guest.idleFile=natalie?24666:first==68?20906:20886;
             guest.pos=friendPos.pos; guest.yaw=friendPos.yaw;
             room.objects.push_back(guest);
+            if(bedroom) {
+                auto bed=marker(4753);
+                FieldObject aeon{};
+                aeon.id=2; aeon.modelFile=19787; aeon.idleFile=20807;
+                aeon.pos=bed.pos; aeon.yaw=bed.yaw;
+                room.objects.push_back(aeon);
+            }
             room.worldCell=first;
             view.staged.reset();
         }
@@ -1404,8 +1426,13 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     for(auto& mark:room.markers) if(mark.id==4754) player.pos=mark.pos;
                     player.facing=std::atan2(room.objects.back().pos.x-player.pos.x,room.objects.back().pos.z-player.pos.z);
                 }
-                if(staged) page.camera={1,ox?4758:natalie?(id>=112?4758:id==107 || id==108?4757:4756):first==68?4755:4758,12,85,0};
-                if(shots && &page==&pages.front() && (id==58 || id==59 || id==60 || id==68 || id==69 || id==87 || id==94 || id==101 || id==104 || id==107 || id==112 || id==119 || id==129 || id==142 || id==155 || id==176 || id==182 || id==194 || id==201)) view.capture=name.c_str();
+                if(staged) page.camera={1,bedroom?4757:ox?4758:natalie?(id>=112?4758:id==107 || id==108?4757:4756):first==68?4755:4758,12,85,0};
+                if(bedroom) {
+                    // scripttm member 1, camera commands 1603 through 2209.
+                    page.camera.marker=id<208?4757:id<212?4758:id<=214?4756:id<222?4757:id==222?4759:4758;
+                    page.camera.offset=id==213?1:3;
+                }
+                if(shots && &page==&pages.front() && (id==58 || id==59 || id==60 || id==68 || id==69 || id==87 || id==94 || id==101 || id==104 || id==107 || id==112 || id==119 || id==129 || id==142 || id==155 || id==176 || id==182 || id==194 || id==201 || id==204 || id==208 || id==212 || id==213 || id==217 || id==219 || id==222 || id==227)) view.capture=name.c_str();
                 bool advance=false;
                 do {
                     view.render(r,room,player,pilot,frame,nullptr,&page);
@@ -1424,6 +1451,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         if(staged) {
             player.pos=oldPos; player.facing=oldFacing;
             room.objects.pop_back();
+            if(bedroom) room.objects.pop_back();
             room.worldCell=cell;
             view.staged.reset();
         }
@@ -1607,7 +1635,13 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 playScene(8);
                 if(quit) return false;
             }
+            bool bedroom=room.area==17939 && id==2939 && script.story.stage==20;
             fade(true);
+            if(bedroom) {
+                sound::music(0);
+                playScene(script.beginBedroom(load_asset(archive,mods,17174).bytes,load_asset(archive,mods,17236).bytes));
+                if(quit) return false;
+            }
             auto next = load_room(archive, mods, route.destination,script.story.stage>=(moonArk(route.destination.area)?17:4));
             if(room.area==4 && next.area==1) sound::music(22);
             if(next.area>=5) view.rig.fixed=true;
@@ -1619,6 +1653,11 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             view.rig.arm = player.distance;
             active = player.trigger(room);
             fade(false);
+            if(bedroom) {
+                storyTalk(25631,204,227);
+                if(quit) return false;
+                script.finishBedroom(load_asset(archive,mods,17174).bytes);
+            }
             if(room.area==17953 && script.story.stage==15) {
                 storyTalk(25475,155,158);
                 if(quit) return false;
@@ -1770,7 +1809,8 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             sound::hover(false);
             auto& page=prompt.emplace();
             if(isTown(room.area)) {
-                visit.open(archive,mods,*obj,room.area,camp,page);
+                bool marie=room.area==17939 && obj->id==12 && script.story.stage==20;
+                visit.open(archive,mods,*obj,room.area,camp,page,marie?202:0);
                 return false;
             }
             page.speaker=obj->chest()?"Treasure Chest":"Save Point";
@@ -2281,7 +2321,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             view.render(r,room,player,pilot,frame);
             player.move(0x1000,frame);
             view.render(r,room,player,pilot,frame);
-            auto talk=[&](unsigned id,const char* shot) {
+            auto talk=[&](unsigned id,const char* shot,int expected=0) {
                 auto it=std::find_if(room.objects.begin(),room.objects.end(),[&](auto& o){return o.id==id;});
                 if(it==room.objects.end()) throw std::runtime_error("Missing town resident");
                 player.facing=it->yaw+3.14159265f;
@@ -2289,7 +2329,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                             it->center.z-.9f*it->reach*std::cos(player.facing)};
                 if(!player.step(0,0)) throw std::runtime_error("Town conversation outside floor");
                 field_key(SDLK_RETURN);
-                if(!prompt || prompt->messageId!=int(it->message)) throw std::runtime_error("Town dialogue");
+                if(!prompt || prompt->messageId!=(expected?expected:int(it->message))) throw std::runtime_error("Town dialogue");
                 if(shots) view.capture=shot;
                 view.render(r,room,player,pilot,frame,nullptr,&*prompt);
                 while(prompt && !visit.trading) field_key(SDLK_RETURN);
@@ -2458,6 +2498,14 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 auto afterBoss=load_room(archive,mods,{17973,3012},script.story.stage>=17);
                 if(afterBoss.contact.id) throw std::runtime_error("Ark boss replay");
                 std::cout<<"Moon Ark audit "<<links<<" "<<boxes<<" "<<stations<<" "<<script.story.stage<<std::endl;
+                crossGate(3546,5); crossGate(2938,17939);
+                talk(12,"marie-bedroom.bmp",202);
+                crossGate(2939,17941);
+                if(script.story.stage!=22) throw std::runtime_error("Aeon introduction");
+                crossGate(2939,17939); crossGate(2939,17941); crossGate(2939,17939);
+                crossGate(2938,5); crossGate(3546,4);
+                if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Aeon save");
+                std::cout<<"Bedroom return "<<script.story.stage<<std::endl;
                 script.restoreStory(beforeArk.story);
                 view.inventory=beforeArk.inventory;
                 camp.order=beforeArkOrder;

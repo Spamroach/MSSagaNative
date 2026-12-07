@@ -7,10 +7,10 @@ struct TownVisit {
     bool selling{}, confirming{}, trading{};
     std::string title;
     void open(const std::filesystem::path& archive,const std::filesystem::path& mods,
-              const FieldObject& npc,unsigned area,Camp& camp,Page& prompt) {
+              const FieldObject& npc,unsigned area,Camp& camp,Page& prompt,unsigned storyMessage=0) {
         *this={};
-        unsigned file=angelia(area)?(npc.shop==0?25579:25647):npc.shop!=0xffff?25595:(area==5 || area>=17939)?25725:25671;
-        lines=DungeonEvents::townMessage(load_asset(archive,mods,file).bytes,npc.message,camp.pilot);
+        unsigned file=storyMessage?25631:angelia(area)?(npc.shop==0?25579:25647):npc.shop!=0xffff?25595:(area==5 || area>=17939)?25725:25671;
+        lines=DungeonEvents::townMessage(load_asset(archive,mods,file).bytes,storyMessage?storyMessage:npc.message,camp.pilot);
         prompt=lines.front();
         lines.pop_front();
         title=prompt.speaker;

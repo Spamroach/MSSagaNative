@@ -69,6 +69,8 @@ public:
     void beginRescue(const Bytes& script);
     int rescueScene(const Bytes& script);
     int rescueCard(const Bytes& script);
+    int beginBedroom(const Bytes& town,const Bytes& scene);
+    void finishBedroom(const Bytes& town);
     void finishRescue(const Bytes& script);
     void enterMoonArk(const Bytes& script);
     void finishAngelia(const Bytes& script);

@@ -49,7 +49,7 @@ uint32_t saveHash(const Record& r,const FieldInventory& inventory,const Story* s
     return h;
 }
 bool valid(const Checkpoint& c) {
-    if(c.story!=Story{} && (!c.fullStock || (c.story.stage!=4 && (c.story.stage<6 || (c.story.stage>8 && c.story.stage!=10 && c.story.stage!=12 && c.story.stage!=13 && c.story.stage!=15 && c.story.stage!=16 && c.story.stage!=18 && c.story.stage!=20))) || c.story.companion!=2 || (!c.story.hp && (!c.story.fritzHp || c.story.reserve || c.story.fritzHp==0xffff)))) return false;
+    if(c.story!=Story{} && (!c.fullStock || (c.story.stage!=4 && (c.story.stage<6 || (c.story.stage>8 && c.story.stage!=10 && c.story.stage!=12 && c.story.stage!=13 && c.story.stage!=15 && c.story.stage!=16 && c.story.stage!=18 && c.story.stage!=20 && c.story.stage!=22))) || c.story.companion!=2 || (!c.story.hp && (!c.story.fritzHp || c.story.reserve || c.story.fritzHp==0xffff)))) return false;
     if((c.story.stage>=8 && c.inventory.items[932]!=(c.story.stage>=15?0:1)) || (c.story.stage<8 && c.inventory.items[932])) return false;
     if(c.story.fritzUpgrade>8 || c.story.reserve>1 || (c.story.fritzHp!=0xffff && c.story.fritzHp>1000)) return false;
     for(int i=0;i<2;++i) if(c.story.owner[i]>2 || (c.story.owner[i] && !c.inventory.items[Story::weapon[i]])) return false;
