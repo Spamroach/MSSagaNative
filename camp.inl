@@ -305,7 +305,7 @@ struct Camp {
             panel(8,377,152,52);
             icon(10,17,385,64,16);
             text(106,384,std::to_string(story?story->credits:credits),white,9,20);
-            text(17,405,area==4?"World Map":area>=5?(area==7?"Dungeon":"Town"):"G System 01 / "+std::to_string(area),sky,8,16);
+            text(17,405,moonArk(area)?"Moon Ark / "+std::to_string(1+(area-17953)/2):area==4?"World Map":area>=5?(area==7?"Dungeon":"Town"):"G System 01 / "+std::to_string(area),sky,8,16);
         } else if(mode==Equip) {
             help=feedback.empty()?"Up/Down: equipment    Left/Right: owner    Confirm: apply":feedback;
             panel(8,57,496,312);

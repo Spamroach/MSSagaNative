@@ -237,6 +237,21 @@ void DungeonEvents::run(unsigned member, const std::string& pilot, bool scene, b
     require(false);
 }
 
+std::array<uint16_t,5> DungeonEvents::arkTeam(const Bytes& pack) {
+    require(u32(pack,0)==0x47524d && u32(pack,8)==6);
+    auto enc=View(pack).subspan(u32(pack,32));
+    require(u32(enc,0)==0x434e45);
+    size_t base=108+24ull*u16(enc,56)*u16(enc,58)+20ull*u16(enc,26);
+    std::array<uint16_t,5> roster{};
+    for(int i=0;i<5;++i) roster[i]=u16(enc,base+12*899+2+2*i);
+    return roster;
+}
+void DungeonEvents::enterMoonArk(const Bytes& script) {
+    auto code=section(script,1);
+    require(story.stage==15 && code.size()>=361 && u32(code,353)==0x10c00629 && u32(code,357)==0x00c01629);
+    setStage(code[356]);
+    vars[0x16]=0;
+}
 void DungeonEvents::finishAngelia(const Bytes& script) {
     auto code=section(script,1);
     require(story.stage==12 || story.stage==13);
@@ -345,8 +360,8 @@ static void decodePages(View md,Page page,std::deque<Page>& pages,const std::str
             require(next()==0);
             std::string value;
             if(token==0) value=pilot;
-            else if(token==12 && !item.empty()) value=item;
-            else if(token==18 && quantity) value=std::to_string(quantity);
+            else if(token>=12 && token<=15 && !item.empty()) value=item;
+            else if((token==17 || token==18) && quantity) value=std::to_string(quantity);
             else require(false);
             line+=value;
             colors.insert(colors.end(),value.size(),yellow);
@@ -385,6 +400,33 @@ std::deque<Page> DungeonEvents::townMessage(const Bytes& data,int id,const std::
     return out;
 }
 
+void DungeonEvents::arkIntro(const Bytes& script, BattleMenu& menu, const std::string& pilot) {
+    auto code=section(script,1);
+    require(story.stage==16 && code.size()>=512 && u32(code,504)==0x11c00629 &&
+            u32(code,508)==0x00c01629);
+    auto bt=section(battleScript,0);
+    require(bt.size()>=236 && u32(bt,7)==0x11c0060b && bt[13]+14==197 &&
+            pages.size()==1 && pages.front().menu==&menu);
+    setStage(code[507]);
+    auto commands=std::move(pages.front());
+    pages.clear();
+    for(size_t p=197;p<227;p+=6) {
+        require(u32(bt,p)==0xc041c01f && bt[p+5]==0);
+        Page line{};
+        line.inBattle=true;
+        line.dialogueArena=&menu;
+        line.player=menu.setup.player;
+        line.messageId=bt[p+4];
+        decodePages(section(battleMessages,0),line,pages,pilot);
+    }
+    pages.push_back(std::move(commands));
+}
+void DungeonEvents::finishArkIntro() {
+    auto bt=section(battleScript,0);
+    require(story.stage==17 && u32(bt,227)==0x12c00629 && u32(bt,231)==0x00c01629);
+    setStage(bt[230]);
+    vars[0x16]=0;
+}
 void DungeonEvents::message(int id,int actor,const std::string& pilot) {
     Page page;
     page.inBattle=battle.team!=0;
@@ -401,6 +443,12 @@ Page DungeonEvents::itemMessage(int id,const std::string& name,unsigned quantity
     page.messageId=id;
     std::deque<Page> result;
     decodePages(section(common,0),page,result,{},name,quantity);
+    if((id==4721 || id==4722) && result.size()==2) {
+        auto& next=result.back();
+        result.front().lines.insert(result.front().lines.end(),next.lines.begin(),next.lines.end());
+        result.front().yellow.insert(result.front().yellow.end(),next.yellow.begin(),next.yellow.end());
+        result.pop_back();
+    }
     require(result.size()==1 && !result.front().lines.empty());
     return result.front();
 }

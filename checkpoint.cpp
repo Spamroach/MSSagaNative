@@ -16,6 +16,16 @@ namespace fs = std::filesystem;
 namespace {
 // Windows x64, little endian. The signature includes format version and map ID.
 constexpr char signatures[][12] = {"MSPC1-01CF", "MSPC1-01D0", "MSPC1-01D1", "MSPC1-0000"};
+// DN01A01..14 are consecutive MAP IDs beginning at 236.
+void mapTag(char (&tag)[12],unsigned area) {
+    if(!moonArk(area)) {
+        std::memcpy(tag,signatures[area-1],sizeof tag);
+        return;
+    }
+    std::memcpy(tag,"MSPC1-0000",11);
+    unsigned id=236+(area-17953)/2;
+    for(int k=9;k>=6;--k,id>>=4) tag[k]="0123456789ABCDEF"[id&15];
+}
 struct Record {
     char tag[12], name[12];
     float x, y, z, yaw, facing;
@@ -39,14 +49,14 @@ uint32_t saveHash(const Record& r,const FieldInventory& inventory,const Story* s
     return h;
 }
 bool valid(const Checkpoint& c) {
-    if(c.story!=Story{} && (!c.fullStock || (c.story.stage!=4 && (c.story.stage<6 || (c.story.stage>8 && c.story.stage!=10 && c.story.stage!=12 && c.story.stage!=13 && c.story.stage!=15))) || c.story.companion!=2 || (!c.story.hp && (!c.story.fritzHp || c.story.reserve || c.story.fritzHp==0xffff)))) return false;
-    if((c.story.stage>=8 && c.inventory.items[932]!=(c.story.stage==15?0:1)) || (c.story.stage<8 && c.inventory.items[932])) return false;
+    if(c.story!=Story{} && (!c.fullStock || (c.story.stage!=4 && (c.story.stage<6 || (c.story.stage>8 && c.story.stage!=10 && c.story.stage!=12 && c.story.stage!=13 && c.story.stage!=15 && c.story.stage!=16 && c.story.stage!=18))) || c.story.companion!=2 || (!c.story.hp && (!c.story.fritzHp || c.story.reserve || c.story.fritzHp==0xffff)))) return false;
+    if((c.story.stage>=8 && c.inventory.items[932]!=(c.story.stage>=15?0:1)) || (c.story.stage<8 && c.inventory.items[932])) return false;
     if(c.story.fritzUpgrade>8 || c.story.reserve>1 || (c.story.fritzHp!=0xffff && c.story.fritzHp>1000)) return false;
     for(int i=0;i<2;++i) if(c.story.owner[i]>2 || (c.story.owner[i] && !c.inventory.items[Story::weapon[i]])) return false;
     if(c.durability>8 || (!c.fullStock && c.durability)) return false;
     for(auto count:c.inventory.items) if(count>99) return false;
     if (!(c.pitch >= -1.15f && c.pitch <= .08f && c.distance >= 15 && c.distance <= 44)) return false;
-    if (c.area < 1 || c.area > 4 || (c.area==4 && c.story.stage<6) || c.pilot.empty() || c.pilot.size() > 12 ||
+    if (c.area < 1 || (c.area>4 && (!moonArk(c.area) || c.story.stage<16)) || (c.area==4 && c.story.stage<6) || c.pilot.empty() || c.pilot.size() > 12 ||
         c.pilot.find_first_not_of(' ') == std::string::npos ||
         std::any_of(c.pilot.begin(), c.pilot.end(), [](unsigned char b){ return b < 32; }))
         return false;
@@ -75,7 +85,7 @@ SaveSlot::~SaveSlot() {
 bool SaveSlot::write(const Checkpoint& c) const {
     if (file.empty() || !valid(c)) return false;
     Record r{{}, {}, c.x, c.y, c.z, c.yaw, c.facing, c.pitch, c.distance, 0};
-    std::memcpy(r.tag, signatures[c.area - 1], sizeof r.tag);
+    mapTag(r.tag,c.area);
     // V6/V7 include the starting stock. Byte 11 was reserved after the map tag.
     r.tag[4] = c.fullStock ? (c.mapCamera?'7':'6') : (c.mapCamera?'5':'4');
     r.tag[11]=char(c.durability);
@@ -134,9 +144,16 @@ std::optional<Checkpoint> SaveSlot::read(std::string& status) const {
     if (in.peek() != EOF) return {};
     unsigned area = 1;
     while (area <= 4 && std::memcmp(r.tag, signatures[area - 1], sizeof r.tag)) ++area;
+    if(area>4) {
+        for(unsigned file=17953;file<=17979;file+=2) {
+            char tag[12]{};
+            mapTag(tag,file);
+            if(!std::memcmp(tag,r.tag,sizeof tag)) { area=file; break; }
+        }
+    }
     Checkpoint c{std::string(r.name, strnlen(r.name, sizeof r.name)), r.x, r.y, r.z, r.yaw, r.facing, area, r.pitch, r.distance, mapCamera,inventory,stock,durability,story};
     if (!valid(c)) return {};
-    status = area==4?"WORLD MAP":"G SYSTEM 01 / " + std::to_string(area);
+    status = moonArk(area)?"MOON ARK / "+std::to_string(1+(area-17953)/2):area==4?"WORLD MAP":"G SYSTEM 01 / " + std::to_string(area);
     return c;
 }
 void SaveSlot::test_storage() const {

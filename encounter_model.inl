@@ -186,7 +186,7 @@ void field_object(Room& room,const std::filesystem::path& archive,const std::fil
     valid(word(mdl,0)==0x4c444d);
     size_t tx=132+word(mdl,120),clump=tx+word(mdl,124);
     field_model(room,slice(mdl,clump,word(mdl,128)),mdl,slice(mdl,tx,word(mdl,124)),pos,-1,index);
-    auto msg=load_asset(archive,mods,25543);
+    auto msg=load_asset(archive,mods,moonArk(room.area)?25475:25543);
     View m=msg.bytes;
     valid(word(m,8)==4);
     for(size_t p=word(m,24);p+12<=m.size();p+=12) {
@@ -194,6 +194,12 @@ void field_object(Room& room,const std::filesystem::path& archive,const std::fil
         obj.item=get<uint16_t>(m,p+4);
         obj.quantity=get<uint16_t>(m,p+6);
         obj.message=get<uint16_t>(m,p+8);
+        if(m[p+3]==2) obj.key=get<uint16_t>(m,p+10);
+        if(obj.message==4724 && m[p+2]==5) {
+            obj.quantity=obj.item;
+            obj.item=0;
+            return;
+        }
         valid(obj.item<983 && obj.quantity && obj.quantity<=99 && m[p+2]<4);
         auto global=load_asset(archive,mods,14);
         auto name=slice(global.bytes,word(global.bytes,20)+40*obj.item,30);

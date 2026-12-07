@@ -1,5 +1,6 @@
 #pragma once
 #include "assets.h"
+#include "checkpoint.h"
 #include <array>
 
 namespace field {
@@ -105,7 +106,7 @@ struct FieldObject {
     float reach, yaw, radius;
     unsigned item{}, quantity{}, message{};
     std::string name;
-    unsigned modelFile{}, idleFile{}, shop=0xffff;
+    unsigned modelFile{}, idleFile{}, shop=0xffff, key{};
     bool chest() const { return id>=2000 && id<2690; }
 };
 struct EncounterModel {

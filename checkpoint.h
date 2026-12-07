@@ -6,6 +6,8 @@
 #include <optional>
 #include <string>
 
+inline bool moonArk(unsigned area) { return area>=17953 && area<=17979 && (area&1); }
+
 struct FieldInventory {
     // Closed/open subset of event banks 0x60..0x62, indexed by ID - 2000.
     std::array<uint8_t,96> flags{};

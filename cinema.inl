@@ -181,13 +181,15 @@ struct Cinema::Data {
 Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path& mods,int id,int preset,int seatMotion)
     : data(std::make_shared<Data>()) {
     // Native slots 8..12 are cockpit previews. Keep them separate from SNE IDs.
-    valid(id>=0 && id<=21);
+    valid(id>=0 && id<=23);
     bool marie=id>=13 && id<=15;
+    bool ark=id==22 || id==23;
     bool orphanage=id>=17 && id<=20;
-    if(orphanage) id-=6;
+    if(ark) id-=7;
+    else if(orphanage) id-=6;
     else if(marie) id-=5;
     auto load=[&](unsigned i){return load_asset(archive,mods,i).bytes;};
-    if (!marie && !orphanage && id>=8) {
+    if (!marie && !orphanage && !ark && id>=8) {
         id-=3;
         // me010104m commands 1c, 22, 0d. Camera presets from func_00558DB0.
         bool soldier=id==5,fritz=id==8,radio=id==13 || id==18;
@@ -216,9 +218,9 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
         }
         return;
     }
-    auto scenePack=load(id==14?17333:orphanage?17334+id-11:marie?17343+id-8:id<4?17311:id==4?17312:id==5?17313:17332);
+    auto scenePack=load(ark?17284+id-15:id==14?17333:orphanage?17334+id-11:marie?17343+id-8:id<4?17311:id==4?17312:id==5?17313:17332);
     valid(word(scenePack,0)==0x47524d);
-    size_t off=word(scenePack,12+4*((marie || orphanage)?0:id<4?id:id<6?0:id-6));
+    size_t off=word(scenePack,12+4*((marie || orphanage || ark)?0:id<4?id:id<6?0:id-6));
     auto s=slice(scenePack,off,word(scenePack,off+4));
     valid(word(s,0)==unsigned(id));
     frames=get<uint16_t>(s,8);
@@ -276,19 +278,19 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
         }
     }
     room.area=0x20000+id;
-    auto pack=load(id==14?19149:orphanage?(id==11?19110:id==12?19115:19131):marie?(id==8?19087:id==9?19097:19107):id<4?19021:id==4?19047:id==5?19059:19073);
+    auto pack=load(ark?(id==15?19155:19163):id==14?19149:orphanage?(id==11?19110:id==12?19115:19131):marie?(id==8?19087:id==9?19097:19107):id<4?19021:id==4?19047:id==5?19059:19073);
     world(room,member0(pack));
     pose.resize(1);
     for (auto& tri:room.triangles) for (auto* v:{&tri.a,&tri.b,&tri.c}) v->joint=1;
     for (int i=0;i<get<uint16_t>(s,10);++i) {
         size_t p=word(s,40)+32*i;
         unsigned model=get<uint16_t>(s,p);
-        if(model==10033 || (model>=10037 && model<=10040) || model==10044 || model==10045 || model==30373 || (model>=30355 && model<=30358) || model==30327 || model==30344 || model==30350 || model==10025 || model==10026 || model==10031 || model==10032 || (model>=10034 && model<=10036)) {
+        if(model==30380 || model==10033 || (model>=10037 && model<=10040) || model==10044 || model==10045 || model==30373 || (model>=30355 && model<=30358) || model==30327 || model==30344 || model==30350 || model==10025 || model==10026 || model==10031 || model==10032 || (model>=10034 && model<=10036)) {
             // RP PrtStd emitters. The texture reference follows the
             // standard emitter block. Each frame indexes one visibility channel.
             Bytes clump,dict,timing;
             if(model>=30000) {
-                auto pack=load(model==30373?19134:model>=30355?19099+model-30355:model==30327?19025:model==30344?19066:19083);
+                auto pack=load(model==30380?19158:model==30373?19134:model>=30355?19099+model-30355:model==30327?19025:model==30344?19066:19083);
                 auto m=member0(pack);
                 size_t size=word(m,124);
                 auto tex=slice(m,132,size),body=slice(m,132+size,word(m,128));

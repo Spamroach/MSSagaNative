@@ -27,6 +27,7 @@ struct Page {
     bool inBattle{};
     Combatant player;
     BattleMenu* menu{};
+    BattleMenu* dialogueArena{};
     int messageId{}, actor{};
     std::vector<std::vector<bool>> yellow;
     std::string speaker;
@@ -62,6 +63,10 @@ public:
     int destination() const { return transfer; }
     bool fade = false;
     Card card(int id,const Bytes* source=nullptr) const;
+    static std::array<uint16_t,5> arkTeam(const Bytes&);
+    void arkIntro(const Bytes&, BattleMenu&, const std::string&);
+    void finishArkIntro();
+    void enterMoonArk(const Bytes& script);
     void finishAngelia(const Bytes& script);
     void finishOrphanage(const Bytes& script);
     static std::deque<Page> townMessage(const Bytes&,int,const std::string&);

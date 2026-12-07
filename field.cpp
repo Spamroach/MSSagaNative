@@ -628,16 +628,16 @@ struct Viewport {
         }
         bool combat = page && page->inBattle;
         bool storySeat=page && (page->messageId==31 || (page->messageId>=47 && page->messageId<=54));
-        bool call=page && !film && fieldRoom.area==4 && ((page->messageId>=58 && page->messageId<=67) || (page->messageId>=92 && page->messageId<=103) || (page->messageId>=118 && page->messageId<=122) || (page->messageId>=125 && page->messageId<=139));
+        bool call=page && !film && ((moonArk(fieldRoom.area) && page->messageId>=155 && page->messageId<=170) || (fieldRoom.area==4 && ((page->messageId>=58 && page->messageId<=67) || (page->messageId>=92 && page->messageId<=103) || (page->messageId>=118 && page->messageId<=122) || (page->messageId>=125 && page->messageId<=139))));
         if(call) {
             int id=page->messageId;
-            int actor=id>=125?(id==126 || id==130 || id==132?3:id==129 || id==135 || id==137 || id==139?47:1):
+            int actor=id>=163?(id%2?1:39):id==161?3:id>=155?(id==155 || id==157?3:1):id>=125?(id==126 || id==130 || id==132?3:id==129 || id==135 || id==137 || id==139?47:1):
                       id>=100?(id==100 || id==102 || id==119 || id==121?3:1):id>=92?(id==93 || id==94 || id==96 || id==99?3:1):
                       id==58?1:(id&1) && id!=67?3:12;
             if(!radio || radioActor!=actor) {
                 radioActor=actor;
-                radio=std::make_unique<Cinema>(archive,mods,actor==1?9:actor==3?11:actor==47?21:16,
-                    actor==1?18:actor==3?9:0,actor==1?5852:actor==3?6024:actor==47?9550:6803);
+                radio=std::make_unique<Cinema>(archive,mods,actor==1?9:actor==3?11:actor==47?21:actor==39?8:16,
+                    actor==1?18:actor==3?9:actor==39?22:0,actor==1?5852:actor==3?6024:actor==47?9550:actor==39?8948:6803);
                 radioFrame=0;
             }
             radio->sample(radioFrame);
@@ -695,7 +695,7 @@ struct Viewport {
             film=page->messageId==25?pilotSeat.get():soldier.get();
             if (split) splitView->render(r,fieldRoom,player,pilot,dt,nullptr,nullptr,0,pilotSeat.get(),true);
         }
-        auto* menu=combat?page->menu:nullptr;
+        auto* menu=combat?(page->menu?page->menu:page->dialogueArena):nullptr;
         bool wild=menu && menu->setup.terrain;
         if (combat && !arena) arena = std::make_unique<Room>(load_first_arena(archive,mods,wild?&menu->setup:nullptr));
         int marker=page && !film && !combat?page->stage.marker:0;
@@ -1059,7 +1059,7 @@ struct Viewport {
                 hud->draw(font,pilot,shown);
                 if(paired) hud->draw(font,"Fritz",menu->allyShown(1),true);
             }
-        } else if (!page && !film && (room.area<=4 || room.area==7)) {
+        } else if (!page && !film && (room.area<=4 || room.area==7 || moonArk(room.area))) {
             if (!fieldHud) fieldHud=std::make_unique<FieldHud>(r,archive,mods);
             fieldHud->draw(room,player,dt);
         }
@@ -1138,7 +1138,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     auto cellAt=[](float x,float z) {
         return std::clamp(int(x/600),0,13)+14*std::clamp(int(z/600),0,7);
     };
-    Room room = entry.area==4?load_overworld(archive,mods,cellAt(resume->x,resume->z)):load_room(archive, mods, entry,resume && resume->story.stage>=4);
+    Room room = entry.area==4?load_overworld(archive,mods,cellAt(resume->x,resume->z)):load_room(archive, mods, entry,resume && resume->story.stage>=(moonArk(entry.area)?17:4));
     if(entry.area==4) {
         Controls controls{};
         room.start={resume->x,resume->y,resume->z};
@@ -1226,15 +1226,15 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         return true;
     };
     auto playScene = [&](int i) {
-        Cinema scene(archive,mods,i>=11?i+6:i>=8?i+5:i);
+        Cinema scene(archive,mods,i>=15?i+7:i>=11?i+6:i>=8?i+5:i);
         Bytes townText;
-        if(i>=8) townText=load_asset(archive,mods,i>=11?25579:25631).bytes;
+        if(i>=8) townText=load_asset(archive,mods,i>=15?25475:i>=11?25579:25631).bytes;
         std::vector<Page> lines;
         for (auto cue:scene.cues) {
             if (cue.start>=cue.end || cue.end>scene.frames) throw std::runtime_error("Invalid scene timing");
             if(i>=8) {
                 auto text=DungeonEvents::townMessage(townText,cue.id,pilot);
-                if(text.size()!=1 || cue.id!=(i==14?127:i==13?114:i==9?75:80)+int(lines.size()))
+                if(text.size()!=1 || cue.id!=(i==16?162:i==15?159:i==14?127:i==13?114:i==9?75:80)+int(lines.size()))
                     throw std::runtime_error("Unexpected workshop subtitle");
                 lines.push_back(std::move(text.front()));
                 continue;
@@ -1284,6 +1284,8 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     for (auto& row:local.m) for (int k=0;k<3;++k) std::cout<<' '<<row[k];
                     std::cout<<std::endl;
                 }
+                if(shots && i==15 && t==265) view.capture="ark-contact.bmp";
+                if(shots && i==16 && !t) view.capture="ark-charge.bmp";
                 if(i==1 && t==330) {
                     if(shots) view.capture="intro-logo.bmp";
                 } else if (t==(i>=5?scene.frames/2:i==4?306:i==1 || i==2?600:390)) {
@@ -1337,7 +1339,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     WorldEncounters encounters;
     auto enterWorld=[&](unsigned gate=3523) {
         encounters={};
-        auto next=load_overworld(archive,mods,gate==3537?28:gate==3534?15:14,gate);
+        auto next=load_overworld(archive,mods,gate==3537?28:(gate==3534 || gate==3500)?15:14,gate);
         Player landing(next);
         room=std::move(next);
         player=std::move(landing);
@@ -1350,13 +1352,13 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     };
     // scriptwa gate 3546 and scripttm entry waits. Keep controls locked
     // during messages, but continue rendering and servicing window events.
-    auto storyTalk=[&](unsigned file,int first,int last) {
+    auto storyTalk=[&](unsigned file,int first,int last,BattleMenu* aftermath=nullptr) {
         auto text=load_asset(archive,mods,file);
         auto oldPos=player.pos;
         auto oldFacing=player.facing;
         bool natalie=file==25579 && first==104;
         bool ox=first==140;
-        bool staged=file==25631 || natalie || ox;
+        bool staged=(file==25631 && !aftermath) || natalie || ox;
         auto cell=room.worldCell;
         if(staged) {
             auto marker=[&](unsigned id) {
@@ -1376,6 +1378,11 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             auto pages=DungeonEvents::townMessage(text.bytes,id,pilot);
             if(pages.empty()) throw std::runtime_error("Missing story dialogue");
             for(auto& page:pages) {
+                if(aftermath) {
+                    page.inBattle=true;
+                    page.dialogueArena=aftermath;
+                    page.player=aftermath->setup.player;
+                }
                 if(id==142 && view.inventory.items[932]) {
                     view.inventory.items[932]=0;
                     camp.refresh();
@@ -1391,7 +1398,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     player.facing=std::atan2(room.objects.back().pos.x-player.pos.x,room.objects.back().pos.z-player.pos.z);
                 }
                 if(staged) page.camera={1,ox?4758:natalie?(id>=112?4758:id==107 || id==108?4757:4756):first==68?4755:4758,12,85,0};
-                if(shots && &page==&pages.front() && (id==58 || id==59 || id==60 || id==68 || id==69 || id==87 || id==94 || id==101 || id==104 || id==107 || id==112 || id==119 || id==129 || id==142)) view.capture=name.c_str();
+                if(shots && &page==&pages.front() && (id==58 || id==59 || id==60 || id==68 || id==69 || id==87 || id==94 || id==101 || id==104 || id==107 || id==112 || id==119 || id==129 || id==142 || id==155 || id==176 || id==182)) view.capture=name.c_str();
                 bool advance=false;
                 do {
                     view.render(r,room,player,pilot,frame,nullptr,&page);
@@ -1415,6 +1422,36 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         }
         std::cout<<"Story dialogue "<<first<<" "<<last<<std::endl;
     };
+    BattleMenu roaming;
+    BattleSetup initialTeam;
+    uint32_t encounterSeed{};
+    auto restartBattle=[&] {
+        roaming={};
+        roaming.setup=initialTeam;
+        roaming.actor=initialTeam.player.hp?0:1;
+        roaming.seed=encounterSeed;
+        roaming.target=4;
+        roaming.cycle(1);
+    };
+    auto startBattle=[&](const WorldEncounters& roll,unsigned attr) {
+        constexpr unsigned terrain[]{0,1,2,3,4,5,6,7,1,2,5,6};
+        std::array<unsigned,5> roster;
+        std::copy(roll.members.begin(),roll.members.end(),roster.begin());
+        initialTeam=firstBattle(script.gameData(),{},roster,script.durability,attr==41?41:terrain[attr>=12?attr-4:attr],&script.story);
+        initialTeam.player.hp=std::min(int(script.story.hp),initialTeam.playerMax);
+        initialTeam.balance=script.story.credits;
+        initialTeam.stock={view.inventory.items[852],view.inventory.items[858]};
+        encounterSeed=roll.seed;
+        restartBattle();
+        Page page{};
+        page.inBattle=true; page.menu=&roaming; page.messageId=-2;
+        page.player=initialTeam.player;
+        script.pages.push_back(std::move(page));
+        view.arena.reset();
+        notice=nullptr;
+        sound::hover(false);
+        sound::play(0x105);
+    };
     auto events = [&] {
         if(room.area==4 && room.worldCell!=cellAt(player.pos.x,player.pos.z)) {
             auto next=load_overworld(archive,mods,cellAt(player.pos.x,player.pos.z));
@@ -1431,6 +1468,28 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         if (id == active) return false;
         active = id;
         if (!id) return false;
+        if(room.area==17973 && id==1300 && script.story.stage==16) {
+            sound::hover(false);
+            sound::music(0);
+            playScene(15);
+            if(quit) return false;
+            storyTalk(25475,160,161);
+            if(quit) return false;
+            playScene(16);
+            if(quit) return false;
+            storyTalk(25475,163,170);
+            if(quit) return false;
+            WorldEncounters fixed;
+            fixed.members=DungeonEvents::arkTeam(load_asset(archive,mods,19163).bytes);
+            startBattle(fixed,41);
+            script.arkIntro(load_asset(archive,mods,17233).bytes,roaming,pilot);
+            return true;
+        }
+        if(room.area==4 && id==3500 && script.story.stage<15) {
+            int line=script.story.stage<=7?57:script.story.stage<=10?100:script.story.stage<=12?125:154;
+            storyTalk(25639,line,line);
+            return false;
+        }
         if(room.area==4 && id==3534 && script.story.stage<10) {
             storyTalk(25639,57,57);
             return false;
@@ -1542,7 +1601,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 if(quit) return false;
             }
             fade(true);
-            auto next = load_room(archive, mods, route.destination,script.story.stage>=4);
+            auto next = load_room(archive, mods, route.destination,script.story.stage>=(moonArk(route.destination.area)?17:4));
             if(room.area==4 && next.area==1) sound::music(22);
             if(next.area>=5) view.rig.fixed=true;
             Player arriving(next);
@@ -1553,6 +1612,11 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             view.rig.arm = player.distance;
             active = player.trigger(room);
             fade(false);
+            if(room.area==17953 && script.story.stage==15) {
+                storyTalk(25475,155,158);
+                if(quit) return false;
+                script.enterMoonArk(load_asset(archive,mods,17135).bytes);
+            }
             if(room.area==17505 && script.story.stage==13) {
                 storyTalk(25579,140,153);
                 if(quit) return false;
@@ -1581,36 +1645,6 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         }
         return false;
     };
-    BattleMenu roaming;
-    BattleSetup initialTeam;
-    uint32_t encounterSeed{};
-    auto restartBattle=[&] {
-        roaming={};
-        roaming.setup=initialTeam;
-        roaming.actor=initialTeam.player.hp?0:1;
-        roaming.seed=encounterSeed;
-        roaming.target=4;
-        roaming.cycle(1);
-    };
-    auto startBattle=[&](const WorldEncounters& roll,unsigned attr) {
-        constexpr unsigned terrain[]{0,1,2,3,4,5,6,7,1,2,5,6};
-        std::array<unsigned,5> roster;
-        std::copy(roll.members.begin(),roll.members.end(),roster.begin());
-        initialTeam=firstBattle(script.gameData(),{},roster,script.durability,terrain[attr>=12?attr-4:attr],&script.story);
-        initialTeam.player.hp=std::min(int(script.story.hp),initialTeam.playerMax);
-        initialTeam.balance=script.story.credits;
-        initialTeam.stock={view.inventory.items[852],view.inventory.items[858]};
-        encounterSeed=roll.seed;
-        restartBattle();
-        Page page{};
-        page.inBattle=true; page.menu=&roaming; page.messageId=-2;
-        page.player=initialTeam.player;
-        script.pages.push_back(std::move(page));
-        view.arena.reset();
-        notice=nullptr;
-        sound::hover(false);
-        sound::play(0x105);
-    };
     auto field_key = [&](SDL_Keycode key) {
         if (smoke && !script.pages.empty() && script.pages.front().menu!=&roaming) {
             const auto& p=script.pages.front();
@@ -1636,6 +1670,11 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                             }
                             if(state.hp) state.experience=uint16_t(std::min(65535u,state.experience+menu->setup.experience));
                             state.credits=uint16_t(std::min(65535u,state.credits+menu->setup.credits));
+                            if(room.area==17973 && state.stage==18 && menu->setup.terrain==41) {
+                                storyTalk(25631,176,182,menu);
+                                room=load_room(archive,mods,{17973,3012},true);
+                                active=player.trigger(room);
+                            }
                             camp.refresh();
                         } else if(menu->step==BattleMenu::Pending && confirm) {
                             restartBattle();
@@ -1660,8 +1699,10 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     } else script.advance(pilot);
                 }
             } else if (confirm) {
+                bool arkLine=script.pages.front().dialogueArena==&roaming;
                 bool wasBattle=script.pages.front().inBattle;
                 script.advance(pilot);
+                if(arkLine && !script.pages.empty() && script.pages.front().menu==&roaming) script.finishArkIntro();
                 bool entering=!wasBattle && !script.pages.empty() && script.pages.front().inBattle;
                 sound::play(entering?0x105:0x13c);
                 if(departing && script.pages.empty()) {
@@ -1707,6 +1748,20 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 confirmSave=true;
                 page.lines={"Save here and replace the checkpoint?", "Confirm to save. Cancel to go back."};
             } else if(view.inventory.opened(obj->id)) page.lines={"The chest is empty."};
+            else if(obj->key && !view.inventory.items.at(obj->key)) page.lines={"The chest is locked."};
+            else if(obj->message==4724) {
+                auto& money=script.story.credits;
+                if(obj->quantity>65535u-money) page.lines={"Credit limit reached."};
+                else {
+                    page=script.itemMessage(obj->message,{},obj->quantity);
+                    money=uint16_t(money+obj->quantity);
+                    unsigned bit=obj->id-2000;
+                    view.inventory.flags.at(bit/8)|=uint8_t(1u<<(bit%8));
+                    view.opening=obj->id;
+                    view.lidTime=0;
+                    sound::play(0x10a);
+                }
+            }
             else if(view.inventory.collect(obj->id,obj->item,obj->quantity)) {
                 sound::play(0x10a);
                 view.opening=obj->id;
@@ -1726,7 +1781,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             player.recenter();
         }
         if (key == SDLK_F5) {
-            if(room.area>=5) { notice="Save on the world map"; until=SDL_GetTicks()+2500; return false; }
+            if(room.area>=5 && !moonArk(room.area)) { notice="Save on the world map"; until=SDL_GetTicks()+2500; return false; }
             bool saved=slot.write(checkpoint());
             sound::play(saved?0x103:0xff);
             notice = saved ? "Checkpoint saved" : "Could not save checkpoint";
@@ -2186,7 +2241,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         if(rooms!=44 || residents!=37 || merchants!=4) throw std::runtime_error("Town coverage");
         std::cout<<"Town audit "<<rooms<<" "<<residents<<" "<<merchants<<" "<<transfers<<std::endl;
         auto routes=room.routes;
-        for(auto route:routes) if(route.destination.area>=5 && route.id!=3534) {
+        for(auto route:routes) if(route.destination.area>=5 && route.id!=3534 && route.id!=3500) {
             enterWorld(route.id);
             crossGate(route.id,route.destination.area);
             std::cout<<"Visit "<<room.area<<" gate "<<route.id<<std::endl;
@@ -2248,6 +2303,136 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 crossGate(2812,17501); crossGate(2803,17489); crossGate(3534,4);
                 if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Unicorn Base save");
                 std::cout<<"Angelia return "<<script.story.stage<<" "<<int(view.inventory.items[932])<<std::endl;
+                auto beforeArk=checkpoint();
+                auto beforeArkOrder=camp.order;
+                crossGate(3500,17953);
+                if(script.story.stage!=16) throw std::runtime_error("Moon Ark arrival");
+                if(shots) view.capture="moon-ark.bmp";
+                view.render(r,room,player,pilot,frame);
+                int boxes=0,stations=0,links=0;
+                for(unsigned file=17953;file<=17979;file+=2) {
+                    std::cout<<"Checking Moon Ark "<<file<<std::endl;
+                    auto test=load_room(archive,mods,{file,0},true);
+                    Player guest(test);
+                    for(auto& obj:test.objects) {
+                        if(!obj.chest()) { ++stations; continue; }
+                        ++boxes;
+                        script.itemMessage(obj.message,obj.name,obj.quantity);
+                    }
+                    for(auto& link:test.routes) if(link.destination.area!=4) {
+                        Player arrival(load_room(archive,mods,link.destination,true));
+                        ++links;
+                    }
+                }
+                crossGate(3000,17955);
+                auto interactArk=[&](unsigned id) {
+                    auto it=std::find_if(room.objects.begin(),room.objects.end(),[&](auto& o){return o.id==id;});
+                    if(it==room.objects.end()) throw std::runtime_error("Missing Ark object");
+                    bool found=false;
+                    for(int i=0;i<32 && !found;++i) {
+                        player.facing=i*.19634954f;
+                        player.pos={it->center.x-.85f*it->reach*std::sin(player.facing),it->center.y,
+                                    it->center.z-.85f*it->reach*std::cos(player.facing)};
+                        found=player.step(0,0) && player.nearby(room)==&*it;
+                    }
+                    if(!found) throw std::runtime_error("Missing interaction position "+std::to_string(id));
+                    field_key(SDLK_RETURN);
+                    if(!prompt) throw std::runtime_error("Missing interaction prompt");
+                };
+                interactArk(2700);
+                if(!confirmSave) throw std::runtime_error("Moon Ark station");
+                field_key(SDLK_RETURN);
+                if(slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Moon Ark station save");
+                field_key(SDLK_RETURN);
+                if(shots) view.capture="moon-station.bmp";
+                view.render(r,room,player,pilot,frame);
+                if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Moon Ark save");
+                crossGate(3001,17957);
+                interactArk(2155);
+                if(!prompt || !view.inventory.opened(2155) || !view.inventory.items[477]) throw std::runtime_error("Moon Ark chest");
+                if(shots) view.capture="moon-box.bmp";
+                view.render(r,room,player,pilot,frame,nullptr,&*prompt);
+                field_key(SDLK_RETURN);
+                crossGate(3001,17955);
+                crossGate(3002,17959); crossGate(3003,17961); crossGate(3004,17967);
+                crossGate(3007,17969);
+                interactArk(2161);
+                if(view.inventory.opened(2161)) throw std::runtime_error("Locked chest");
+                field_key(SDLK_RETURN);
+                crossGate(3009,17975); crossGate(3010,17977); crossGate(3011,17979);
+                auto moneyBefore=script.story.credits;
+                interactArk(2162); field_key(SDLK_RETURN);
+                interactArk(2162); field_key(SDLK_RETURN);
+                if(script.story.credits!=moneyBefore+10000 || !view.inventory.opened(2162))
+                    throw std::runtime_error("Moon Ark credit chest");
+                crossGate(3011,17977); crossGate(3010,17975); crossGate(3009,17969);
+                crossGate(3008,17971);
+                auto arkKeys=[&](std::initializer_list<SDL_Keycode> seq) { for(auto k:seq) field_key(k); };
+                arkKeys({SDLK_M,SDLK_DOWN,SDLK_DOWN,SDLK_RETURN,SDLK_RIGHT,SDLK_RETURN,SDLK_DOWN,SDLK_LEFT,SDLK_RETURN,
+                         SDLK_Z,SDLK_UP,SDLK_UP,SDLK_RETURN});
+                if(camp.mode!=Camp::Items) throw std::runtime_error("Ark inventory");
+                for(size_t k=0;k<camp.order.size() && camp.order.at(camp.cursor)!=852;++k) field_key(SDLK_DOWN);
+                arkKeys({SDLK_RETURN,SDLK_RETURN,SDLK_RETURN,SDLK_M});
+                if(script.story.hp!=camp.hp() || script.story.owner!=std::array<uint16_t,2>{1,2})
+                    throw std::runtime_error("Ark party preparation");
+                camp.cursor=0;
+                crossGate(3012,17973);
+                if(room.contact.id!=1300) throw std::runtime_error("Missing Ark encounter");
+                player.pos=room.contact.center; active=0;
+                if(!events() || script.pages.empty() || initialTeam.terrain!=41)
+                    throw std::runtime_error("Missing Ark battle");
+                int lastLine=170;
+                while(!script.pages.empty() && script.pages.front().dialogueArena==&roaming) {
+                    const auto& line=script.pages.front();
+                    if(script.story.stage!=17 || line.lines.empty() || (line.messageId!=lastLine && line.messageId!=lastLine+1))
+                        throw std::runtime_error("Ark exchange");
+                    if(shots && lastLine==170) view.capture="ark-dialogue.bmp";
+                    lastLine=line.messageId;
+                    view.render(r,room,player,pilot,frame,nullptr,&line);
+                    field_key(SDLK_RETURN);
+                }
+                if(lastLine!=175 || script.story.stage!=18 || script.pages.empty() || script.pages.front().menu!=&roaming)
+                    throw std::runtime_error("Ark handoff");
+                if(shots) view.capture="ark-battle.bmp";
+                view.render(r,room,player,pilot,frame,nullptr,&script.pages.front());
+                for(int round=0;round<30 && !roaming.won();++round) {
+                    roaming.tick(.2f);
+                    for(int i=0;i<2 && roaming.step!=BattleMenu::Playback;++i) {
+                        roaming.tick(.2f);
+                        int target=roaming.setup.player.hp<=roaming.setup.partner.hp?0:1;
+                        if(!roaming.available(1) && (!roaming.setup.player.hp || !roaming.setup.partner.hp))
+                            target=roaming.actor;
+                        int hp=target?roaming.setup.partner.hp:roaming.setup.player.hp;
+                        bool revive=hp==0;
+                        if(!i && hp<=65 && roaming.available(revive?1:0)>0) {
+                            arkKeys({SDLK_UP,SDLK_RETURN});
+                            if(revive) field_key(SDLK_DOWN);
+                            field_key(SDLK_RETURN);
+                            if(roaming.recipient!=target) field_key(SDLK_RIGHT);
+                            field_key(SDLK_RETURN);
+                        } else arkKeys({SDLK_RETURN,SDLK_UP,SDLK_RETURN,SDLK_RETURN});
+                    }
+                    for(auto& hit:roaming.turn.hits) std::cout<<"Ark hit "<<int(hit.actor)<<" "<<int(hit.target)<<" "<<hit.delta<<" "<<hit.hp<<std::endl;
+                    if(roaming.step!=BattleMenu::Playback) throw std::runtime_error("Ark commands");
+                    for(int i=0;i<1500 && roaming.step==BattleMenu::Playback;++i) roaming.tick(.1f);
+                    if(roaming.defeated()) throw std::runtime_error("Ark defeat");
+                    if(!roaming.won()) field_key(SDLK_RETURN);
+                }
+                if(!roaming.won()) throw std::runtime_error("Ark victory");
+                field_key(SDLK_RETURN);
+                if(script.story.stage!=18 || room.contact.id || !script.pages.empty()) throw std::runtime_error("Ark result");
+                std::cout<<"Ark victory "<<script.story.hp<<" "<<script.story.fritzHp<<" "<<script.story.credits<<std::endl;
+                crossGate(3012,17971); crossGate(3008,17969); crossGate(3007,17967);
+                crossGate(3004,17961); crossGate(3003,17959); crossGate(3002,17955);
+                crossGate(3000,17953); crossGate(3500,4);
+                if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Moon Ark exit");
+                auto afterBoss=load_room(archive,mods,{17973,3012},script.story.stage>=17);
+                if(afterBoss.contact.id) throw std::runtime_error("Ark boss replay");
+                std::cout<<"Moon Ark audit "<<links<<" "<<boxes<<" "<<stations<<" "<<script.story.stage<<std::endl;
+                script.restoreStory(beforeArk.story);
+                view.inventory=beforeArk.inventory;
+                camp.order=beforeArkOrder;
+                view.opening=0;
                 // Restore the existing stage-six encounter fixture.
                 script.setStage(6);
                 view.inventory.items[932]=0; camp.refresh();

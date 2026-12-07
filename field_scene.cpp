@@ -306,7 +306,8 @@ void load_minimap(Room& room,View dgm) {
     using namespace DirectX;
     bool outdoor=word(dgm,0)==0x4d4746;
     valid(outdoor || word(dgm,0)==0x4d4744);
-    auto data=dgm.subspan(outdoor?8:room.area==7?100:76);
+    unsigned floor=moonArk(room.area)?(room.area-17953)/2:room.area==7?0:room.area-1;
+    auto data=dgm.subspan(outdoor?8:moonArk(room.area)?340:room.area==7?100:76);
     valid(word(data,0)==0x47524d && word(data,8)>=23);
     auto model=[&](unsigned index,std::vector<Triangle>& out) {
         size_t at=word(data,12+4*index);
@@ -353,8 +354,9 @@ void load_minimap(Room& room,View dgm) {
         return;
     }
     model(1,m.entrance);
-    model(room.area==7?20:19+room.area,m.floor);
-    auto q=4+24*(room.area==7?0:room.area-1)+8;
+    valid(20+floor<word(data,8));
+    model(20+floor,m.floor);
+    auto q=4+24*floor+8;
     float x=real(dgm,q),y=real(dgm,q+4),z=real(dgm,q+8),w=real(dgm,q+12);
     m.rotation=std::atan2(2*(w*y+x*z),1-2*(x*x+y*y));
 }
@@ -620,7 +622,7 @@ Room load_overworld(const std::filesystem::path& archive,const std::filesystem::
     for(int j=0;j<map[153];++j) {
         size_t p=gates+32*map[152]+36*j;
         unsigned file=get<uint16_t>(map,p+4)+17355;
-        unsigned area=file==17489?17489:file==18407?1:file==17937?5:file==17669?6:file==18647?7:0;
+        unsigned area=file==17953?17953:file==17489?17489:file==18407?1:file==17937?5:file==17669?6:file==18647?7:0;
         if(area) room.routes.push_back({get<uint16_t>(map,p),{area,get<uint16_t>(map,p+6)}});
     }
     valid(room.routes.size()>=4);
@@ -669,11 +671,11 @@ Room load_overworld(const std::filesystem::path& archive,const std::filesystem::
 }
 
 Room load_room(const std::filesystem::path& archive, const std::filesystem::path& mods, Arrival arrival,bool cleared) {
-    valid((arrival.area >= 1 && arrival.area <= 7 && arrival.area!=4) || isTown(arrival.area));
+    valid((arrival.area >= 1 && arrival.area <= 7 && arrival.area!=4) || isTown(arrival.area) || moonArk(arrival.area));
     Room room;
     room.area = arrival.area;
     // dn18a01..03 each have a MAP descriptor followed by a scene archive.
-    unsigned index = room.area==17515 || townInterior(room.area)?room.area:room.area==5?17937:room.area==6?17669:room.area==7?18647:18407 + 2 * (arrival.area - 1);
+    unsigned index = moonArk(room.area) || room.area==17515 || townInterior(room.area)?room.area:room.area==5?17937:room.area==6?17669:room.area==7?18647:18407 + 2 * (arrival.area - 1);
     auto desc = load_asset(archive, mods, index);
     View map = desc.bytes;
     valid(word(map, 0) == 0x50414d && word(map, 12) == map.size() && map.size() >= 172);
@@ -694,6 +696,7 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
         auto ev = slice(map, 172 + 32 * map[152] + 36 * i, 36);
         unsigned file = get<uint16_t>(ev, 4) + 0x43cbu;
         unsigned dest = file >= 18407 && file <= 18411 && (file & 1) ? 1 + (file - 18407) / 2 : 0;
+        if(moonArk(room.area) && moonArk(file)) dest=file;
         if(isTown(room.area)) dest=file==17669?6:file==17937?5:townInterior(file)?file:0;
         if(room.area>=5 && file==17355) dest=4;
         room.routes.push_back({get<uint16_t>(ev, 0), {dest, get<uint16_t>(ev, 6)}});
@@ -713,17 +716,20 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
     for (int i = 0; i < 3; ++i)
         room.clips[i]=town?animation(member(i==0?6:3+i),true):animation(member(2+i));
     if(!town) load_minimap(room,member(8));
-    auto mdl = member(town?8:10);
+    // DN01 puts its HIT members before the room clump.
+    unsigned scenery=town?8:10;
+    if(moonArk(room.area)) while(scenery<count && word(member(scenery),0)==0x544948) ++scenery;
+    auto mdl = member(scenery);
     valid(word(mdl, 0) == 0x4c444d);
     world(room, mdl);
     if (room.area==2 || room.area==3) add_door(room, member(11));
-    for (unsigned j = town?9:11; j < (room.area>=5?count:count-2); ++j) {
+    for (unsigned j = town?9:moonArk(room.area)?10:11; j < (room.area>=5?count:count-2); ++j) {
         auto hit = member(j);
         if (word(hit, 0) != 0x544948) continue;
         for (unsigned i = 0; i < get<uint16_t>(hit, 60); ++i) {
             auto record = slice(hit, 64 + 56ull * i, 56);
             unsigned type = record[0];
-            if (type != 1 && type != 4 && type != 8 && type != 32 && !(town && type==16)) continue;
+            if (type != 1 && type != 4 && type != 8 && type != 32 && !((town || moonArk(room.area)) && type==16)) continue;
             Face face{};
             for (int k = 0; k < 3; ++k)
                 face.vertices[k] = {real(record, 12 + 8 * k), real(record, 16 + 8 * k)};
@@ -796,7 +802,7 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
             }
         }
     }
-    if(room.area>=5) {
+    if(room.area>=5 && !moonArk(room.area)) {
         valid(found && !room.floor.empty() && !room.triangles.empty());
         room.minimap.entry=room.start;
         return room;
@@ -814,6 +820,10 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
             prop.radius+=real(member(7),64);
         }
         if (model<1300 || model>=0x779 || (get<uint16_t>(actor,4)&0x8000)) continue;
+        if(model==1300 && moonArk(room.area)) {
+            if(cleared) continue;
+            room.contact={{real(actor,24),real(actor,28),real(actor,32)},real(actor,20)+real(member(7),64),1300};
+        }
         if(cleared && model==1622) continue;
         encounter_model(room,archive,mods,model,{real(actor,24),real(actor,28),real(actor,32)});
     }
