@@ -1,0 +1,776 @@
+#include "field_scene.h"
+#include "battle.h"
+#include "cinema.h"
+#include <bit>
+#include <fstream>
+#include <iostream>
+#include <algorithm>
+#include <DirectXMath.h>
+#include <cmath>
+#include <cstring>
+#include <map>
+#include <span>
+#include <source_location>
+#include <stdexcept>
+#include <string>
+
+namespace field {
+namespace {
+using View = std::span<const uint8_t>;
+void valid(bool ok, std::source_location source = std::source_location::current()) {
+    if (!ok)
+        throw std::runtime_error("Invalid G System 01 room data in " + std::string(source.function_name()) +
+                                 " at line " + std::to_string(source.line()));
+}
+View slice(View v, size_t p, size_t n) {
+    valid(p <= v.size() && n <= v.size() - p);
+    return v.subspan(p, n);
+}
+template <class T> T get(View v, size_t p) {
+    T value;
+    std::memcpy(&value, slice(v, p, sizeof(T)).data(), sizeof(T));
+    return value;
+}
+unsigned word(View v, size_t p) { return get<uint32_t>(v, p); }
+float real(View v, size_t p,std::source_location loc=std::source_location::current()) {
+    float f = get<float>(v, p);
+    valid(std::isfinite(f) && std::abs(f) < 1e7f,loc);
+    return f;
+}
+std::vector<View> chunks(View v, unsigned type) {
+    std::vector<View> result;
+    for (size_t p = 0; p < v.size();) {
+        size_t n = word(v, p + 4);
+        auto data = slice(v, p + 12, n);
+        if (word(v, p) == type)
+            result.push_back(data);
+        p += 12 + n;
+    }
+    return result;
+}
+View child(View v, unsigned type) {
+    auto list = chunks(v, type);
+    valid(list.size() == 1);
+    return list.front();
+}
+std::string name(View v) { return {v.begin(), std::find(v.begin(), v.end(), 0)}; }
+
+// Same indexed GIF transfer layout used by tools/suit_renderware.py.
+Atlas raster(View native) {
+    auto structs = chunks(native, 1);
+    valid(structs.size() == 2);
+    auto parts = chunks(structs[1], 1);
+    valid(parts.size() == 2);
+    auto h = parts[0], data = parts[1];
+    unsigned w = word(h, 0), height = word(h, 4), depth = word(h, 8);
+    if (depth==32 && w && height && w<=1024 && height<=1024) {
+        auto pixels=slice(data,80,4ull*w*height);
+        Atlas image{w,height,Bytes(pixels.begin(),pixels.end())};
+        for (size_t i=3;i<image.rgba.size();i+=4) image.rgba[i]=uint8_t(std::min(255,2*int(image.rgba[i])));
+        return image;
+    }
+    valid(w && height && w <= 1024 && height <= 1024 && (depth == 4 || depth == 8));
+    size_t pal = word(h, 48), pitch = 2ull * word(data, 32);
+    auto indices = slice(data, 80, pal >= 80 ? pal - 80 : 0);
+    auto palette = slice(data, pal + 80, 4u << depth);
+    Atlas image{w, height, Bytes(4ull * w * height)};
+    for (unsigned y = 0; y < height; ++y)
+        for (unsigned x = 0; x < w; ++x) {
+            unsigned sx = x ^ ((((y >> 1) ^ (y >> 2)) & 1) << 2);
+            size_t address = (y & ~3u) * pitch + (y & 1) * 2 * pitch + ((sx & 7) | ((sx >> 1) & ~7u)) * 4 +
+                             ((sx >> 3) & 1) * 2 + ((y >> 1) & 1);
+            unsigned index;
+            if (depth == 4)
+                index = (get<uint8_t>(indices, address / 2) >> ((address & 1) * 4)) & 15;
+            else {
+                index = get<uint8_t>(indices, address);
+                index = (index & 0xe7) | ((index & 8) << 1) | ((index & 16) >> 1);
+            }
+            auto* dst = image.rgba.data() + 4 * (size_t(y) * w + x);
+            std::memcpy(dst, palette.data() + index * 4, 4);
+            dst[3] = static_cast<uint8_t>(std::min(255, int(dst[3]) * 2));
+        }
+    return image;
+}
+
+void strips(std::vector<Triangle>& triangles, View block, unsigned material, std::span<const uint16_t> joints = {}, bool textured=true) {
+    size_t cursor = 0;
+    valid((word(block, 0) >> 28) == 6);
+    block = slice(block, 0, 16 + (word(block, 0) & 65535) * 16);
+    std::array<View, 4> attrs{};
+    for (size_t at = 8; at < block.size();) {
+        unsigned op = get<uint8_t>(block, at + 3), count = get<uint8_t>(block, at + 2);
+        if (!count)
+            count = 256;
+        at += 4;
+        int slot = -1;
+        if (op == 0x68)
+            slot = 0;
+        if (op == 0x64)
+            slot = 1;
+        if (op == 0x6e)
+            slot = 2;
+        if (op == 0x6a)
+            slot = 3;
+        if (slot >= 0) {
+            constexpr unsigned stride[]{12, 8, 4, 3};
+            size_t bytes = count * stride[slot];
+            attrs[slot] = slice(block, at, bytes);
+            at += (bytes + 3) & ~size_t(3);
+        } else if (op == 0x14 || op == 0x15 || op == 0x17) {
+            size_t vertices = attrs[0].size() / 12;
+            valid(vertices >= 3 && attrs[1].size() == 8 * vertices && attrs[2].size() == 4 * vertices);
+            Vertex prev{}, last{};
+            for (size_t i = 0; i < vertices; ++i) {
+                auto p = i * 12;
+                auto color = attrs[2].subspan(4 * i, 4);
+                // Some retail strips have undefined UVs on repeated vertices.
+                // Never feed a non-finite or out-of-range coordinate to the CPU sampler.
+                auto uv=[&](int component,float previous) {
+                    if(!textured) return 0.f;
+                    float value=get<float>(attrs[1],8*i+4*component);
+                    return std::isfinite(value) && std::abs(value)<1e7f?value:previous;
+                };
+                Vertex next{{real(attrs[0], p), real(attrs[0], p + 4), real(attrs[0], p + 8)},
+                            uv(0,last.u),uv(1,last.v),
+                            color[0],
+                            color[1],
+                            color[2]};
+                next.alpha=color[3];
+                if(!attrs[3].empty()) {
+                    valid(attrs[3].size()==3*vertices);
+                    for(int k=0;k<3;++k) next.normal[k]=get<int8_t>(attrs[3],3*i+k);
+                }
+                if (!joints.empty()) { valid(cursor < joints.size()); next.joint = joints[cursor++]; }
+                if (i >= 2)
+                    triangles.push_back({prev, last, next, material});
+                prev = last;
+                last = next;
+            }
+            attrs = {};
+        } else
+            valid(op == 0 || op == 1 || op == 4 || op == 5 || op == 0x11);
+    }
+}
+
+void sectors(Room& room, View tree, const std::vector<unsigned>& materials, int depth) {
+    valid(depth < 64);
+    for (auto branch : chunks(tree, 10))
+        sectors(room, branch, materials, depth + 1);
+    for (auto sector : chunks(tree, 9)) {
+        auto ext = child(sector, 3), mesh = child(ext, 0x50e), native = child(ext, 0x510);
+        if (word(mesh, 4) == 0)
+            continue;
+        valid(word(mesh, 0) == 1 && word(native, 12) == 4);
+        size_t offset = 16;
+        for (unsigned i = 0; i < word(mesh, 4); ++i) {
+            unsigned id = word(mesh, 16 + 8ull * i), length = word(native, offset);
+            valid(id < materials.size() && word(native, offset + 4) == 1);
+            strips(room.triangles, slice(native, offset + 8, length), materials[id]);
+            offset += 8ull + length;
+        }
+    }
+}
+
+std::map<std::string, unsigned> load_textures(Room& room, View dictionary) {
+    std::map<std::string, unsigned> ids;
+    for (auto tex : chunks(dictionary, 21)) {
+        ids[name(chunks(tex, 2).at(0))] = static_cast<unsigned>(room.textures.size());
+        room.textures.push_back(raster(tex));
+    }
+    return ids;
+}
+std::vector<unsigned> material_list(Room& room,View world, const std::map<std::string, unsigned>& ids) {
+    std::vector<unsigned> materials;
+    for (auto mat : chunks(child(world, 8), 7)) {
+        if(chunks(mat,6).empty()) {
+            auto color=slice(child(mat,1),4,4);
+            materials.push_back(unsigned(room.textures.size()));
+            room.textures.push_back({1,1,Bytes(color.begin(),color.end())});
+        } else materials.push_back(ids.at(name(chunks(child(mat, 6), 2).at(0))));
+    }
+    return materials;
+}
+Clip animation(View mdl, bool event = false) {
+    auto data = child(word(mdl,0) == 27 ? mdl : slice(mdl, 132, word(mdl, 120)), 27);
+    unsigned count = word(data, 8);
+    valid(word(data, 0) == 256 && word(data, 4) == 1 && data.size() == 20ull + 36ull * count);
+    Clip clip{real(data, 16), {}};
+    valid(clip.duration > 0);
+    std::vector<size_t> owners;
+    for (size_t i = 0; i < count; ++i) {
+        size_t p = 20 + i * 36;
+        Key key{real(data, p),
+                {real(data, p + 4), real(data, p + 8), real(data, p + 12), real(data, p + 16)},
+                {real(data, p + 20), real(data, p + 24), real(data, p + 28)}};
+        size_t track;
+        if (key.time == 0) {
+            track = clip.tracks.size();
+            clip.tracks.emplace_back();
+        } else {
+            unsigned previous = word(data, p + 32);
+            valid(previous % 36 == 0 && previous / 36 < i);
+            track = owners[previous / 36];
+        }
+        clip.tracks[track].push_back(key);
+        owners.push_back(track);
+    }
+    valid(event ? !clip.tracks.empty() : clip.tracks.size() == 43);
+    return clip;
+}
+
+void load_suit(Room& room, const std::filesystem::path& archive, const std::filesystem::path& mods, bool zaku = false,std::span<const unsigned> custom={}) {
+    int base = int(room.rig.size());
+    auto skeleton = load_asset(archive, mods, 983);
+    auto frames = child(child(skeleton.bytes, 16), 14);
+    auto records = child(frames, 1);
+    auto extensions = chunks(frames, 3);
+    std::map<unsigned, int> tag_bones, tag_tracks;
+    for (size_t i = 0; i < extensions.size(); ++i) {
+        int parent = get<int32_t>(records, 4 + 56 * i + 48);
+        valid(parent >= -1 && parent < int(i));
+        auto animation_data = chunks(extensions[i], 0x11e);
+        int track = -1;
+        if (!animation_data.empty()) {
+            auto h = animation_data.front();
+            unsigned tag = word(h, 4);
+            for (unsigned j = 0; j < word(h, 8); ++j)
+                tag_tracks[word(h, 20 + 12 * j)] = int(word(h, 24 + 12 * j));
+            tag_bones[tag] = base + int(i);
+            track = tag_tracks.at(tag);
+            valid(track >= 0 && track < 43);
+        }
+        room.rig.push_back({parent < 0 ? -1 : base + parent, track});
+    }
+    // US SLUS D_00286080, body/legs/arms/shoulders for glbdata units 0 and 166.
+    // Zaku I has no right shoulder component. Both units use palette zero.
+    constexpr unsigned gmFiles[]{984,1023,1101,1062,1179,1140};
+    constexpr unsigned zakuFiles[]{2388,2427,2505,2466,10110};
+    auto attach = [&](View model, View dictionary, bool light) {
+        auto ids = load_textures(room, child(dictionary, 22));
+        auto clump = child(model, 16);
+        auto frames = child(clump, 14);
+        auto tags = chunks(frames, 3), geometries = chunks(child(clump, 26), 15);
+        for (auto atomic : chunks(clump, 20)) {
+            auto item = child(atomic, 1), geom = geometries.at(word(item, 4));
+            unsigned frame = word(item, 0);
+            unsigned tag = word(child(tags.at(frame), 0x11e), 4);
+            if (light) {
+                // The light mesh (tag 160) is local to its parent head. The
+                // shared animated skeleton has the head, not the light node.
+                auto nodes = child(frames, 1);
+                valid(frame < word(nodes, 0) && tag == 160);
+                unsigned parent = word(nodes, 4 + 56ull * frame + 48);
+                valid(parent < frame);
+                tag = word(child(tags.at(parent), 0x11e), 4);
+            }
+            auto& part = room.suit.emplace_back(Part{tag_bones.at(tag), {}});
+            auto materials = material_list(room,geom, ids);
+            auto ext = child(geom, 3), mesh = child(ext, 0x50e), nat = child(ext, 0x510);
+            size_t offset = 16;
+            for (unsigned i = 0; i < word(mesh, 4); ++i) {
+                unsigned n = word(nat, offset);
+                unsigned mat=materials.at(word(mesh,16+8ull*i));
+                strips(part.triangles,slice(nat,offset+8,n),mat,{},room.textures[mat].rgba.size()!=4);
+                offset += 8ull + n;
+            }
+        }
+    };
+    for (unsigned index : !custom.empty()?custom:zaku ? std::span<const unsigned>(zakuFiles) : std::span<const unsigned>(gmFiles)) {
+        auto raw = load_asset(archive, mods, index), txd = load_asset(archive, mods, index + 1);
+        View file = raw.bytes;
+        if (word(file, 0) != 0x47524d) {
+            attach(file, txd.bytes, false);
+            continue;
+        }
+        unsigned count = word(file, 8);
+        auto member = [&](unsigned i) {
+            valid(i < count);
+            unsigned start = word(file, 12 + 4ull * i);
+            valid(start >= 12ull + 4ull * count);
+            return slice(file, start, word(file, start - 4));
+        };
+        attach(member(0), txd.bytes, false);
+        // Five-member body archives contain lit (1/2) and dark (3/4)
+        // variants of the same face geometry. Use the lit pair for active suits.
+        if (count == 5 && (index == gmFiles[0] || index == zakuFiles[0] || (!custom.empty() && index==custom.front())))
+            attach(member(1), member(2), true);
+    }
+}
+
+#include "encounter_model.inl"
+
+// GM_SetDGMap / func_00545EC0. G System 01 has three room transforms,
+// then an MRG of untextured RenderWare models in the DGM member.
+void load_minimap(Room& room,View dgm) {
+    using namespace DirectX;
+    bool outdoor=word(dgm,0)==0x4d4746;
+    valid(outdoor || word(dgm,0)==0x4d4744);
+    auto data=dgm.subspan(outdoor?8:room.area==7?100:76);
+    valid(word(data,0)==0x47524d && word(data,8)>=23);
+    auto model=[&](unsigned index,std::vector<Triangle>& out) {
+        size_t at=word(data,12+4*index);
+        auto clump=child(slice(data,at,12ull+word(data,at+4)),16);
+        auto frames=child(child(clump,14),1);
+        std::vector<XMMATRIX> transforms;
+        for (unsigned j=0;j<word(frames,0);++j) {
+            size_t p=4+56ull*j;
+            auto row=[&](size_t k,float w){
+                return XMVectorSet(real(frames,p+k),real(frames,p+k+4),real(frames,p+k+8),w);
+            };
+            XMMATRIX local(row(0,0),row(12,0),row(24,0),row(36,1));
+            int parent=get<int32_t>(frames,p+48);
+            valid(parent>=-1 && parent<int(j));
+            transforms.push_back(parent<0?XMMatrixIdentity():local*transforms.at(parent));
+        }
+        auto geometries=chunks(child(clump,26),15);
+        for (auto atomic:chunks(clump,20)) {
+            auto item=child(atomic,1),geom=geometries.at(word(item,4));
+            auto ext=child(geom,3),mesh=child(ext,0x50e),nat=child(ext,0x510);
+            size_t first=out.size(),off=16;
+            for (unsigned i=0;i<word(mesh,4);++i) {
+                unsigned n=word(nat,off);
+                // Untextured DGM strips leave UV storage uninitialized.
+                strips(out,slice(nat,off+8,n),0,{},false);
+                off+=8ull+n;
+            }
+            for (size_t i=first;i<out.size();++i)
+                for (auto v:{&out[i].a,&out[i].b,&out[i].c}) {
+                    auto point=XMVector3TransformCoord(XMVectorSet(v->p.x,v->p.y,v->p.z,1),transforms.at(word(item,0)));
+                    v->p={XMVectorGetX(point),0,XMVectorGetZ(point)};
+                }
+        }
+        valid(!out.empty());
+    };
+    auto& m=room.minimap;
+    model(0,m.arrow);
+    if(outdoor) {
+        model(12,m.floor);
+        for(auto& t:m.floor) for(auto* v:{&t.a,&t.b,&t.c}) {
+            v->p.x=3590.f+v->p.x*1624.318f;
+            v->p.z=2290.f+v->p.z*1402.7232f;
+        }
+        return;
+    }
+    model(1,m.entrance);
+    model(room.area==7?20:19+room.area,m.floor);
+    auto q=4+24*(room.area==7?0:room.area-1)+8;
+    float x=real(dgm,q),y=real(dgm,q+4),z=real(dgm,q+8),w=real(dgm,q+12);
+    m.rotation=std::atan2(2*(w*y+x*z),1-2*(x*x+y*y));
+}
+
+// Static pose of the exit door. Unlike the baked world sectors, this clump
+// stores ordinary indexed triangles and local-to-parent frame matrices.
+void add_clump(Room& room,View clump,const std::map<std::string,unsigned>& ids,DirectX::XMMATRIX anchor) {
+    using namespace DirectX;
+    auto frames = child(child(clump, 14), 1);
+    std::vector<XMMATRIX> matrices;
+    for (unsigned i = 0; i < word(frames, 0); ++i) {
+        size_t p = 4 + i * 56ull;
+        auto row = [&](int k, float w) {
+            size_t a = p + k * 12;
+            return XMVectorSet(real(frames, a), real(frames, a + 4), real(frames, a + 8), w);
+        };
+        XMMATRIX local(row(0, 0), row(1, 0), row(2, 0), row(3, 1));
+        int parent = get<int32_t>(frames, p + 48);
+        valid(parent >= -1 && parent < int(i));
+        matrices.push_back(local * (parent < 0 ? anchor : matrices[parent]));
+    }
+    auto geometries = chunks(child(clump, 26), 15);
+    for (auto atomic : chunks(clump, 20)) {
+        auto item = child(atomic, 1), geom = geometries.at(word(item, 4)), data = child(geom, 1);
+        auto transform = matrices.at(word(item, 0));
+        auto materials = material_list(room,geom, ids);
+        unsigned count = word(data, 8), tri_count = word(data, 4);
+        if(word(data,0)&0x1000000) {
+            auto ext=child(geom,3),mesh=child(ext,0x50e),nat=child(ext,0x510);
+            size_t at=16;
+            for(unsigned k=0;k<word(mesh,4);++k) {
+                size_t first=room.triangles.size();
+                auto block=slice(nat,at+8,word(nat,at));
+                auto mat=materials.at(word(mesh,16+8*k));
+                bool textured=room.textures[mat].rgba.size()!=4;
+                if(word(nat,at+4)) strips(room.triangles,block,mat,{},textured);
+                else {
+                    // Render skinned geometry in its bind pose. Skip REF weight packets.
+                    for(size_t p=0;p<block.size();) {
+                        auto tag=word(block,p),kind=tag>>28,count=tag&65535;
+                        if(kind==3) { p+=16; continue; }
+                        valid(kind==1 || kind==6);
+                        auto packet=slice(block,p,16ull*(1+count));
+                        if(count) {
+                            Bytes bytes(packet.begin(),packet.end());
+                            bytes[3]=0x60;
+                            strips(room.triangles,bytes,mat,{},textured);
+                        }
+                        p+=packet.size();
+                        if(kind==6) break;
+                    }
+                }
+                at+=8+word(nat,at);
+                for(size_t j=first;j<room.triangles.size();++j) {
+                    auto& t=room.triangles[j];
+                    for(auto* v:{&t.a,&t.b,&t.c}) {
+                        auto p=XMVector3TransformCoord(XMVectorSet(v->p.x,v->p.y,v->p.z,1),transform);
+                        v->p={XMVectorGetX(p),XMVectorGetY(p),XMVectorGetZ(p)};
+                    }
+                }
+            }
+            continue;
+        }
+        valid(word(data, 0) == 0x1000f && word(data, 12) == 1);
+        size_t uv = 16 + 4ull * count, faces = uv + 8ull * count, positions = faces + 8ull * tri_count + 24;
+        std::vector<Vertex> vertices;
+        for (unsigned i = 0; i < count; ++i) {
+            size_t p = positions + i * 12;
+            auto xyz = XMVector3TransformCoord(
+                XMVectorSet(real(data, p), real(data, p + 4), real(data, p + 8), 1), transform);
+            auto col = slice(data, 16 + i * 4, 4);
+            vertices.push_back({{XMVectorGetX(xyz), XMVectorGetY(xyz), XMVectorGetZ(xyz)},
+                                real(data, uv + i * 8),
+                                real(data, uv + i * 8 + 4),
+                                col[0],
+                                col[1],
+                                col[2]});
+        }
+        for (unsigned i = 0; i < tri_count; ++i) {
+            size_t p = faces + i * 8;
+            room.triangles.push_back(
+                {vertices.at(get<uint16_t>(data, p + 2)), vertices.at(get<uint16_t>(data, p)),
+                 vertices.at(get<uint16_t>(data, p + 6)), materials.at(get<uint16_t>(data, p + 4))});
+        }
+    }
+}
+void add_door(Room& room, View mdl,const std::map<std::string,unsigned>* shared=nullptr) {
+    using namespace DirectX;
+    size_t tex_start = 132ull + word(mdl, 120), tex_size = word(mdl, 124);
+    valid(tex_size || shared);
+    auto ids = tex_size?load_textures(room, child(slice(mdl, tex_start, tex_size), 22)):*shared;
+    auto clump = child(slice(mdl, tex_start + tex_size, word(mdl, 128)), 16);
+    auto anchor = XMMatrixRotationRollPitchYaw(real(mdl, 60), real(mdl, 64), real(mdl, 68)) *
+                  XMMatrixTranslation(real(mdl, 48), real(mdl, 52), real(mdl, 56));
+    add_clump(room,clump,ids,anchor);
+}
+
+void world(Room& room, View mdl) {
+    unsigned txd_size = word(mdl, 124);
+    auto ids = load_textures(room, child(slice(mdl, 132, txd_size), 22));
+    auto world = child(slice(mdl, 132ull + txd_size, word(mdl, 128)), 11);
+    sectors(room, world, material_list(room,world, ids), 0);
+}
+} // namespace
+
+// Execute the terminal map transfer of e000101scr. Earlier scene commands
+// require the event actor and battle systems and are skipped in this preview.
+Arrival opening_transfer(const std::filesystem::path& archive, const std::filesystem::path& mods) {
+    auto asset = load_asset(archive, mods, 17220);
+    View data = asset.bytes;
+    valid(word(data, 0) == 0x47524d && word(data, 4) == data.size() && word(data, 8) == 4);
+    size_t start = word(data, 16), end = word(data, 20);
+    valid(start <= end && end - start >= 21 && word(data, end - 4) == 1);
+    auto tail = slice(data, end - 21, 17);
+    auto literal = [&](unsigned p) {
+        valid((tail[p] & 0xe0) == 0xc0);
+        return ((tail[p] & 31u) << 8) | tail[p + 1];
+    };
+    valid(tail[0] == 0x21 && literal(1) == 0x2e && literal(7) == 0 &&
+          tail[9] == 0x29 && tail[10] == 0x16 && literal(11) == 1 && tail[13] == 0x7f);
+    unsigned map = literal(3);
+    valid(map >= 0x1cf && map <= 0x1d1);
+    return {map - 0x1ce, literal(5)};
+}
+
+#include "cinema.inl"
+
+Room load_first_arena(const std::filesystem::path& archive, const std::filesystem::path& mods,const BattleSetup* encounter) {
+    Room room;
+    unsigned terrain=encounter?encounter->terrain:42;
+    room.area = 0x10000 + terrain;
+    unsigned file=18815+2*terrain;
+    auto desc = load_asset(archive, mods, file);
+    valid(word(desc.bytes,0)==0x50414d && get<uint16_t>(desc.bytes,164)+0x43cb == file+1);
+    auto pack = load_asset(archive, mods, file+1);
+    valid(word(pack.bytes,0)==0x47524d && word(pack.bytes,8)==8);
+    size_t start = word(pack.bytes,12), end = word(pack.bytes,16);
+    valid(start < end);
+    world(room, slice(pack.bytes,start,end-start));
+    // Terrain 42 has a constant four-corner additive LFD filter.
+    auto lfd = slice(pack.bytes,word(pack.bytes,40),40);
+    valid(word(lfd,0)==0x44464c && lfd[36]==2 && lfd[37]<=1);
+    for (int n=1; n<4; ++n) valid(word(lfd,4)==word(lfd,4+n*4));
+    room.stage.filter = get<std::array<uint8_t,4>>(lfd,4);
+    for (auto& t : room.triangles) for (auto* v : {&t.a,&t.b,&t.c}) {
+        auto brighten = [](uint8_t c) { return uint8_t(std::min(255,2*int(c))); };
+        v->r = brighten(v->r); v->g = brighten(v->g); v->b = brighten(v->b);
+    }
+    load_suit(room,archive,mods);
+    room.stage.secondRig = room.rig.size();
+    if(!encounter) load_suit(room,archive,mods,true);
+    else {
+        // Read D_00286080 from the player's US disc executable.
+        std::ifstream executable(archive.parent_path() / "SLUS_212.70",std::ios::binary);
+        std::array<std::array<uint16_t,2>,412> files{};
+        executable.seekg(0x286080-0xff000);
+        if(!executable.read(reinterpret_cast<char*>(files.data()),sizeof files))
+            throw std::runtime_error("Missing US model directory in SLUS_212.70");
+        for(int i=0;i<5;++i) {
+            if(encounter->opponents[i].id==0xffff) continue;
+            auto& parts=encounter->units[i].parts;
+            std::vector<unsigned> models;
+            for(auto part:parts) if(part!=0xffff) {
+                valid(part<std::size(files));
+                models.push_back(files[part][0]);
+            }
+            valid(!models.empty());
+            room.stage.roots[i]=room.rig.size();
+            if(parts[0]<268) {
+                load_suit(room,archive,mods,true,models);
+                continue;
+            }
+            auto raw=load_asset(archive,mods,models.front());
+            auto tex=load_asset(archive,mods,models.front()+1);
+            View model=raw.bytes;
+            if(word(model,0)==0x47524d) { auto start=word(model,12); model=slice(model,start,word(model,start-4)); }
+            auto ids=load_textures(room,child(tex.bytes,22));
+            auto first=room.triangles.size();
+            add_clump(room,child(model,16),ids,DirectX::XMMatrixIdentity());
+            auto& part=room.suit.emplace_back(Part{int(room.rig.size()),{}});
+            room.rig.push_back({-1,-1});
+            part.triangles.assign(room.triangles.begin()+first,room.triangles.end());
+            room.triangles.resize(first);
+        }
+    }
+    // Both live HAnim interpolators in the command scene use btlresi1 member 0.
+    auto resident=load_asset(archive,mods,15959);
+    auto& b=resident.bytes;
+    valid(word(b,0)==0x47524d && word(b,8)==22);
+    room.clips[0]=animation(slice(b,word(b,12),12ull+word(b,word(b,12)+4)));
+    // Captured HAnim clips for Knuckle, Iron Axe, flinch and the ranged action.
+    constexpr unsigned motionIds[]={16007,15986,15970,16014,16015,15998};
+    for (int i=0;i<6;i++) room.turnClips[i]=animation(load_asset(archive,mods,motionIds[i]).bytes);
+    // Slot 10: the knocked-out Zaku uses resident member 13.
+    auto down=word(b,12+13*4);
+    room.turnClips[6]=animation(slice(b,down,12ull+word(b,down+4)));
+    auto overlay = load_asset(archive, mods, 4);
+    View s = overlay.bytes;
+    valid(word(s,0)==0x31524e53);
+    // SES_GetModelStandPosition and SEC_SetCommandCamera. US sento SNR1
+    // file offsets correspond to D_005950C0 and D_0059EAB8 respectively.
+    auto point = [&](size_t p) { return Point{real(s,p),real(s,p+4),real(s,p+8)}; };
+    room.stage.ally = point(0x7e640);
+    for(int i=0;i<5;++i) room.stage.positions[i]=point(0x7e640+(6+i)*12);
+    room.stage.enemy = point(0x7e640 + 8*12);
+    // SEC_StartEnshutsuCamera, D_0059EAB8. The tutorial captures use
+    // 0x2e for the combined strike/counter and 0x71 for enemy fire.
+    constexpr int cameras[]={0x2e,0x71,0x52,0x35};
+    for(int i=0;i<4;++i) {
+        size_t p=0x88038+44*cameras[i];
+        auto& shot=room.stage.shots[i];
+        shot.path=animation(load_asset(archive,mods,get<uint16_t>(s,p)).bytes,true);
+        shot.origin=point(p+4);
+        shot.rotation=get<std::array<float,4>>(s,p+16);
+        shot.focal=256.f/std::tan(real(s,p+32)*3.14159265f/360.f);
+        shot.nearClip=float(get<int16_t>(s,p+36));
+        shot.farClip=float(get<int16_t>(s,p+38));
+        shot.frames=float(word(s,p+40));
+        valid(shot.frames>0 && shot.path.tracks.size()==1 && shot.focal>0);
+    }
+    constexpr size_t cam = 0x88038 + 0x9b * 44;
+    room.eye = point(cam + 4);
+    float x=real(s,cam+16), y=real(s,cam+20), z=real(s,cam+24), w=real(s,cam+28);
+    room.stage.heading = std::atan2(2*(x*z+w*y), 2*(x*x+y*y)-1);
+    room.stage.pitch = std::asin(std::clamp(2*(y*z-w*x),-1.f,1.f));
+    room.stage.nearClip = float(get<int16_t>(s,cam+36));
+    room.fov = real(s,cam+32);
+    valid(room.fov > 0 && room.fov < 180 && room.stage.nearClip > 0);
+    return room;
+}
+
+void read_camera(Room& room, const Bytes& data) {
+    View map=data;
+    valid(word(map,0)==0x50414d && word(map,12)==map.size() && map.size()>=172);
+    room.eye={real(map,20),real(map,24),real(map,28)};
+    room.fov=real(map,32);
+    room.camera={map[16],map[17],real(map,36),real(map,40),real(map,116),real(map,120)};
+    for (unsigned i=0;i<4;++i) {
+        room.camera.a[i]=real(map,44+4*i);
+        room.camera.b[i]=real(map,60+4*i);
+    }
+    valid((((room.camera.type==2 || room.camera.type==1) && room.camera.mode==1) || (room.area==4 && !room.camera.type && !room.camera.mode)) && room.fov>1 && room.fov<179);
+}
+
+Room load_overworld(const std::filesystem::path& archive,const std::filesystem::path& mods,int cell,unsigned marker) {
+    Room room;
+    room.area=4; room.worldCell=cell;
+    auto desc=load_asset(archive,mods,17355);
+    View map=desc.bytes;
+    valid(word(map,0)==0x50414d && word(map,160)==0x8000e && cell>=0 && cell<112);
+    read_camera(room,desc.bytes);
+    size_t gates=168+112*2;
+    size_t gate=gates;
+    while(gate<gates+32*map[152] && get<uint16_t>(map,gate)!=marker) gate+=32;
+    valid(gate<gates+32*map[152]);
+    room.start={real(map,gate+4),real(map,gate+8),real(map,gate+12)};
+    room.yaw=real(map,gate+20);
+    for(int j=0;j<map[153];++j) {
+        size_t p=gates+32*map[152]+36*j;
+        unsigned file=get<uint16_t>(map,p+4)+17355;
+        unsigned area=file==18407?1:file==17937?5:file==17669?6:file==18647?7:0;
+        if(area) room.routes.push_back({get<uint16_t>(map,p),{area,get<uint16_t>(map,p+6)}});
+    }
+    valid(room.routes.size()>=4);
+    auto member=[](View pack,unsigned i) {
+        valid(word(pack,0)==0x47524d && i<word(pack,8));
+        size_t p=word(pack,12+4*i),end=i+1<word(pack,8)?word(pack,16+4*i):pack.size();
+        return slice(pack,p,end-p);
+    };
+    auto common=load_asset(archive,mods,17356);
+    load_minimap(room,member(common.bytes,10));
+    auto enc=member(common.bytes,12);
+    valid(word(enc,0)==0x434e45 && word(enc,12)==17352);
+    room.encounters.assign(enc.begin(),enc.end());
+    auto dict=member(common.bytes,9);
+    auto ids=load_textures(room,child(slice(dict,132,word(dict,124)),22));
+    load_suit(room,archive,mods);
+    auto moves=load_asset(archive,mods,18412);
+    for(int k=0;k<3;++k) room.clips[k]=animation(member(moves.bytes,2+k));
+    for(int z=std::max(0,cell/14-1);z<=std::min(7,cell/14+1);++z)
+    for(int x=std::max(0,cell%14-1);x<=std::min(13,cell%14+1);++x) {
+        int file=get<int16_t>(map,168+2*(14*z+x));
+        if(file<3) continue;
+        auto tile=load_asset(archive,mods,17355+file);
+        for(unsigned i=0;i<word(tile.bytes,8);++i) {
+            auto m=member(tile.bytes,i);
+            if(word(m,0)==0x4c444d && word(m,128)) add_door(room,m,&ids);
+            if(word(m,0)!=0x544948) continue;
+            for(int k=0;k<get<uint16_t>(m,60);++k) {
+                auto rec=slice(m,64+56*k,56);
+                Face face{};
+                for(int j=0;j<3;++j) face.vertices[j]={real(rec,12+8*j),real(rec,16+8*j)};
+                for(int j=0;j<4;++j) {
+                    face.plane[j]=get<float>(rec,40+4*j);
+                    valid(std::isfinite(face.plane[j]));
+                }
+                if(std::abs(face.plane[1])<1e-7f) continue;
+                face.terrain=get<uint16_t>(rec,2);
+                if(rec[0]==1) room.floor.push_back(face);
+                if(rec[0]==8) room.triggers.push_back({face,get<uint16_t>(rec,2),8});
+            }
+        }
+    }
+    valid(!room.floor.empty() && !room.triangles.empty());
+    return room;
+}
+
+Room load_room(const std::filesystem::path& archive, const std::filesystem::path& mods, Arrival arrival,bool cleared) {
+    valid(arrival.area >= 1 && arrival.area <= 7 && arrival.area!=4);
+    Room room;
+    room.area = arrival.area;
+    // dn18a01..03 each have a MAP descriptor followed by a scene archive.
+    unsigned index = room.area==5?17937:room.area==6?17669:room.area==7?18647:18407 + 2 * (arrival.area - 1);
+    auto desc = load_asset(archive, mods, index);
+    View map = desc.bytes;
+    valid(word(map, 0) == 0x50414d && word(map, 12) == map.size() && map.size() >= 172);
+    valid(word(map, 160) == 0x10001 && get<uint16_t>(map, 164) + 0x43cbu == index + 1);
+    read_camera(room,desc.bytes);
+    // These three MAPs have a single grid cell. The object table starts at 172.
+    bool found = false;
+    for (unsigned i = 0; i < map[152]; ++i) {
+        auto obj = slice(map, 172 + 32 * i, 32);
+        if (get<uint16_t>(obj, 0) == arrival.marker || (!arrival.marker && i==unsigned(room.area==5))) {
+            room.start = {real(obj, 4), real(obj, 8), real(obj, 12)};
+            room.yaw = real(obj, 20);
+            found = true;
+        }
+    }
+    // FMAP func_0051FF80 resolves fileNo relative to AFS entry 0x43cb.
+    for (unsigned i = 0; i < map[153]; ++i) {
+        auto ev = slice(map, 172 + 32 * map[152] + 36 * i, 36);
+        unsigned file = get<uint16_t>(ev, 4) + 0x43cbu;
+        unsigned dest = file >= 18407 && file <= 18411 && (file & 1) ? 1 + (file - 18407) / 2 : 0;
+        if(room.area>=5 && file==17355) dest=4;
+        room.routes.push_back({get<uint16_t>(ev, 0), {dest, get<uint16_t>(ev, 6)}});
+    }
+    auto pack = load_asset(archive, mods, index + 1);
+    View data = pack.bytes;
+    unsigned count = word(data, 8);
+    valid(word(data, 0) == 0x47524d && word(data, 4) == data.size() && count >= 14 && count <= 64);
+    auto member = [&](unsigned i) {
+        valid(i < count);
+        size_t a = word(data, 12 + i * 4), b = i+1<count?word(data, 16 + i * 4):data.size();
+        valid(a <= b);
+        return slice(data, a, b - a);
+    };
+    bool town=room.area==5 || room.area==6;
+    if(!town) load_suit(room, archive, mods);
+    for (int i = 0; i < 3; ++i)
+        room.clips[i]=town?animation(member(i==0?6:3+i),true):animation(member(2+i));
+    if(!town) load_minimap(room,member(8));
+    auto mdl = member(town?8:10);
+    valid(word(mdl, 0) == 0x4c444d);
+    world(room, mdl);
+    if (room.area==2 || room.area==3) add_door(room, member(11));
+    for (unsigned j = town?9:11; j < (room.area>=5?count:count-2); ++j) {
+        auto hit = member(j);
+        if (word(hit, 0) != 0x544948) continue;
+        for (unsigned i = 0; i < get<uint16_t>(hit, 60); ++i) {
+            auto record = slice(hit, 64 + 56ull * i, 56);
+            unsigned type = record[0];
+            if (type != 1 && type != 4 && type != 8 && type != 32) continue;
+            Face face{};
+            for (int k = 0; k < 3; ++k)
+                face.vertices[k] = {real(record, 12 + 8 * k), real(record, 16 + 8 * k)};
+            for (int k = 0; k < 4; ++k)
+                face.plane[k] = real(record, 40 + 4 * k);
+            if (std::abs(face.plane[1]) < 1e-7f) continue;
+            if (type == 1) room.floor.push_back(face);
+            else room.triggers.push_back({face, get<uint16_t>(record, 2), type});
+        }
+    }
+    if(room.area>=5) {
+        valid(found && !room.floor.empty() && !room.triangles.empty());
+        room.minimap.entry=room.start;
+        return room;
+    }
+    auto npc = member(count - 2);
+    valid(word(npc, 0) == 0x43504e && !room.floor.empty() && !room.triangles.empty());
+    for (unsigned j=0;j<get<uint16_t>(npc,48);++j) {
+        auto actor=slice(npc,52+172ull*j,172);
+        unsigned model=get<uint16_t>(actor,6);
+        if (((model>=2000 && model<2690) || (model>=2700 && model<2778)) &&
+            !(get<uint16_t>(actor,4)&0x8000)) {
+            field_object(room,archive,mods,actor);
+            auto& prop=room.objects.back();
+            prop.reach+=real(member(7),64);
+            prop.radius+=real(member(7),64);
+        }
+        if (model<1300 || model>=0x779 || (get<uint16_t>(actor,4)&0x8000)) continue;
+        if(cleared && model==1622) continue;
+        encounter_model(room,archive,mods,model,{real(actor,24),real(actor,28),real(actor,32)});
+    }
+    if (room.area == 3 && !cleared) {
+        // BMAP touch test. Player entry 0x44c supplies the additional radius.
+        auto self = member(7);
+        valid(word(self,0) == 0x43504e && get<uint16_t>(self,48) && get<uint16_t>(self,58) == 0x44c);
+        auto actor = slice(npc,52,172);
+        valid(get<uint16_t>(npc,48) == 1 && get<uint16_t>(actor,0) == 1 &&
+              get<uint16_t>(actor,2) == 0x656 && get<uint16_t>(actor,6) == 0x656);
+        room.contact = {{real(actor,24)+real(actor,48),real(actor,28)+real(actor,52),
+                         real(actor,32)+real(actor,56)},real(actor,20)+real(self,64),get<uint16_t>(actor,6)};
+    }
+    size_t markers = 52 + 172ull * get<uint16_t>(npc, 48);
+    for (unsigned i = 0; i < get<uint16_t>(npc, 50); ++i) {
+        auto rec = slice(npc, markers + i * 28, 28);
+        Marker marker{get<uint16_t>(rec, 0), {real(rec, 4), real(rec, 8), real(rec, 12)}, real(rec, 20)};
+        room.markers.push_back(marker);
+        if (!found && marker.id == arrival.marker) {
+            room.start = marker.pos;
+            room.yaw = marker.yaw;
+            found = true;
+        }
+    }
+    room.minimap.entry=room.start;
+    if (found) return room;
+    throw std::runtime_error("Missing G System 01 arrival marker " + std::to_string(arrival.marker));
+}
+} // namespace field

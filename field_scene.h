@@ -1,0 +1,155 @@
+#pragma once
+#include "assets.h"
+#include <array>
+
+namespace field {
+struct Point {
+    float x, y, z;
+};
+struct Vertex {
+    Point p;
+    float u, v;
+    uint8_t r, g, b;
+    uint16_t joint{};
+    uint8_t alpha=255;
+    std::array<int8_t,4> normal{};
+};
+struct Triangle {
+    Vertex a, b, c;
+    unsigned texture;
+};
+struct Face {
+    unsigned terrain{};
+    std::array<std::array<float, 2>, 3> vertices;
+    std::array<float, 4> plane;
+};
+struct GlowKey {
+    Point scale{1,1,1};
+    float alpha=1;
+};
+struct Bone {
+    int parent, track;
+    bool beaconPulse=false;
+    bool scrollV=false;
+    std::vector<GlowKey> glow;
+    // The original geometry scroll accumulates across the 60-frame loop.
+    float vOffset(unsigned tick) const { return scrollV ? -.016383333f*(tick+1) : 0.f; }
+    float opacity(unsigned tick) const { return glow.empty()?1.f:glow[tick%60].alpha; }
+};
+struct Key {
+    float time;
+    std::array<float, 4> q;
+    Point p;
+};
+struct Clip {
+    float duration;
+    std::vector<std::vector<Key>> tracks;
+};
+// B3D render state belongs to each RenderWare atomic, not the whole clump.
+struct MaterialPass {
+    bool vertexColor=false, alpha=false, additive=false, noDepthWrite=false;
+    bool operator==(const MaterialPass&) const = default;
+};
+struct Part {
+    int bone;
+    std::vector<Triangle> triangles;
+    MaterialPass pass{};
+};
+struct Arrival {
+    unsigned area, marker;
+};
+struct Trigger {
+    Face face;
+    unsigned id, type;
+};
+struct Route {
+    unsigned id;
+    Arrival destination;
+};
+struct Marker {
+    unsigned id;
+    Point pos;
+    float yaw;
+};
+struct Contact {
+    Point center{};
+    float reach{};
+    unsigned id{};
+};
+struct BattleShot {
+    Clip path;
+    Point origin;
+    std::array<float,4> rotation;
+    float focal,nearClip,farClip,frames;
+};
+struct BattleStage {
+    std::array<BattleShot,4> shots;
+    size_t secondRig{};
+    std::array<size_t,5> roots{};
+    std::array<Point,5> positions{};
+    std::array<uint8_t,4> filter{};
+    Point ally{}, enemy{};
+    float heading{}, pitch{}, nearClip{};
+};
+struct FieldObject {
+    unsigned id;
+    Point pos, center;
+    float reach, yaw, radius;
+    unsigned item{}, quantity{}, message{};
+    std::string name;
+    bool chest() const { return id>=2000 && id<2690; }
+};
+struct EncounterModel {
+    size_t first{}, end{};
+    Point origin{};
+    Clip clip;
+    int delay=-1;
+    int object=-1;
+};
+struct DungeonCamera {
+    int type{}, mode{};
+    float nearPlane{}, farPlane{}, zoomStart{}, zoomRate{};
+    std::array<float,4> a{}, b{};
+};
+struct Minimap {
+    std::vector<Triangle> floor, arrow, entrance;
+    float rotation{};
+    Point entry{};
+};
+struct SceneLight {
+    Point color{},direction{};
+};
+struct Room {
+    std::array<SceneLight,3> lights{};
+    int worldCell=-1;
+    Bytes encounters;
+    Minimap minimap;
+    DungeonCamera camera;
+    BattleStage stage;
+    Contact contact;
+    std::vector<EncounterModel> effects;
+    std::vector<FieldObject> objects;
+    Point eye{};
+    float fov{};
+    std::vector<Marker> markers;
+    unsigned area{};
+    std::vector<Trigger> triggers;
+    std::vector<Route> routes;
+    std::vector<Bone> rig;
+    std::vector<Part> suit;
+    std::array<Clip, 3> clips;
+    std::array<Clip,7> turnClips;
+    std::vector<Atlas> textures;
+    std::vector<Triangle> triangles;
+    std::vector<Part> flares;
+    std::vector<Face> floor;
+    Point start{};
+    float yaw{};
+};
+void read_camera(Room&, const Bytes&);
+Arrival opening_transfer(const std::filesystem::path& archive, const std::filesystem::path& mods);
+struct BattleSetup;
+Room load_first_arena(const std::filesystem::path& archive, const std::filesystem::path& mods,const BattleSetup* encounter=nullptr);
+Room load_overworld(const std::filesystem::path&,const std::filesystem::path&,int cell=14,unsigned marker=3523);
+Room load_room(const std::filesystem::path& archive, const std::filesystem::path& mods, Arrival arrival,bool cleared=false);
+} // namespace field

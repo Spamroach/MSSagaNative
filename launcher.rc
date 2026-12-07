@@ -1,0 +1,39 @@
+#include <windows.h>
+#include <commctrl.h>
+#include "resource.h"
+IDD_LAUNCHER DIALOGEX 0, 0, 362, 311
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "MS Saga | A New Dawn"
+FONT 9, "Segoe UI"
+BEGIN
+    CONTROL "", IDC_HEADER, "Static", SS_OWNERDRAW, 0, 0, 362, 40
+    LTEXT "Extracted US disc folder", -1, 12, 48, 250, 11
+    EDITTEXT IDC_DATA, 12, 61, 275, 15, ES_AUTOHSCROLL
+    PUSHBUTTON "Browse...", IDC_BROWSE, 292, 60, 58, 17
+    CONTROL "", IDC_TABS, "SysTabControl32", WS_TABSTOP | WS_CLIPSIBLINGS, 12, 85, 338, 186
+    LTEXT "3D render resolution", 211, 27, 117, 117, 12
+    COMBOBOX IDC_RES, 154, 114, 180, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Window mode", 212, 27, 142, 117, 12
+    COMBOBOX IDC_MODE, 154, 139, 180, 64, CBS_DROPDOWNLIST | WS_TABSTOP
+    LTEXT "Anti-aliasing", 213, 27, 167, 117, 12
+    COMBOBOX IDC_AA, 154, 164, 180, 80, CBS_DROPDOWNLIST | WS_TABSTOP
+    LTEXT "Texture filtering", 214, 27, 192, 117, 12
+    COMBOBOX IDC_FILTER, 154, 189, 180, 64, CBS_DROPDOWNLIST | WS_TABSTOP
+    LTEXT "Anti-aliasing and filtering apply to Direct3D 11 scenes. Unsupported MSAA levels step down automatically.", 215, 27, 220, 306, 32
+    CONTROL "", IDC_KEYS, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP | WS_BORDER, 22, 108, 318, 108
+    LTEXT "Assign key", 311, 22, 224, 51, 12
+    COMBOBOX IDC_KEY, 77, 221, 167, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON "Reset keys", IDC_RESET, 253, 220, 87, 17
+    LTEXT "Select an action and choose a key. Assigning a used key swaps bindings.", 312, 22, 244, 319, 20
+    CONTROL "", IDC_PACKS, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP | WS_BORDER, 22, 108, 318, 87
+    PUSHBUTTON "Move up", IDC_HIGHER, 22, 200, 61, 16
+    PUSHBUTTON "Move down", IDC_LOWER, 87, 200, 61, 16
+    PUSHBUTTON "Refresh", IDC_REFRESH, 169, 200, 57, 16
+    PUSHBUTTON "Open mods folder", IDC_MODS, 230, 200, 110, 16
+    AUTOCHECKBOX "Enable loose files in mods\\afs (lowest priority)", IDC_LOOSE, 22, 221, 316, 12
+    LTEXT "Put files in mods\\Pack name\\afs\\00012.bin, then refresh. The first checked pack with a matching file wins.", 411, 22, 238, 317, 27
+    LTEXT "", IDC_STATUS, 12, 284, 137, 15
+    PUSHBUTTON "Cancel", IDCANCEL, 151, 280, 53, 20
+    PUSHBUTTON "Save", IDC_SAVE, 209, 280, 51, 20
+    DEFPUSHBUTTON "Launch game", IDOK, 265, 280, 85, 20
+END

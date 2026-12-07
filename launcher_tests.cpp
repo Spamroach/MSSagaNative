@@ -1,0 +1,129 @@
+// Exercise the real dialog and runtime settings without touching the player's profile.
+#include "launcher.cpp"
+#include <fstream>
+#include <iostream>
+
+static void require(bool value,const char* reason) {
+    if (!value) throw std::runtime_error(reason);
+}
+// Optional client-area captures for reviewing resource layout at the current DPI.
+static void capture(int index) {
+    if (!SDL_getenv("MSSAGA_LAUNCHER_SHOTS")) return;
+    RECT r{};
+    GetClientRect(form,&r);
+    auto dc=CreateCompatibleDC(nullptr);
+    BITMAPINFO bmi{};
+    bmi.bmiHeader={sizeof(BITMAPINFOHEADER),r.right,-r.bottom,1,32,BI_RGB};
+    void* data=nullptr;
+    auto bitmap=CreateDIBSection(dc,&bmi,DIB_RGB_COLORS,&data,nullptr,0);
+    auto old=SelectObject(dc,bitmap);
+    SetWindowPos(form,nullptr,-30000,-30000,0,0,SWP_NOACTIVATE|SWP_NOSIZE|SWP_NOZORDER|SWP_SHOWWINDOW);
+    RedrawWindow(form,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW);
+    FillRect(dc,&r,GetSysColorBrush(COLOR_BTNFACE));
+    // Print siblings from back to front so the tab background stays behind its controls.
+    auto last=GetWindow(GetWindow(form,GW_CHILD),GW_HWNDLAST);
+    for (auto c=last;c;c=GetWindow(c,GW_HWNDPREV)) {
+        if (!(GetWindowLong(c,GWL_STYLE)&WS_VISIBLE)) continue;
+        RECT box{};
+        GetWindowRect(c,&box);
+        MapWindowPoints(nullptr,form,reinterpret_cast<POINT*>(&box),2);
+        int save=SaveDC(dc);
+        IntersectClipRect(dc,box.left,box.top,box.right,box.bottom);
+        SetViewportOrgEx(dc,box.left,box.top,nullptr);
+        SendMessage(c,WM_PRINT,WPARAM(dc),PRF_CLIENT|PRF_ERASEBKGND|PRF_CHILDREN|PRF_NONCLIENT);
+        RestoreDC(dc,save);
+    }
+    GdiFlush();
+    auto surface=SDL_CreateSurfaceFrom(r.right,r.bottom,SDL_PIXELFORMAT_XRGB8888,data,r.right*4);
+    auto dest=paths.config.parent_path()/std::format("tab{}.bmp",index);
+    require(surface && SDL_SaveBMP(surface,dest.string().c_str()),"Capture failed");
+    SDL_DestroySurface(surface);
+    SelectObject(dc,old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+}
+static void switchTab(int index,int control) {
+    auto tab=item(IDC_TABS);
+    TabCtrl_SetCurSel(tab,index);
+    NMHDR n{tab,IDC_TABS,TCN_SELCHANGE};
+    SendMessage(form,WM_NOTIFY,IDC_TABS,LPARAM(&n));
+    require(GetWindowLong(item(control),GWL_STYLE)&WS_VISIBLE,"Page hidden");
+}
+int wmain(int argc,wchar_t** argv) try {
+    if (argc!=2 || !fs::create_directory(argv[1])) throw std::runtime_error("Supply a new test directory");
+    Paths test{fs::path(argv[1])/"sample.cfg",fs::path(argv[1])/"mods"};
+    for (auto name:{L"A",L"B pack",L"\u30c6\u30b9\u30c8"}) {
+        auto dir=test.mods/name/"afs";
+        fs::create_directories(dir);
+        std::ofstream(dir/"00001.bin")<<"test";
+    }
+    SetProcessDPIAware();
+    INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_LISTVIEW_CLASSES|ICC_TAB_CLASSES};
+    InitCommonControlsEx(&controls);
+
+    auto open=[&] {
+        require(CreateDialogParam(GetModuleHandle(nullptr),MAKEINTRESOURCE(IDD_LAUNCHER),
+            nullptr,dialog,LPARAM(&test))!=nullptr,"Dialog creation failed");
+    };
+    open();
+    require(selection(IDC_RES)==3 && selection(IDC_AA)==0 && selection(IDC_FILTER)==0,"Bad defaults");
+    require(!prefs::file().empty(),"Profile unavailable");
+    capture(0);
+    SetDlgItemText(form,IDC_DATA,L"C:\\Game files\\\u30c6\u30b9\u30c8");
+    select(IDC_RES,1); select(IDC_AA,2); select(IDC_FILTER,1); select(IDC_MODE,1);
+    switchTab(1,IDC_KEYS);
+    capture(1);
+    require(selected(keys)==0 && !(GetWindowLong(item(IDC_RES),GWL_STYLE)&WS_VISIBLE),"Keyboard page");
+    auto assign=[](int pos,SDL_Scancode code) {
+        focusRow(keys,pos);
+        auto idx=SendMessage(item(IDC_KEY),CB_FINDSTRINGEXACT,-1,LPARAM(keyName(code).c_str()));
+        require(idx!=CB_ERR,"Missing key");
+        select(IDC_KEY,int(idx));
+        SendMessage(form,WM_COMMAND,MAKEWPARAM(IDC_KEY,CBN_SELCHANGE),LPARAM(item(IDC_KEY)));
+    };
+    assign(0,SDL_SCANCODE_DOWN);
+    require(settings.keys[1]==SDL_SCANCODE_UP,"Swap failed");
+    SendMessage(form,WM_COMMAND,IDC_RESET,0);
+    require(settings.keys==prefs::Settings{}.keys,"Reset failed");
+    assign(0,SDL_SCANCODE_T);
+    assign(4,SDL_SCANCODE_J);
+    assign(int(settings.keys.size()-1),SDL_SCANCODE_P);
+    switchTab(2,IDC_PACKS);
+    capture(2);
+    require(names.size()==3 && !ListView_GetCheckState(packs,0),"Mod discovery");
+    for (int i=0;i<3;++i) ListView_SetCheckState(packs,i,TRUE);
+    SendMessage(form,WM_COMMAND,IDC_LOWER,0);
+    CheckDlgButton(form,IDC_LOOSE,BST_UNCHECKED);
+    SendMessage(form,WM_COMMAND,IDC_SAVE,0);
+    DestroyWindow(form);
+    open();
+    require(selection(IDC_RES)==1 && selection(IDC_AA)==2 && selection(IDC_FILTER)==1 &&
+            selection(IDC_MODE)==1 && settings.disc==L"C:\\Game files\\\u30c6\u30b9\u30c8","Settings reload");
+    require(names[0]=="B pack" && ListView_GetCheckState(packs,2) && settings.packs.size()==3,"Pack order");
+    prefs::current=settings;
+    require(prefs::asset(test.mods,1)==test.mods/"B pack/afs/00001.bin","Conflict resolution");
+    require(prefs::asset(test.mods,12).empty(),"Loose toggle");
+    ListView_SetCheckState(packs,0,FALSE);
+    SendMessage(form,WM_COMMAND,IDC_REFRESH,0);
+    SendMessage(form,WM_COMMAND,IDC_SAVE,0);
+    prefs::current=prefs::load(test.config);
+    require(prefs::asset(test.mods,1)==test.mods/"A/afs/00001.bin","Disabled pack");
+    bool physical[SDL_SCANCODE_COUNT]{};
+    physical[SDL_SCANCODE_T]=true;
+    require(prefs::held(physical)[SDL_SCANCODE_UP],"Held movement");
+    require(SDL_Init(SDL_INIT_EVENTS),"Events failed");
+    SDL_Event event{};
+    event.type=SDL_EVENT_KEY_DOWN;
+    event.key.scancode=SDL_SCANCODE_J;
+    require(SDL_PushEvent(&event) && prefs::poll(&event) && event.key.key==SDLK_RETURN,"Confirm binding");
+    event.key.scancode=SDL_SCANCODE_P;
+    require(SDL_PushEvent(&event),"Menu event");
+    require((prefs::poll(&event) || prefs::poll(&event)) && event.key.key==SDLK_M,"Party binding");
+    DestroyWindow(form);
+    SDL_Quit();
+    std::cout<<"PASS launcher pages, settings, bindings, priority, toggles\n";
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr<<e.what()<<"\n";
+    return 1;
+}

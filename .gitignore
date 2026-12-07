@@ -1,0 +1,15 @@
+# This repository accepts source files only. Keep local data and builds private.
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/CMakeLists.txt
+!/build.ps1
+!/import_iso.py
+!/*.cpp
+!/*.h
+!/*.inl
+!/launcher.rc
+!/recovered/
+/recovered/*
+!/recovered/*.inl
