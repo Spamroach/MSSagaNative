@@ -745,6 +745,11 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
         for(unsigned j=9;j<count;++j) {
             auto npc=member(j);
             if(word(npc,0)!=0x43504e) continue;
+            size_t markers=52+172ull*get<uint16_t>(npc,48);
+            for(unsigned k=0;k<get<uint16_t>(npc,50);++k) {
+                auto rec=slice(npc,markers+28ull*k,28);
+                room.markers.push_back({get<uint16_t>(rec,0),{real(rec,4),real(rec,8),real(rec,12)},real(rec,20)});
+            }
             for(unsigned k=0;k<get<uint16_t>(npc,48);++k) {
                 auto n=slice(npc,52+172ull*k,172);
                 FieldObject obj{};

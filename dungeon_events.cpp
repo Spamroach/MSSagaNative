@@ -111,6 +111,21 @@ void DungeonEvents::returnToDungeon(const std::string& pilot) {
     require(vars[6]==4 && vars[22]==0 && story.companion==2);
     story.stage=4;
 }
+// US scripttm member 1. Read the stage and event-substate writes at
+// the end of the yard and workshop branches, after the final message wait.
+void DungeonEvents::finishMarie(const std::filesystem::path& archive,const std::filesystem::path& mods) {
+    require(story.stage>=6 && story.stage<=8);
+    // The world return branches directly from stage 8 to 10 in scriptwa.
+    auto script=load_asset(archive,mods,story.stage==8?17133:17174);
+    auto code=section(script.bytes,1);
+    size_t p=story.stage==6?306:story.stage==7?1099:631;
+    require(p+8<=code.size() && code[p]==0x29 && code[p+1]==6 && code[p+2]==0xc0 &&
+            code[p+3]==(story.stage==8?10:story.stage+1) && code[p+4]==0x29 && code[p+5]==0x16 &&
+            code[p+6]==0xc0 && code[p+7]==0);
+    setStage(code[p+3]);
+    vars[0x16]=code[p+7];
+}
+
 void DungeonEvents::leave(const std::string& pilot) {
     require(transfer==725 && story.stage==4);
     run(1,pilot,false,false,&departure);
@@ -294,6 +309,7 @@ static void decodePages(View md,Page page,std::deque<Page>& pages,const std::str
             line+="Menu"; colors.insert(colors.end(),4,true); continue;
         }
         if (c == 0xf2) continue;
+        if (c == 0xea && id==95) { require(next()==0); continue; }
         if (c == 0xf1) {
             page.speaker = line;
             colors.clear();

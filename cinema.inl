@@ -180,12 +180,15 @@ struct Cinema::Data {
 };
 Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path& mods,int id,int preset,int seatMotion)
     : data(std::make_shared<Data>()) {
-    valid(id>=0 && id<=12);
+    // Native slots 8..12 are cockpit previews. Keep them separate from SNE IDs.
+    valid(id>=0 && id<=16);
+    bool marie=id>=13 && id<=15;
+    if(marie) id-=5;
     auto load=[&](unsigned i){return load_asset(archive,mods,i).bytes;};
-    if (id>=8) {
+    if (!marie && id>=8) {
         id-=3;
         // me010104m commands 1c, 22, 0d. Camera presets from func_00558DB0.
-        bool soldier=id==5,fritz=id==8;
+        bool soldier=id==5,fritz=id==8,radio=id==13;
         auto table=load(2);
         size_t p=0x7f8f0+32*(preset>=0?preset:soldier?22:16);
         auto q=XMVectorSet(real(table,p+16),real(table,p+20),real(table,p+24),real(table,p+28));
@@ -200,20 +203,20 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
             actor.root=XMMatrixIdentity();
             if (n) {
                 int clipId=seatMotion?seatMotion:soldier?8948:fritz?6024:id==9?5865:id==6?5852:5876;
-                auto motion=load(soldier?23797:fritz?20941+clipId-6024:20773+clipId-5852);
+                auto motion=load(radio?get<uint16_t>(table,0x88224+2*(clipId-10670)):soldier?23797:fritz?20941+clipId-6024:20773+clipId-5852);
                 auto m=member0(motion);
                 valid((get<uint16_t>(m,22)&32767)==clipId);
                 actor.clip=animation(m,true);
                 frames=std::max(1,int(std::round(actor.clip.duration*30)));
             }
-            auto raw=load(n?(soldier?19822:fritz?19788:19786):(soldier?19764:fritz?19766:19762));
+            auto raw=load(radio?(n?19797:19770):n?(soldier?19822:fritz?19788:19786):(soldier?19764:fritz?19766:19762));
             load_actor(*this,actor,member0(raw));
         }
         return;
     }
-    auto scenePack=load(id<4?17311:id==4?17312:id==5?17313:17332);
+    auto scenePack=load(marie?17343+id-8:id<4?17311:id==4?17312:id==5?17313:17332);
     valid(word(scenePack,0)==0x47524d);
-    size_t off=word(scenePack,12+4*(id<4?id:id<6?0:id-6));
+    size_t off=word(scenePack,12+4*(marie?0:id<4?id:id<6?0:id-6));
     auto s=slice(scenePack,off,word(scenePack,off+4));
     valid(word(s,0)==unsigned(id));
     frames=get<uint16_t>(s,8);
@@ -269,25 +272,25 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
         }
     }
     room.area=0x20000+id;
-    auto pack=load(id<4?19021:id==4?19047:id==5?19059:19073);
+    auto pack=load(marie?(id==8?19087:id==9?19097:19107):id<4?19021:id==4?19047:id==5?19059:19073);
     world(room,member0(pack));
     pose.resize(1);
     for (auto& tri:room.triangles) for (auto* v:{&tri.a,&tri.b,&tri.c}) v->joint=1;
     for (int i=0;i<get<uint16_t>(s,10);++i) {
         size_t p=word(s,40)+32*i;
         unsigned model=get<uint16_t>(s,p);
-        if(model==30327 || model==30344 || model==30350 || model==10025 || model==10026 || model==10031 || (model>=10034 && model<=10036)) {
+        if((model>=30355 && model<=30358) || model==30327 || model==30344 || model==30350 || model==10025 || model==10026 || model==10031 || model==10032 || (model>=10034 && model<=10036)) {
             // RP PrtStd emitters. The texture reference follows the
             // standard emitter block. Each frame indexes one visibility channel.
             Bytes clump,dict,timing;
             if(model>=30000) {
-                auto pack=load(model==30327?19025:model==30344?19066:19083);
+                auto pack=load(model>=30355?19099+model-30355:model==30327?19025:model==30344?19066:19083);
                 auto m=member0(pack);
                 size_t size=word(m,124);
                 auto tex=slice(m,132,size),body=slice(m,132+size,word(m,128));
                 dict.assign(tex.begin(),tex.end()); clump.assign(body.begin(),body.end());
             } else {
-                unsigned file=model==10025?103:model==10026?106:model==10031?117:model==10034?121:model==10035?124:126;
+                unsigned file=model==10025?103:model==10026?106:model==10031?117:model==10032?129:model==10034?121:model==10035?124:126;
                 clump=load(file); dict=load(file+1); timing=load(file==121 || file==124?file-1:file+2);
             }
             auto ids=load_textures(room,child(dict,22));

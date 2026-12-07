@@ -325,6 +325,16 @@ struct FieldCamera {
     }
     CameraPose pose(const Room& room, const Player& player, const Page* page, float dt) {
         constexpr float pi = 3.14159265f;
+        if(page && isTown(room.area) && page->camera.mode==1) {
+            for(auto& m:room.markers) if(m.id==unsigned(page->camera.marker)) {
+                Point target=player.pos;
+                if(room.area==17939) target={-3.7f,.95f,3.45f};
+                else target.y+=.9f;
+                float dx=target.x-m.pos.x,dz=target.z-m.pos.z;
+                return {m.pos,std::atan2(dx,-dz),std::atan2(target.y-m.pos.y,std::hypot(dx,dz)),
+                        room.area==17939?440.f:700.f,.1f};
+            }
+        }
         if (page && page->camera.mode == 1 && (page->camera.angle == 20 || page->camera.angle==284)) {
             // FMAP func_0052CC08, type 6, sectors 2 and 11, rotation step 4.
             // The script targets a marker rather than the player model.
@@ -491,7 +501,9 @@ struct Viewport {
     float lidTime{};
     std::unique_ptr<Room> arena;
     std::unique_ptr<Cinema> soldier, pilotSeat;
-    std::unique_ptr<Cinema> tristan,fritz;
+    std::unique_ptr<Cinema> tristan,fritz,radio;
+    int radioActor{};
+    float radioFrame{};
     std::unique_ptr<Cinema> staged;
     std::vector<HudTexture> titleLayers;
     std::unique_ptr<Cinema> monitor;
@@ -612,7 +624,22 @@ struct Viewport {
         }
         bool combat = page && page->inBattle;
         bool storySeat=page && (page->messageId==31 || (page->messageId>=47 && page->messageId<=54));
-        bool cockpit=storySeat || (page && !combat && page->messageId>=24 && page->messageId<=26);
+        bool call=page && !film && fieldRoom.area==4 && ((page->messageId>=58 && page->messageId<=67) || (page->messageId>=92 && page->messageId<=99));
+        if(call) {
+            int id=page->messageId;
+            int actor=id>=92?(id==93 || id==94 || id==96 || id==99?3:1):
+                      id==58?1:(id&1) && id!=67?3:12;
+            if(!radio || radioActor!=actor) {
+                radioActor=actor;
+                radio=std::make_unique<Cinema>(archive,mods,actor==1?9:actor==3?11:16,
+                    actor==1?18:actor==3?9:0,actor==1?5852:actor==3?6024:6803);
+                radioFrame=0;
+            }
+            radio->sample(radioFrame);
+            radioFrame=std::fmod(radioFrame+dt*30.f,float(radio->frames));
+            film=radio.get();
+        } else radio.reset();
+        bool cockpit=call || storySeat || (page && !combat && page->messageId>=24 && page->messageId<=26);
         bool split=cockpit && (page->messageId==26 || (page->messageId>=50 && page->messageId<=53));
         bool insetView=page && !film && !combat && page->stage.monitor>=0;
         if(insetView) {
@@ -650,7 +677,7 @@ struct Viewport {
                 if(!splitView) splitView=std::make_unique<Viewport>(r,font);
                 splitView->render(r,fieldRoom,player,pilot,dt,nullptr,nullptr,0,fritz.get(),true);
             }
-        } else if (cockpit) {
+        } else if (cockpit && !call) {
             if (!soldier) soldier=std::make_unique<Cinema>(archive,mods,8);
             if (!pilotSeat) pilotSeat=std::make_unique<Cinema>(archive,mods,10);
             if (split && !splitView) splitView=std::make_unique<Viewport>(r,font);
@@ -1192,10 +1219,19 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         return true;
     };
     auto playScene = [&](int i) {
-        Cinema scene(archive,mods,i);
+        Cinema scene(archive,mods,i>=8?i+5:i);
+        Bytes townText;
+        if(i>=8) townText=load_asset(archive,mods,25631).bytes;
         std::vector<Page> lines;
         for (auto cue:scene.cues) {
             if (cue.start>=cue.end || cue.end>scene.frames) throw std::runtime_error("Invalid scene timing");
+            if(i>=8) {
+                auto text=DungeonEvents::townMessage(townText,cue.id,pilot);
+                if(text.size()!=1 || cue.id!=(i==9?75:80)+int(lines.size()))
+                    throw std::runtime_error("Unexpected workshop subtitle");
+                lines.push_back(std::move(text.front()));
+                continue;
+            }
             lines.push_back(script.subtitle(cue.id,pilot));
             if (smoke && (cue.id!=(i==7?35:0)+verifiedCues++ || lines.back().lines.empty() ||
                 (lines.back().speaker!="Fritz:" && lines.back().speaker!=pilot+":")))
@@ -1302,8 +1338,65 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         view.rig.arm=player.distance;
         active=player.trigger(room);
         notice=nullptr;
-        script.story.stage=6;
+        if(script.story.stage<6) script.setStage(6);
         sound::music(45);
+    };
+    // scriptwa gate 3546 and scripttm entry waits. Keep controls locked
+    // during messages, but continue rendering and servicing window events.
+    auto storyTalk=[&](unsigned file,int first,int last) {
+        auto text=load_asset(archive,mods,file);
+        auto oldPos=player.pos;
+        auto oldFacing=player.facing;
+        bool staged=file==25631;
+        auto cell=room.worldCell;
+        if(staged) {
+            auto marker=[&](unsigned id) {
+                for(auto m:room.markers) if(m.id==id) return m;
+                throw std::runtime_error("Missing workshop marker");
+            };
+            auto hero=marker(first==68?4753:4756),friendPos=marker(first==68?4754:4757);
+            player.pos=hero.pos; player.facing=hero.yaw;
+            FieldObject guest{};
+            guest.id=3; guest.modelFile=19788; guest.idleFile=first==68?20906:20886;
+            guest.pos=friendPos.pos; guest.yaw=friendPos.yaw;
+            room.objects.push_back(guest);
+            room.worldCell=first;
+            view.staged.reset();
+        }
+        for(int id=first;id<=last && !quit;++id) {
+            auto pages=DungeonEvents::townMessage(text.bytes,id,pilot);
+            if(pages.empty()) throw std::runtime_error("Missing story dialogue");
+            for(auto& page:pages) {
+                if(id==87 && !view.inventory.items[932]) {
+                    view.inventory.items[932]=1;
+                    camp.refresh();
+                    sound::play(0x10b);
+                }
+                std::string name="story"+std::to_string(id)+".bmp";
+                if(staged) page.camera={1,first==68?4755:4758,12,85,0};
+                if(shots && &page==&pages.front() && (id==58 || id==59 || id==60 || id==68 || id==69 || id==87 || id==94)) view.capture=name.c_str();
+                bool advance=false;
+                do {
+                    view.render(r,room,player,pilot,frame,nullptr,&page);
+                    if(smoke) break;
+                    SDL_Event e;
+                    while(prefs::poll(&e)) {
+                        if(e.type==SDL_EVENT_QUIT) { quit=true; return; }
+                        if(e.type==SDL_EVENT_KEY_DOWN && !e.key.repeat &&
+                           (e.key.key==SDLK_RETURN || e.key.key==SDLK_SPACE || e.key.key==SDLK_X)) advance=true;
+                    }
+                    if(!advance) SDL_Delay(16);
+                } while(!advance);
+                sound::play(0x13c);
+            }
+        }
+        if(staged) {
+            player.pos=oldPos; player.facing=oldFacing;
+            room.objects.pop_back();
+            room.worldCell=cell;
+            view.staged.reset();
+        }
+        std::cout<<"Story dialogue "<<first<<" "<<last<<std::endl;
     };
     auto events = [&] {
         if(room.area==4 && room.worldCell!=cellAt(player.pos.x,player.pos.z)) {
@@ -1321,7 +1414,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         if (id == active) return false;
         active = id;
         if (!id) return false;
-        if(room.area==1 && id==3523 && script.story.stage==6) {
+        if(room.area==1 && id==3523 && script.story.stage>=6) {
             enterWorld();
             return true;
         }
@@ -1348,6 +1441,10 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             if (route.id != id) continue;
             if(route.destination.area==4) {
                 enterWorld(route.destination.marker);
+                if(id==3546 && script.story.stage==8) {
+                    storyTalk(25639,92,99);
+                    if(!quit) script.finishMarie(archive,mods);
+                }
                 return true;
             }
             if (!route.destination.area) {
@@ -1365,6 +1462,16 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             };
             sound::hover(false);
             sound::play(0x109);
+            bool yard=room.area==4 && id==3546 && script.story.stage==6;
+            bool workshop=room.area==5 && id==2938 && script.story.stage==7;
+            if(yard) {
+                sound::music(44);
+                storyTalk(25639,58,67);
+                if(quit) return false;
+                sound::music(0);
+                playScene(8);
+                if(quit) return false;
+            }
             fade(true);
             auto next = load_room(archive, mods, route.destination,script.story.stage>=4);
             if(room.area==4 && next.area==1) sound::music(22);
@@ -1377,6 +1484,23 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             view.rig.arm = player.distance;
             active = player.trigger(room);
             fade(false);
+            if(yard) {
+                storyTalk(25631,68,68);
+                if(quit) return false;
+                script.finishMarie(archive,mods);
+            } else if(workshop) {
+                storyTalk(25631,69,74);
+                if(quit) return false;
+                sound::music(0);
+                playScene(9);
+                if(quit) return false;
+                playScene(10);
+                if(quit) return false;
+                sound::music(48);
+                storyTalk(25631,83,91);
+                if(quit) return false;
+                script.finishMarie(archive,mods);
+            }
             notice = nullptr;
             until = 0;
             return true;
@@ -2011,11 +2135,26 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 while(prompt && !visit.trading) field_key(SDLK_RETURN);
             };
             if(room.area==5) {
+                if(script.story.stage!=7) throw std::runtime_error("Missing yard story");
+                crossGate(3546,4);
+                if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Yard save");
+                crossGate(3546,5);
                 crossGate(2938,17939);
+                if(script.story.stage!=8 || view.inventory.items[932]!=1) throw std::runtime_error("Missing introduction");
                 talk(12,"town-marie.bmp");
                 crossGate(2939,17941); crossGate(2939,17939);
                 crossGate(2940,17943); crossGate(2940,17939);
                 crossGate(2938,5);
+                crossGate(3546,4);
+                if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Workshop save");
+                crossGate(3546,5); crossGate(2938,17939);
+                if(script.story.stage!=10 || view.inventory.items[932]!=1) throw std::runtime_error("Workshop replay");
+                crossGate(2938,5); crossGate(3546,4);
+                std::cout<<"Workshop return "<<script.story.stage<<" "<<int(view.inventory.items[932])<<std::endl;
+                // Restore the existing stage-six encounter fixture.
+                script.setStage(6);
+                view.inventory.items[932]=0; camp.refresh();
+                continue;
             } else if(room.area==6) {
                 crossGate(3589,17671);
                 talk(183,"town-talk.bmp");

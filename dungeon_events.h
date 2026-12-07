@@ -53,7 +53,9 @@ public:
         std::array<unsigned,5> enemies{};
     } battle;
     Story story;
-    void restoreStory(Story s) { story=s; vars[6]=s.stage; }
+    void finishMarie(const std::filesystem::path& archive,const std::filesystem::path& mods);
+    void setStage(uint16_t stage) { story.stage=stage; vars[6]=stage; }
+    void restoreStory(Story s) { story=s; setStage(s.stage); }
     void victory(const std::string& pilot,FieldInventory& inventory);
     void returnToDungeon(const std::string& pilot);
     void leave(const std::string& pilot);

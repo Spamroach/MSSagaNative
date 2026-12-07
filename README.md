@@ -33,6 +33,12 @@ After the tutorial, Fritz joins in a Zaku I. Press **M** on the field to open ca
 
 F5 checkpoints preserve the equipment assignments, reserve choice, HP, EXP and upgrades. Previous A/B checkpoint files load with Fritz at full HP and salvage in the bag. Older builds cannot read the new C/D saves. Back up your save before switching versions.
 
+## Visiting Marie
+
+After the first dungeon, enter world gate 3546 to receive a radio call and see the yard arrival. Follow the path into Marie's workshop through gate 2938. Press Confirm to advance dialogue. The G System demonstration runs two more scenes with timed subtitles and ADX sound. Finish the conversation to receive Marie's Introduction. You can save on the world map after either visit. Older builds do not recognize these later story stages.
+
+On returning to the world map, Fritz asks to visit the orphanage before Angelia. The orphanage sequence and subsequent story are unfinished. The radio and workshop use simplified staging, and the cinematic effects and audio mix have not been matched to a console recording.
+
 ## Towns and shopping
 
 Use world gates 3537 and 3546 to explore the two town areas. Walk into exits to change rooms. Face a resident or counter and press Confirm to talk. Advance through the merchant's greeting to trade. Use Up/Down to browse, Left/Right to switch between buying and selling, and Confirm twice to trade one item. Cancel backs out. Return to the world map to save.
