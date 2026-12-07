@@ -1,6 +1,6 @@
 # MS Saga Native
 
-Experimental, unofficial Windows x64 port of *MS Saga: A New Dawn*. The automated story replay reaches stage 87 in Eisengrad. Continuous play from a new save remains unverified, and the ending is unavailable. This is a source release.
+Experimental, unofficial Windows x64 port of *MS Saga: A New Dawn*. The automated story replay reaches stage 100 in the Black Market. Continuous play from a new save remains unverified, and the ending is unavailable. This is a source release.
 
 **Bring your own unmodified US PlayStation 2 ISO (SLUS-21270).** No disc image, game executable, asset archive, artwork, audio, saves or prebuilt game is supplied. Please keep disc content out of commits, issues and pull requests.
 
@@ -43,13 +43,15 @@ On returning to the world map, Fritz asks to visit the orphanage before Angelia.
 
 The replay now covers Fort Verde, the first Eisengrad visit, Port Marley, the Pirate Base, G System 02, the mining base and the return to Eisengrad. It exercises third-pilot combat, party changes, treasure, mission rewards and checkpoint recovery. Tests use scripted positioning, extra supplies and selected battle conditions. Normal travel, combat balance and optional events still need testing.
 
-After the siege, Hal's rescue plays three animated scenes. Rezner leaves the party and the story resumes in the sleeping quarters. Leave the room to speak with Gavenger. **Stage 87 is the current stopping point.** The town exit shows the original unfinished-business message. The next guard encounter is pending.
+After the siege, Hal's rescue plays three animated scenes. Rezner leaves the party and the story resumes in the sleeping quarters. Leave the room to speak with Gavenger. Speak to the guards and meet Rezner before entering the palace. After the palace award, follow Akter and the messenger back to Hal. Choose either Gelgoog or Gyan data, then return to the world map and save.
+
+Visit Marie's workshop for the Black Ticket. Return through the yard and enter the Black Market at gate 3539. You can leave the checkpoint or show the ticket to proceed. **The replay stops at stage 100 when the group splits.** The party split still needs to carry over to combat and exploration. The automated route moves the player to event triggers, so it cannot verify uninterrupted travel between them.
 
 ## Towns and shopping
 
 Use world gates 3537 and 3546 to explore the two town areas. Walk into exits to change rooms. Face a resident or counter and press Confirm to talk. Advance through the merchant's greeting to trade. Use Up/Down to browse, Left/Right to switch between buying and selling, and Confirm twice to trade one item. Cancel backs out. Return to the world map to save.
 
-The replay checks 111 town maps and 216 transfers. Some residents still use default conversations. Rest and garage services, equipment customization, combat techniques and enemy tactics remain incomplete. Camera staging, lighting, effects and audio timing can differ from the PS2 version.
+The replay checks 123 town maps and 232 transfers. Some residents still use default conversations. Rest and garage services, equipment customization, combat techniques and enemy tactics remain incomplete. Camera staging, lighting, effects and audio timing can differ from the PS2 version.
 
 ## Development
 

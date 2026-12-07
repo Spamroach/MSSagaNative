@@ -516,6 +516,24 @@ Cinema::Cinema(const std::filesystem::path& archive,const std::filesystem::path&
     pose.resize(room.rig.size());
     auto raw=load_asset(archive,mods,marker?19788:19786);
     load_actor(*this,actor,member0(raw.bytes));
+    if(!marker && blackMarket(room.area) && room.worldCell>=1082 && room.worldCell<=1096) {
+        int line=room.worldCell;
+        unsigned clip=line<1084?20718:line<1086?20735:line<1088?20757:line<1095?20718:20752;
+        room.clips[0]=animation(member0(load_asset(archive,mods,clip).bytes),true);
+    }
+    if(!marker && room.worldCell>=1017 && room.worldCell<=1073) {
+        int line=room.worldCell;
+        unsigned clip=line<1019?20718:line<1035?20735:line<1046?20752:line<1048?20744:
+                      line<1050?20735:line<1052?20734:line<1056?20744:line==1056?20718:
+                      line<1072?20743:line==1072?20734:20738;
+        room.clips[0]=animation(member0(load_asset(archive,mods,clip).bytes),true);
+    }
+    if(!marker && room.worldCell>=945 && room.worldCell<=1000 && room.area!=18855) {
+        const int line=room.worldCell;
+        unsigned clip=line<=948?20718:line<=950?20748:line<=955?20752:line<=961?20719:
+                      line<=970?20748:line<=980?20718:line<=982 || (line>=985 && line<=986) || line>=992?20735:20752;
+        room.clips[0]=animation(member0(load_asset(archive,mods,clip).bytes),true);
+    }
     if(!marker && room.area==17611 && room.worldCell>=941 && room.worldCell<=944)
         room.clips[0]=animation(member0(load_asset(archive,mods,room.worldCell<943?20748:20752).bytes),true);
     if(!marker && (room.area==18855 || (room.area==17613 && room.worldCell>=927 && room.worldCell<=930))) {
@@ -585,7 +603,7 @@ void Cinema::townPilot(Point position,float angle,int motion,float phase,float d
         data->motion=motion;
     }
     matrices.resize(pose.size());
-    bool scripted=(room.area==17611 && room.worldCell>=941 && room.worldCell<=944) || room.area==18855 || (room.area==17613 && room.worldCell>=927 && room.worldCell<=930) || (room.area==17673 && room.worldCell>=701 && room.worldCell<=709) || (room.area==17701 && room.worldCell>=679 && room.worldCell<=699) || (room.area==17671 && room.worldCell>=671 && room.worldCell<=678) || (room.area==17607 && ((room.worldCell>=361 && room.worldCell<=372) ||
+    bool scripted=(room.worldCell>=945 && room.worldCell<=1096) || (room.area==17611 && room.worldCell>=941 && room.worldCell<=944) || room.area==18855 || (room.area==17613 && room.worldCell>=927 && room.worldCell<=930) || (room.area==17673 && room.worldCell>=701 && room.worldCell<=709) || (room.area==17701 && room.worldCell>=679 && room.worldCell<=699) || (room.area==17671 && room.worldCell>=671 && room.worldCell<=678) || (room.area==17607 && ((room.worldCell>=361 && room.worldCell<=372) ||
                                      (room.worldCell>=523 && room.worldCell<=544))) ||
                   (room.area==17535 && room.worldCell>=428 && room.worldCell<=444);
     actor.sample(scripted?std::min(data->elapsed,actor.clip.duration):std::fmod(phase,1.f)*actor.clip.duration,matrices);

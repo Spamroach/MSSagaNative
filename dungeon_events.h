@@ -99,6 +99,10 @@ public:
     static void tremmieCue(const Bytes& script,Page& page);
     void startSiegeWave(const Bytes& script,const Bytes& cutaway);
     void departRezner(const Bytes& script);
+    void marketStage(const Bytes& script);
+    void ticketStage(const Bytes& script,FieldInventory& inventory);
+    static void ticketCue(const Bytes& script,Page& page);
+    void palaceStage(const Bytes& script,FieldInventory& inventory,int choice);
     void finishCorridor(const Bytes& script);
     void wakeEisengrad(const Bytes& script);
     void siegeVictory(const Bytes& script,unsigned id);

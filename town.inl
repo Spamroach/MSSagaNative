@@ -9,7 +9,7 @@ struct TownVisit {
     void open(const std::filesystem::path& archive,const std::filesystem::path& mods,
               const FieldObject& npc,unsigned area,Camp& camp,Page& prompt,unsigned storyMessage=0) {
         *this={};
-        unsigned file=storyMessage?25631:portMarley(area)?25653:eisengrad(area)?25659:angelia(area)?(npc.shop==0?25579:25647):npc.shop!=0xffff?25595:(area==5 || area>=17939)?25725:25671;
+        unsigned file=storyMessage?25631:blackMarket(area)?25683:portMarley(area)?25653:eisengrad(area)?25659:angelia(area)?(npc.shop==0?25579:25647):npc.shop!=0xffff?25595:(area==5 || area>=17939)?25725:25671;
         lines=DungeonEvents::townMessage(load_asset(archive,mods,file).bytes,storyMessage?storyMessage:npc.message,camp.pilot);
         prompt=lines.front();
         lines.pop_front();

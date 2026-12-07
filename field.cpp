@@ -343,7 +343,26 @@ struct FieldCamera {
         if(page && isTown(room.area) && page->camera.mode==1) {
             for(auto m:room.markers) if(m.id==unsigned(page->camera.marker)) {
                 Point target=player.pos;
-                if(room.area==17613) {
+                if(blackMarket(room.area)) {
+                    target.y+=1.f;
+                    if(room.area==17773) {m.pos={-16.5f,1.6f,50.5f}; target.x-=.65f;}
+                    else {m.pos={-29.f,2.4f,40.5f}; target.z+=1.2f; target.x+=.8f;}
+                } else if(room.area==5 && page->messageId>=1056 && page->messageId<=1073) {
+                    target={5.1f,1.08f,19.5f};
+                } else if(room.area==17939 && page->messageId>=1017 && page->messageId<=1055) {
+                    target={-3.6f,1.03f,3.4f};
+                    if(page->messageId<1048) { m.pos.x=-1.65f; m.pos.z=6.6f; }
+                } else if(room.area==17635 || room.area==17653 || room.area==17581 || room.area==17589) {
+                    if(room.area==17635 && page->messageId<=955) {
+                        target=room.objects.back().pos;
+                        m.pos.x=player.pos.x-1.2f;
+                        m.pos.z=player.pos.z+2.2f;
+                    } else if(room.area==17653) {
+                        target.z+=2.5f;
+                        target.y+=.65f;
+                    } else if(room.area==17581) target.z-=2.f;
+                    target.y+=1.f;
+                } else if(room.area==17613) {
                     // Keep the camera inside the quarters, clear of the near partition.
                     m.pos.x=target.x;
                     m.pos.z=target.z+1.9f;
@@ -410,7 +429,7 @@ struct FieldCamera {
                 else target.y+=.9f;
                 float dx=target.x-m.pos.x,dz=target.z-m.pos.z;
                 return {m.pos,std::atan2(dx,-dz),std::atan2(target.y-m.pos.y,std::hypot(dx,dz)),
-                        room.area==18855?float(page->camera.angle):room.area==17613?420.f:room.area==17611?(page->camera.angle==12?360.f:465.f):room.area==17673?383.f:room.area==17701?(page->camera.marker==48?310.f:572.f):room.area==17671?(page->camera.marker==4758?287.f:840.f):room.area==6?610.f:room.area==17535?(page->camera.angle==228?620.f:355.f):room.area==17531?600.f:room.area==17607?345.f:room.area==17569?480.f:room.area==17505?330.f:room.area==17515?320.f:room.area==17939?440.f:room.area==17941?365.f:700.f,.1f};
+                        blackMarket(room.area)?365.f:room.area==17635 || room.area==17653 || room.area==17581 || room.area==17589?405.f:room.area==18855?float(page->camera.angle):room.area==17613?420.f:room.area==17611?(page->camera.angle==12?360.f:465.f):room.area==17673?383.f:room.area==17701?(page->camera.marker==48?310.f:572.f):room.area==17671?(page->camera.marker==4758?287.f:840.f):room.area==6?610.f:room.area==17535?(page->camera.angle==228?620.f:355.f):room.area==17531?600.f:room.area==17607?345.f:room.area==17569?480.f:room.area==17505?330.f:room.area==17515?320.f:room.area==17939?440.f:room.area==17941?365.f:700.f,.1f};
             }
         }
         if (page && page->camera.mode == 1 && (page->camera.angle == 20 || page->camera.angle==284)) {
@@ -708,7 +727,7 @@ struct Viewport {
         }
         bool combat = page && page->inBattle;
         bool storySeat=page && (page->messageId==31 || (page->messageId>=47 && page->messageId<=54));
-        bool scriptedCall=page && ((page->messageId>=832 && page->messageId<=905 && page->messageId!=855 && page->messageId!=876) || (page->messageId>=827 && page->messageId<=831) || (page->messageId>=710 && page->messageId<=724) || (page->messageId>=780 && page->messageId<=793) || (page->messageId>=798 && page->messageId<=810) || (page->messageId>=726 && page->messageId<=778 && page->messageId!=755) || (page->messageId>=634 && page->messageId<=660) || (fieldRoom.area==4 && ((page->messageId>=295 && page->messageId<=320) ||
+        bool scriptedCall=page && ((page->messageId>=1074 && page->messageId<=1081) || (page->messageId>=1002 && page->messageId<=1016) || (page->messageId>=832 && page->messageId<=905 && page->messageId!=855 && page->messageId!=876) || (page->messageId>=827 && page->messageId<=831) || (page->messageId>=710 && page->messageId<=724) || (page->messageId>=780 && page->messageId<=793) || (page->messageId>=798 && page->messageId<=810) || (page->messageId>=726 && page->messageId<=778 && page->messageId!=755) || (page->messageId>=634 && page->messageId<=660) || (fieldRoom.area==4 && ((page->messageId>=295 && page->messageId<=320) ||
             (page->messageId>=446 && page->messageId<=453) || page->messageId==323 || page->messageId==324 || (page->messageId>=395 && page->messageId<=412 && page->messageId!=409))) ||
             (fieldRoom.area==18197 && page->messageId>=325 && page->messageId<=333) ||
             (dn10(fieldRoom.area) && ((page->messageId>=599 && page->messageId<=602) ||
@@ -1478,7 +1497,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     WorldEncounters encounters;
     auto enterWorld=[&](unsigned gate=3523) {
         encounters={};
-        auto next=load_overworld(archive,mods,(gate==3512 || gate==3513)?29:gate==3501?43:gate==3529?16:gate==3503?31:gate==3535?30:gate==3536?16:gate==3537?28:(gate==3534 || gate==3500 || gate==3510 || gate==3511)?15:14,gate);
+        auto next=load_overworld(archive,mods,(gate==3512 || gate==3513)?29:gate==3501?43:gate==3529?16:gate==3503?31:gate==3535?30:gate==3536?16:gate==3539?0:gate==3537?28:(gate==3534 || gate==3500 || gate==3510 || gate==3511)?15:14,gate);
         Player landing(next);
         room=std::move(next);
         player=std::move(landing);
@@ -1524,7 +1543,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         bool sideTalk=file==25595 && first==700;
         bool elder=file==25595 && first==679;
         bool olivia=file==25595 && first==666;
-        bool staged=portEntry || office || townEntry || (file==25631 && !aftermath) || natalie || ox;
+        bool staged=portEntry || office || townEntry || (file==25631 && first<1017 && !aftermath) || natalie || ox;
         auto cell=room.worldCell;
         if(olivia) {
             auto position=[&](unsigned id) {
@@ -1590,6 +1609,52 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             view.staged.reset();
         }
         for(int id=first;id<=last && !quit;++id) {
+            if(id>=1082 && id<=1096) {
+                for(auto& obj:room.objects) {
+                    if(obj.id==219 && id>=1083) obj.idleFile=id<1087?20453:20452;
+                    if(obj.id==4 && id>=1089) obj.idleFile=id<1091?20996:20987;
+                    if(obj.id==5 && id==1093) obj.idleFile=21071;
+                    if(obj.id==3 && id==1094) obj.idleFile=20900;
+                }
+                room.worldCell=id;
+                view.staged.reset();
+            }
+            if(id>=1017 && id<=1073) {
+                // Scripttm member 1 releases the four companions before the private exchange.
+                if(id==1048) room.objects.resize(oldCount-4);
+                if(id==1043) sound::music(70);
+                if(id==1044) sound::music(0);
+                struct Pose { unsigned line,actor,file; };
+                constexpr Pose poses[]={
+                    {1017,12,21659},{1022,12,21667},{1023,3,20932},{1025,5,21086},
+                    {1026,12,21672},{1028,5,21071},{1030,5,21088},{1031,4,21016},
+                    {1032,12,21676},{1033,12,21667},{1040,12,21674},{1045,12,21659},
+                    {1049,12,21676},{1051,12,21662},{1055,12,21659},{1056,3,20903},
+                    {1058,3,20910},{1058,4,20984},{1059,3,20902},{1063,5,21100},
+                    {1064,4,20990},{1066,3,20914},{1066,4,20995},{1068,4,20987},{1071,5,21095}};
+                for(auto [line,actor,clip]:poses) if(line==unsigned(id))
+                    for(auto& obj:room.objects) if(obj.id==actor) obj.idleFile=clip;
+                room.worldCell=id;
+                view.staged.reset();
+            }
+            if(id>=945 && id<=1000) {
+                for(auto& obj:room.objects) {
+                    if((id==948 || id==972) && (obj.id==8 || obj.id==26)) {
+                        for(auto m:room.markers) if(m.id==unsigned(id==948?4755:4759)) {
+                            obj.pos=m.pos; obj.yaw=m.yaw;
+                        }
+                    }
+                    if(obj.id==8) obj.idleFile=id==947?21307:id<950 || id==955?21345:21323;
+                    if(obj.id==24) obj.idleFile=id<958?22571:id<968?22583:22600;
+                    if(obj.id==26 && id==972) obj.idleFile=22751;
+                    if(obj.id==9 && id==989) obj.idleFile=21407;
+                }
+                if(id==966 || id==998 || id==999) sound::music(70);
+                if(id==968 || id==1000) sound::music(0);
+                if(id==973) sound::music(55);
+                room.worldCell=id;
+                view.staged.reset();
+            }
             if(id>=931 && id<=944) {
                 if(id==940) room.objects.back().idleFile=21090;
                 if(id==942) room.objects.back().idleFile=21078;
@@ -1722,6 +1787,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             auto pages=DungeonEvents::townMessage(text.bytes,id,pilot,keyName);
             if(pages.empty()) throw std::runtime_error("Missing story dialogue");
             for(auto& page:pages) {
+                if((id>=1002 && id<=1016) || (id>=1074 && id<=1081)) DungeonEvents::ticketCue(worldScript,page);
                 if(id>=832 && id<=905) DungeonEvents::siegeCue(systemScript,page);
                 else if((id>=827 && id<=831) || (id>=780 && id<=793) || (id>=798 && id<=810) || (id>=710 && id<=724) || (id>=726 && id<=778 && id!=755)) DungeonEvents::miningCue(id<=724 || id>=827?worldScript:systemScript,page);
                 else if(id>=634 && id<=660) DungeonEvents::departureCue(id<=638?systemScript:worldScript,page);
@@ -1767,7 +1833,13 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     for(auto& mark:room.markers) if(mark.id==4754) player.pos=mark.pos;
                     player.facing=std::atan2(room.objects.back().pos.x-player.pos.x,room.objects.back().pos.z-player.pos.z);
                 }
+                if(id>=1082 && id<=1096) page.camera={1,id<=1087?4755:4770,0,0,0};
+                if(id>=1017 && id<=1073) page.camera={1,id>=1056?4762:id>=1048?4758:4769,57,85,120};
                 if(id>=907 && id<=925) page.camera={1,id<=910 || id>=921?4784:id<=912?4786:4787,id<=910 || id>=921?468:460,100,100};
+                if(id>=945 && id<=1000) {
+                    int marker=id<=946?4755:id<=955?4756:id<=970?4761:id<=978?4760:id==979?4754:4756;
+                    page.camera={1,marker,id>=993 && id<=994?1:29,100,0};
+                }
                 if(id>=931 && id<=944) page.camera={1,4756,id<940?12:29,70,50};
                 if(id>=927 && id<=930) page.camera={1,4755,0,0,0};
                 if(staged) page.camera={1,bedroom?4757:ox?4758:natalie?(id>=112?4758:id==107 || id==108?4757:4756):first==68?4755:4758,12,85,0};
@@ -1791,11 +1863,11 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     page.camera.marker=id<208?4757:id<212?4758:id<=214?4756:id<222?4757:id==222?4759:4758;
                     page.camera.offset=id==213?1:3;
                 }
-                if(shots && &page==&pages.front() && (id==58 || id==59 || id==60 || id==68 || id==69 || id==87 || id==94 || id==101 || id==104 || id==107 || id==112 || id==119 || id==129 || id==142 || id==155 || id==176 || id==182 || id==194 || id==201 || id==204 || id==208 || id==212 || id==213 || id==217 || id==219 || id==222 || id==227 || id==229 || id==238 || id==228 || id==240 || id==244 || id==245 || id==249 || id==256 || id==259 || id==262 || id==273 || id==279 || id==280 || id==281 || id==285 || id==294 || id==295 || id==299 || id==300 || id==301 || id==307 || id==318 || id==321 || id==322 || id==324 || id==325 || id==326 || id==330 || id==333 || id==334 || id==335 || id==336 || id==337 || id==339 || id==340 || id==349 || id==351 || id==352 || id==353 || id==356 || id==359 || id==367 || id==374 || id==376 || id==395 || id==398 || id==402 || id==404 || id==405 || id==407 || id==408 || id==409 || id==410 || id==411 || id==413 || id==415 || id==419 || id==421 || id==424 || id==425 || id==426 || id==427 || id==428 || id==433 || id==439 || id==440 || id==444 || id==445 || id==446 || id==448 || id==453 || id==454 || id==455 || id==456 || id==463 || id==465 || id==468 || id==478 || id==479 || id==485 || id==486 || id==496 || id==501 || id==515 || id==518 || id==523 || id==530 || id==535 || id==536 || id==537 || id==544 || id==545 || id==552 || id==553 || id==556 || id==557 || id==561 || id==573 || id==576 || id==587 || id==596 || id==4751 || id==4752 || id==4753 || id==4756 || id==598 || id==599 || id==602 || id==603 || id==607 || id==609 || id==626 || id==631 || id==633 || id==4749 || id==634 || id==635 || id==638 || id==639 || id==640 || id==647 || id==651 || id==656 || id==657 || id==660 || id==661 || id==664 || id==665 || id==666 || id==670 || id==673 || id==678 || id==679 || id==685 || id==697 || id==699 || id==700 || id==704 || id==709 || id==710 || id==715 || id==720 || id==724 || id==725 || id==726 || id==729 || id==731 || id==733 || id==734 || id==736 || id==737 || id==738 || id==739 || id==744 || id==749 || id==755 || id==756 || id==759 || id==765 || id==772 || id==778 || id==779 || id==780 || id==783 || id==784 || id==787 || id==793 || id==794 || id==798 || id==799 || id==804 || id==805 || id==806 || id==809 || id==810 || (id>=827 && id<=834) || id==841 || id==842 || id==853 || id==855 || id==856 || id==857 || id==858 || id==861 || id==862 || id==870 || id==875 || id==876 || id==877 || id==879 || id==883 || id==888 || id==890 || id==891 || id==895 || (id>=896 && id<=944) || id==1001)) view.capture=name.c_str();
+                if(shots && &page==&pages.front() && (id==58 || id==59 || id==60 || id==68 || id==69 || id==87 || id==94 || id==101 || id==104 || id==107 || id==112 || id==119 || id==129 || id==142 || id==155 || id==176 || id==182 || id==194 || id==201 || id==204 || id==208 || id==212 || id==213 || id==217 || id==219 || id==222 || id==227 || id==229 || id==238 || id==228 || id==240 || id==244 || id==245 || id==249 || id==256 || id==259 || id==262 || id==273 || id==279 || id==280 || id==281 || id==285 || id==294 || id==295 || id==299 || id==300 || id==301 || id==307 || id==318 || id==321 || id==322 || id==324 || id==325 || id==326 || id==330 || id==333 || id==334 || id==335 || id==336 || id==337 || id==339 || id==340 || id==349 || id==351 || id==352 || id==353 || id==356 || id==359 || id==367 || id==374 || id==376 || id==395 || id==398 || id==402 || id==404 || id==405 || id==407 || id==408 || id==409 || id==410 || id==411 || id==413 || id==415 || id==419 || id==421 || id==424 || id==425 || id==426 || id==427 || id==428 || id==433 || id==439 || id==440 || id==444 || id==445 || id==446 || id==448 || id==453 || id==454 || id==455 || id==456 || id==463 || id==465 || id==468 || id==478 || id==479 || id==485 || id==486 || id==496 || id==501 || id==515 || id==518 || id==523 || id==530 || id==535 || id==536 || id==537 || id==544 || id==545 || id==552 || id==553 || id==556 || id==557 || id==561 || id==573 || id==576 || id==587 || id==596 || id==4751 || id==4752 || id==4753 || id==4756 || id==598 || id==599 || id==602 || id==603 || id==607 || id==609 || id==626 || id==631 || id==633 || id==4749 || id==634 || id==635 || id==638 || id==639 || id==640 || id==647 || id==651 || id==656 || id==657 || id==660 || id==661 || id==664 || id==665 || id==666 || id==670 || id==673 || id==678 || id==679 || id==685 || id==697 || id==699 || id==700 || id==704 || id==709 || id==710 || id==715 || id==720 || id==724 || id==725 || id==726 || id==729 || id==731 || id==733 || id==734 || id==736 || id==737 || id==738 || id==739 || id==744 || id==749 || id==755 || id==756 || id==759 || id==765 || id==772 || id==778 || id==779 || id==780 || id==783 || id==784 || id==787 || id==793 || id==794 || id==798 || id==799 || id==804 || id==805 || id==806 || id==809 || id==810 || (id>=827 && id<=834) || id==841 || id==842 || id==853 || id==855 || id==856 || id==857 || id==858 || id==861 || id==862 || id==870 || id==875 || id==876 || id==877 || id==879 || id==883 || id==888 || id==890 || id==891 || id==895 || (id>=896 && id<=1000) || id==1001 || (id>=1002 && id<=1096))) view.capture=name.c_str();
                 if(!page.choices.empty() && smoke) {
                     if(page.choices.size()!=2) throw std::runtime_error("Ox choices");
                     if(requestedChoice) page.moveChoice(1);
-                    if(shots) view.capture=id==851?(requestedChoice?"rezner-refuse.bmp":"rezner-accept.bmp"):id==852?"rezner-reconsider.bmp":id==630?(requestedChoice?"tremmie-objection.bmp":"tremmie-accept.bmp"):id==406?(requestedChoice?"marley-radio.bmp":"marley-charge.bmp"):
+                    if(shots) view.capture=id==1082?(requestedChoice?"market-leave.bmp":"market-ticket.bmp"):id==997?(requestedChoice?"palace-gyan.bmp":"palace-gelgoog.bmp"):id==851?(requestedChoice?"rezner-refuse.bmp":"rezner-accept.bmp"):id==852?"rezner-reconsider.bmp":id==630?(requestedChoice?"tremmie-objection.bmp":"tremmie-accept.bmp"):id==406?(requestedChoice?"marley-radio.bmp":"marley-charge.bmp"):
                         id==420?(requestedChoice?"constable-no.bmp":"constable-yes.bmp"):id==323?(requestedChoice?"eisengrad-no.bmp":"eisengrad-yes.bmp"):id==268?"hal-choice.bmp":requestedChoice?"ox-refuse.bmp":"ox-accept.bmp";
                 }
                 bool advance=false;
@@ -1973,6 +2045,159 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         active=player.trigger(room);
         std::cout<<"Hal rescue "<<script.story.stage<<" "<<room.area<<" "<<script.story.thirdId()<<" "<<script.story.siegeWins<<std::endl;
     };
+    auto palaceEvent=[&] {
+        const auto stage=script.story.stage;
+        auto original=room.objects;
+        auto mark=[&](unsigned id) {
+            for(auto m:room.markers) if(m.id==id) return m;
+            throw std::runtime_error("Missing palace marker "+std::to_string(id));
+        };
+        auto place=[&](unsigned id,unsigned marker,unsigned model,unsigned idle) {
+            auto m=mark(marker);
+            FieldObject obj{};
+            obj.id=id; obj.pos=m.pos; obj.yaw=m.yaw; obj.modelFile=model; obj.idleFile=idle;
+            room.objects.push_back(obj);
+        };
+        auto hero=[&](unsigned id) {
+            auto m=mark(id);
+            player.pos=m.pos; player.facing=m.yaw; player.motion=0;
+        };
+        room.objects.clear();
+        if(stage==87) {
+            hero(4754);
+            place(120,4756,19902,20437);
+            place(224,4757,20006,20437);
+            storyTalk(25588,945,946);
+        } else if(stage==88) {
+            hero(4753);
+            place(8,4754,19793,21307);
+            storyTalk(25591,947,955);
+        } else if(stage==89) {
+            hero(4756);
+            place(24,4753,19808,22571);
+            place(25,4754,19809,22651);
+            place(28,4757,19811,20562);
+            place(29,4758,19812,20437);
+            place(32,4759,19815,20562);
+            place(33,4760,19816,20562);
+            storyTalk(25591,956,970);
+        } else if(stage==90) {
+            hero(4757);
+            place(26,4758,19810,22734);
+            storyTalk(25591,971,978);
+            sound::music(0);
+        } else if(stage==91) {
+            hero(4753);
+            room.objects=original;
+            storyTalk(25588,979,979);
+        } else if(stage==92) {
+            hero(4755);
+            place(9,4753,19794,21399);
+            answer=-1;
+            storyTalk(25588,980,997);
+            if(!quit) storyTalk(25588,answer?999:998,answer?999:998);
+            if(!quit) storyTalk(25588,1000,1000);
+        }
+        room.objects=std::move(original);
+        room.worldCell=-1;
+        room.contact={};
+        view.staged.reset();
+        if(quit) return;
+        script.palaceStage(load_asset(archive,mods,17164).bytes,view.inventory,answer);
+        camp.refresh();
+        active=player.trigger(room);
+        std::cout<<"Palace stage "<<script.story.stage<<" "<<room.area<<" "<<script.story.credits<<" "
+                 <<int(view.inventory.items[891])<<" "<<int(view.inventory.items[904])<<" "<<int(view.inventory.items[906])<<std::endl;
+    };
+    auto blackTicket=[&] {
+        const bool yard=room.area==5;
+        auto original=room.objects;
+        auto before=player;
+        auto mark=[&](unsigned id) {
+            for(auto m:room.markers) if(m.id==id) return m;
+            throw std::runtime_error("Missing ticket marker "+std::to_string(id));
+        };
+        auto hero=mark(yard?4757:4765);
+        player.pos=hero.pos;
+        player.facing=hero.yaw;
+        player.motion=0;
+        if(yard) {
+            sound::music(44);
+            room.objects.clear();
+        }
+        constexpr unsigned workshop[]={4757,4771,4767,4766};
+        for(unsigned i=2;i<=5;++i) {
+            auto m=mark(yard?i:workshop[i-2]);
+            FieldObject obj{};
+            obj.id=i; obj.pos=m.pos; obj.yaw=m.yaw;
+            obj.modelFile=19785+i; obj.idleFile=20802+84*(i-2);
+            room.objects.push_back(obj);
+        }
+        if(yard) storyTalk(25631,1056,1073);
+        else storyTalk(25631,1017,1055);
+        room.objects=std::move(original);
+        room.worldCell=-1;
+        view.staged.reset();
+        player=std::move(before);
+        if(quit) return;
+        script.ticketStage(load_asset(archive,mods,17174).bytes,view.inventory);
+        camp.refresh();
+        if(yard) enterWorld(3546);
+        else active=player.trigger(room);
+        std::cout<<"Black ticket "<<script.story.stage<<" "<<room.area<<" "<<int(view.inventory.items[935])<<std::endl;
+    };
+    auto marketAdmission=[&] {
+        auto marker=[&](unsigned id) {
+            for(auto m:room.markers) if(m.id==id) return m;
+            throw std::runtime_error("Missing Black Market marker");
+        };
+        auto hero=[&](unsigned id) {
+            auto m=marker(id);
+            player.pos=m.pos; player.facing=m.yaw; player.motion=0;
+        };
+        auto guest=[&](unsigned actor,unsigned id,unsigned model,unsigned motion) {
+            auto m=marker(id);
+            FieldObject obj{};
+            obj.id=actor; obj.pos=m.pos; obj.yaw=m.yaw;
+            obj.modelFile=model; obj.idleFile=motion;
+            room.objects.push_back(obj);
+        };
+        hero(4754);
+        guest(219,4753,20001,20455);
+        answer=-1;
+        storyTalk(25603,1082,1082);
+        if(quit) return;
+        if(answer==1) {
+            room.objects.pop_back();
+            hero(4755);
+            room.worldCell=-1;
+            view.staged.reset();
+            active=player.trigger(room);
+            return;
+        }
+        storyTalk(25603,1083,1087);
+        if(quit) return;
+        auto tf=load_asset(archive,mods,17167);
+        script.marketStage(tf.bytes);
+        room=load_room(archive,mods,{17775,2889},true,0,0,99);
+        player=Player(room);
+        auto residents=std::move(room.objects);
+        room.objects.clear();
+        hero(4758);
+        guest(2,4761,19787,20802);
+        guest(3,4759,19788,20886);
+        guest(4,4760,19789,20970);
+        guest(5,4762,19790,21054);
+        storyTalk(25603,1088,1096);
+        if(quit) return;
+        room.objects=std::move(residents);
+        hero(4773);
+        script.marketStage(tf.bytes);
+        room.worldCell=-1;
+        view.staged.reset();
+        active=player.trigger(room);
+        std::cout<<"Market admitted "<<script.story.stage<<" "<<room.area<<" "<<int(view.inventory.items[935])<<std::endl;
+    };
     auto events = [&] {
         if(script.story.stage==84) {
             halRescue();
@@ -1993,6 +2218,19 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         if (id == active) return false;
         active = id;
         if (!id) return false;
+        if(room.area==17773 && id==1938 && script.story.stage==98) {
+            marketAdmission();
+            return true;
+        }
+        if(room.area==5 && id==1973 && script.story.stage==96) {
+            blackTicket();
+            return true;
+        }
+        if((room.area==17581 && id==1923 && script.story.stage==87) ||
+           (room.area==17635 && id==1926 && script.story.stage==90)) {
+            palaceEvent();
+            return true;
+        }
         if(room.area==17673 && id==1929 && !script.story.samniaSeen && script.story.stage>=65 && script.story.stage<=84) {
             auto cell=room.worldCell;
             for(auto m:room.markers) if(m.id==4755) player.pos=m.pos;
@@ -2415,6 +2653,15 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         }
         for (auto route : room.routes) {
             if (route.id != id) continue;
+            if(room.area==4 && id==3539) {
+                if(script.story.stage<97) return false;
+                if(script.story.stage==97) {
+                    storyTalk(25640,1074,1081);
+                    if(quit) return true;
+                    script.marketStage(worldScript);
+                }
+            }
+            if(room.area==17773 && id==2889 && script.story.stage==98) return false;
             if(room.area==4 && id==3536 && script.story.stage>=35)
                 route.destination=script.story.stage>=80 && script.story.stage<=83?Arrival{18197,3518}:Arrival{17569,3536};
             if(room.area==18205 && id==3078 && script.story.stage<35) return false;
@@ -2424,6 +2671,11 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             }
             if(route.destination.area==4) {
                 enterWorld(room.area==18197 && id==3518?3536:route.destination.marker);
+                if(script.story.stage==94) {
+                    storyTalk(25640,1002,1016);
+                    if(!quit) script.ticketStage(worldScript,view.inventory);
+                    return true;
+                }
                 if(script.story.stage==67) {
                     storyTalk(25639,710,724);
                     if(quit) return true;
@@ -2538,6 +2790,17 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             }
             fade(false);
             animateDoor(false);
+            if(room.area==17939 && script.story.stage==95) {
+                blackTicket();
+                return true;
+            }
+            if((room.area==17635 && script.story.stage==88) ||
+               (room.area==17653 && script.story.stage==89) ||
+               (room.area==17589 && script.story.stage==91) ||
+               (room.area==17607 && script.story.stage==92)) {
+                palaceEvent();
+                return true;
+            }
             if(room.area==17611 && id==2841 && script.story.stage==86) {
                 auto marker=[&](unsigned n) {
                     for(auto m:room.markers) if(m.id==n) return m;
@@ -3420,6 +3683,8 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             ++rooms;
             for(auto route:test.routes) {
                 if(route.destination.area==4 || (area==17569 && route.id==3518)) continue;
+                // TN06A13-A16 are script-only lift cabins with no HIT floors.
+                if(blackMarket(area) && route.id>=2894 && route.id<=2897) continue;
                 Player arrival(load_room(archive,mods,route.destination,true));
                 ++transfers;
             }
@@ -3440,10 +3705,10 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             }
         }
 
-        if(rooms!=111 || residents!=159 || merchants!=4 || transfers!=216) throw std::runtime_error("Town coverage "+std::to_string(rooms)+" "+std::to_string(residents)+" "+std::to_string(transfers));
+        if(rooms!=123 || residents!=168 || merchants!=4 || transfers!=232) throw std::runtime_error("Town coverage "+std::to_string(rooms)+" "+std::to_string(residents)+" "+std::to_string(transfers));
         std::cout<<"Town audit "<<rooms<<" "<<residents<<" "<<merchants<<" "<<transfers<<std::endl;
         auto routes=room.routes;
-        for(auto route:routes) if(route.destination.area>=5 && route.id!=3501 && route.id!=3512 && route.id!=3513 && route.id!=3529 && route.id!=3503 && route.id!=3534 && route.id!=3535 && route.id!=3536 && route.id!=3500 && route.id!=3510 && route.id!=3511) {
+        for(auto route:routes) if(route.destination.area>=5 && route.id!=3539 && route.id!=3501 && route.id!=3512 && route.id!=3513 && route.id!=3529 && route.id!=3503 && route.id!=3534 && route.id!=3535 && route.id!=3536 && route.id!=3500 && route.id!=3510 && route.id!=3511) {
             enterWorld(route.id);
             crossGate(route.id,route.destination.area);
             std::cout<<"Visit "<<room.area<<" gate "<<route.id<<std::endl;
@@ -4717,14 +4982,97 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 crossGate(3536,17569);
                 if(party60.stage!=87 || active!=3536) throw std::runtime_error("Premature departure");
                 std::cout<<"Eisengrad blocked "<<party60.stage<<" "<<room.area<<" "<<party60.credits<<std::endl;
-                // A synthetic world fixture exercises the save schema independently of the blocked gate.
-                enterWorld(3536);
+                crossGate(3565,17571);
+                crossGate(3570,17581);
+                auto palaceContact=[&](unsigned id) {
+                    if(room.contact.id!=id) throw std::runtime_error("Missing palace contact "+std::to_string(id));
+                    player.pos=room.contact.center;
+                    active=0;
+                    if(!player.step(0,0) || player.trigger(room)!=id || !events() || room.contact.id)
+                        throw std::runtime_error("Palace contact "+std::to_string(id));
+                };
+                palaceContact(1923);
+                crossGate(3574,17585);
+                crossGate(3575,17587);
+                crossGate(3576,17589);
+                crossGate(2839,17635);
+                if(party60.stage!=89 || room.contact.id) throw std::runtime_error("Rezner palace entry");
+                crossGate(3579,17637);
+                crossGate(2849,17639);
+                crossGate(3586,17651);
+                crossGate(3588,17653);
+                if(party60.stage!=90 || party60.credits!=32231) throw std::runtime_error("Palace award");
+                crossGate(3588,17651);
+                crossGate(3588,17653);
+                crossGate(3588,17651);
+                crossGate(3586,17639);
+                crossGate(2849,17637);
+                crossGate(3579,17635);
+                palaceContact(1926);
+                crossGate(2839,17589);
+                crossGate(3576,17587);
+                crossGate(3575,17585);
+                crossGate(3574,17581);
+                if(party60.stage!=92 || room.contact.id) throw std::runtime_error("Palace return");
+                crossGate(3570,17571);
+                crossGate(2829,17611);
+                crossGate(2840,17615);
+                auto beforeData=party60;
+                auto beforeDataStock=view.inventory;
+                for(int pick:{0,1}) {
+                    if(pick) {
+                        script.restoreStory(beforeData);
+                        view.inventory=beforeDataStock;
+                    }
+                    requestedChoice=pick;
+                    crossGate(2843,17607);
+                    if(party60.stage!=94 || answer!=pick || party60.credits!=32231 ||
+                       view.inventory.items[904+pick*2]!=std::min(99,beforeDataStock.items[904+pick*2]+50) ||
+                       view.inventory.items[906-pick*2]!=beforeDataStock.items[906-pick*2])
+                        throw std::runtime_error("Hal suit data choice");
+                    crossGate(2843,17615);
+                }
+                crossGate(2843,17607);
+                crossGate(2843,17615);
+                crossGate(2840,17611);
+                crossGate(2829,17571);
+                crossGate(3565,17569);
+                crossGate(3536,4);
                 if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Awakening save");
                 auto invalid=checkpoint();
                 invalid.story.thirdSlot=3;
                 if(slot.write(invalid) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Departed pilot save");
-                std::cout<<"Awakening fixture "<<party60.stage<<" "<<room.area<<" "<<party60.credits<<std::endl;
+                std::cout<<"Palace return "<<party60.stage<<" "<<room.area<<" "<<party60.credits<<std::endl;
                 requestedChoice=0;
+                if(party60.stage!=95) throw std::runtime_error("Eisengrad radio");
+                enterWorld(3546);
+                crossGate(3546,5);
+                crossGate(2938,17939);
+                if(party60.stage!=96 || view.inventory.items[935]!=1) throw std::runtime_error("Ticket grant");
+                crossGate(2938,5);
+                crossGate(2938,17939);
+                crossGate(2938,5);
+                palaceContact(1973);
+                if(room.area!=4 || party60.stage!=97 || view.inventory.items[935]!=1 ||
+                   !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Workshop ticket save");
+                enterWorld(3539);
+                crossGate(3539,17771);
+                if(party60.stage!=98) throw std::runtime_error("Market approach");
+                crossGate(3616,17773);
+                requestedChoice=1;
+                player.pos=room.contact.center;
+                active=0;
+                if(room.contact.id!=1938 || !events() || party60.stage!=98 || answer!=1 ||
+                   room.contact.id!=1938 || player.trigger(room)==1938) throw std::runtime_error("Market refusal");
+                requestedChoice=0;
+                palaceContact(1938);
+                if(party60.stage!=100 || room.area!=17775 || view.inventory.items[935]!=1)
+                    throw std::runtime_error("Black Market admission");
+                crossGate(2889,17773);
+                if(room.contact.id) throw std::runtime_error("Repeated ticket check");
+                crossGate(3616,17771);
+                crossGate(3539,4);
+                if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Market checkpoint");
                 enterWorld(3534);
                 view.effectTicks=beforePaymentTicks;
                 view.fieldHud=std::move(beforePaymentHud);

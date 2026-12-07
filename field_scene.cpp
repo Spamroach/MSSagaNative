@@ -681,7 +681,7 @@ Room load_overworld(const std::filesystem::path& archive,const std::filesystem::
         size_t p=gates+32*map[152]+36*j;
         unsigned file=get<uint16_t>(map,p+4)+17355;
         unsigned gateId=get<uint16_t>(map,p);
-        unsigned area=miningBase(file)?file:dn10(file)?file:file==18639?file:gateId==3503?18025:gateId==3535?17531:gateId==3536?18197:fortVerde(file)?file:file==17953?17953:file==17489?17489:file==18407?1:file==17937?5:file==17669?6:file==18647?7:0;
+        unsigned area=file==17771?file:miningBase(file)?file:dn10(file)?file:file==18639?file:gateId==3503?18025:gateId==3535?17531:gateId==3536?18197:fortVerde(file)?file:file==17953?17953:file==17489?17489:file==18407?1:file==17937?5:file==17669?6:file==18647?7:0;
         if(area) room.routes.push_back({gateId,{area,gateId==3536?3518u:unsigned(get<uint16_t>(map,p+6))}});
     }
     valid(room.routes.size()>=4);
@@ -856,8 +856,8 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
         bool desert=index<17937;
         unsigned mapId=portMarley(index)?25+(index-17531)/2:eisengrad(index)?44+(index-17569)/2:angelia(index)?4+(index-17489)/2:index==17515?17:desert?94+(index-17669)/2:227+(index-17937)/2;
         Bytes directory;
-        if(angelia(index) || eisengrad(index) || portMarley(index)) directory=load_asset(archive,mods,2).bytes;
-        auto msg=load_asset(archive,mods,portMarley(index)?25583:eisengrad(index)?25587:angelia(index) || index==17515?25579:desert?25595:25631);
+        if(blackMarket(index) || angelia(index) || eisengrad(index) || portMarley(index)) directory=load_asset(archive,mods,2).bytes;
+        auto msg=load_asset(archive,mods,blackMarket(index)?25603:portMarley(index)?25583:eisengrad(index)?25587:angelia(index) || index==17515?25579:desert?25595:25631);
         View data=msg.bytes;
         size_t begin=word(data,20),end=word(data,8)>3?word(data,24):data.size();
         valid(begin<=end && end<=data.size());
@@ -873,7 +873,8 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
                 auto n=slice(npc,52+172ull*k,172);
                 FieldObject obj{};
                 obj.id=get<uint16_t>(n,2);
-                if((index==17673 && obj.id==1929) || (index==17535 && obj.id==1918) || (index==17701 && obj.id==1928)) {
+                if((index==17773 && stage==98 && obj.id==1938) || (index==17937 && stage==96 && obj.id==1973) || (index==17581 && stage==87 && obj.id==1923) || (index==17635 && stage==90 && obj.id==1926) ||
+                   (index==17673 && obj.id==1929) || (index==17535 && obj.id==1918) || (index==17701 && obj.id==1928)) {
                     room.contact={{real(n,24)+real(n,48),real(n,28)+real(n,52),real(n,32)+real(n,56)},real(n,20),obj.id};
                     continue;
                 }
@@ -898,7 +899,7 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
                     continue;
                 }
                 obj.modelFile=19782+get<uint16_t>(n,6)+(obj.id==12?3:0);
-                if(angelia(index) || eisengrad(index) || portMarley(index)) {
+                if(blackMarket(index) || angelia(index) || eisengrad(index) || portMarley(index)) {
                     int idle=get<uint16_t>(n,62);
                     if(idle<5000 || idle>=10670) continue;
                     obj.modelFile=get<uint16_t>(directory,0x85306+2*(int(get<uint16_t>(n,6))-324));

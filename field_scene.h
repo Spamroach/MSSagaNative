@@ -98,8 +98,9 @@ inline bool angelia(unsigned id) {
 }
 inline bool portMarley(unsigned id) { return id>=17531 && id<=17567 && (id&1); }
 inline bool eisengrad(unsigned id) { return id>=17569 && id<=17663 && (id&1); }
+inline bool blackMarket(unsigned id) { return id>=17771 && id<=17793 && (id&1); }
 inline bool townInterior(unsigned id) {
-    return portMarley(id) || eisengrad(id) || angelia(id) || ((id&1) && ((id>=17671 && id<=17717) || (id>=17939 && id<=17943)));
+    return blackMarket(id) || portMarley(id) || eisengrad(id) || angelia(id) || ((id&1) && ((id>=17671 && id<=17717) || (id>=17939 && id<=17943)));
 }
 inline bool isTown(unsigned area) { return area==18855 || area==5 || area==6 || area==17515 || townInterior(area); }
 struct FieldObject {
