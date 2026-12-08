@@ -1,4 +1,5 @@
 #include "sound.h"
+#include "developer.h"
 #include "preferences.h"
 #include "title.h"
 #include "menu_layout.h"
@@ -196,11 +197,55 @@ int run_title(SDL_Renderer* r, const std::filesystem::path& disc, const std::fil
     check(SDL_SetRenderLogicalPresentation(r, 1920, 1080, SDL_LOGICAL_PRESENTATION_LETTERBOX));
     check(SDL_SetRenderScale(r, 2.25f, 2.25f));
     sound::Session audio(disc / "AFSLIST0.AFS",mods,smoke);
+    if(dev::request.mode) {
+        const auto archive=disc/"AFSLIST0.AFS";
+        SaveSlot disposable(true);
+        NameEntry name(r,archive,mods);
+        auto font=name.font_atlas();
+        auto& test=dev::request;
+        std::cout<<"Developer test "<<test.mode<<" target "<<test.id<<std::endl;
+        if(test.mode==dev::Music || test.mode==dev::Effect) {
+            auto tracks=dev::choices(test.mode,archive);
+            int pos=int(std::find_if(tracks.begin(),tracks.end(),[&](auto& t){return t.id==test.id;})-tracks.begin());
+            bool paused=false,change=true;
+            for(;;) {
+                SDL_Event e;
+                while(SDL_PollEvent(&e)) {
+                    if(e.type==SDL_EVENT_QUIT) return 0;
+                    if(e.type!=SDL_EVENT_KEY_DOWN || e.key.repeat) continue;
+                    auto k=e.key.scancode;
+                    if(k==SDL_SCANCODE_ESCAPE || k==SDL_SCANCODE_F12) return 0;
+                    if(k==SDL_SCANCODE_LEFT || k==SDL_SCANCODE_RIGHT) {
+                        int count=int(tracks.size());
+                        pos=(pos+count+(k==SDL_SCANCODE_LEFT?-1:1))%count;
+                        paused=false; change=true;
+                    }
+                    if(k==SDL_SCANCODE_SPACE) {
+                        if(test.mode==dev::Music) paused=!paused;
+                        change=true;
+                    }
+                }
+                auto& t=tracks.at(pos);
+                if(change) { sound::testCue(t.id,paused); change=false; }
+                SDL_SetRenderDrawColor(r,12,32,51,255); SDL_RenderClear(r);
+                draw_font_g22(r,font,{92,129,12,24},"MS Saga   /   Sound test");
+                draw_font_g22(r,font,{92,202,12,24},std::string(t.text.begin(),t.text.end()));
+                draw_font_g22(r,font,{92,285,10,20},test.mode==dev::Effect?"Left / Right   Change      Space   Replay":paused?"Left / Right   Change      Space   Resume":"Left / Right   Change      Space   Pause");
+                draw_font_g22(r,font,{92,322,10,20},"Esc   Exit");
+                SDL_RenderPresent(r);
+                if(test.probe) { SDL_Delay(150); return 0; }
+                SDL_Delay(12);
+            }
+        }
+        auto result=explore_starting_room(r,archive,mods,"Tristan",font,false,disposable,nullptr);
+        if(result==FieldExit::InvalidSave) throw std::runtime_error("Test map has no valid spawn");
+        return 0;
+    }
     Title title{r, disc / "AFSLIST0.AFS", mods, smoke};
     title.show_prompt();
     if (smoke) {
         if (SDL_getenv("MSSAGA_SMOKE_SHOTS")) {
-            check(SDL_RenderTexture(r, textures.at(3).get(), pack.modded ? &menu::backgroundSource : nullptr, &menu::canvas));
+            check(SDL_RenderTexture(r, textures.at(3).get(), &menu::backgroundSource, &menu::canvas));
             capture_presentation(r, "title-art.bmp");
         }
         title.slot.test_storage();

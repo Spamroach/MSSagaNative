@@ -1,8 +1,16 @@
 # MS Saga Native
 
-Experimental, unofficial Windows x64 port of *MS Saga: A New Dawn*. The automated story replay reaches stage 100 in the Black Market. Continuous play from a new save remains unverified, and the ending is unavailable. This is a source release.
+Experimental, unofficial Windows x64 port of *MS Saga: A New Dawn*. The automated story route covers stages through 156. Continuous play from a new save and full PS2 parity remain unverified.
 
-**Bring your own unmodified US PlayStation 2 ISO (SLUS-21270).** No disc image, game executable, asset archive, artwork, audio, saves or prebuilt game is supplied. Please keep disc content out of commits, issues and pull requests.
+## Play on Windows 10 or 11 (x64)
+
+1. [Download the portable ZIP](https://github.com/Spamroach/MSSagaNative/releases/latest/download/MSSagaNative-Windows-x64.zip) and unzip it into its own writable folder. The GitHub source archives are for developers.
+2. Extract your own unmodified US PlayStation 2 ISO (SLUS-21270) into the included `disc_extracted` folder. Only `SLUS_212.70` and `AFSLIST0.AFS` are required. They should sit directly inside that folder. If already extracted elsewhere, use Browse in the launcher.
+3. Run **MSSagaLauncher.exe** and select **Launch game**. Keep the included DLLs beside the executables. No compiler, Python or emulator is needed.
+
+The portable launcher checks GitHub for the latest stable release at startup. You can play offline and retry with **Check for updates**. Save any changed settings and close the game before confirming an update. The updater verifies the release size and SHA-256 digest with GitHub, replaces only listed program files and restarts the launcher. It does not upload game data. For manual updates, close the game and launcher, then extract the [latest ZIP](https://github.com/Spamroach/MSSagaNative/releases/latest) over the existing program files. Back up your saves before upgrading.
+
+[Developer Tools](DEVELOPER_TOOLS.md) can start individual scenes, battles, maps and other tests. No original game files are included. Keep disc content out of commits, issues and pull requests.
 
 ## Build on Windows
 
@@ -17,6 +25,8 @@ py -3 .\import_iso.py "D:\Games\MS Saga - A New Dawn (USA).iso"
 ```
 
 The importer reads the ISO locally, checks SHA-256 hashes and places only the two required files in the ignored `disc_extracted` folder. It leaves the ISO untouched and refuses to overwrite an existing folder. Use `--out` to choose a new destination. If needed, browse to the imported folder in the launcher. It must contain `SLUS_212.70` and `AFSLIST0.AFS`. Both must stay on your machine.
+
+To produce a portable ZIP, run `.\package.ps1` in PowerShell. This builds the programs, runs updater tests and packages only the files in `portable-files.txt`. Update `portable::version` in `portable.h` before tagging a new stable release. Attach the ZIP and checksum from the build folder to the matching vMAJOR.MINOR.PATCH release without renaming them.
 
 ## Playing
 
@@ -45,7 +55,7 @@ The replay now covers Fort Verde, the first Eisengrad visit, Port Marley, the Pi
 
 After the siege, Hal's rescue plays three animated scenes. Rezner leaves the party and the story resumes in the sleeping quarters. Leave the room to speak with Gavenger. Speak to the guards and meet Rezner before entering the palace. After the palace award, follow Akter and the messenger back to Hal. Choose either Gelgoog or Gyan data, then return to the world map and save.
 
-Visit Marie's workshop for the Black Ticket. Return through the yard and enter the Black Market at gate 3539. You can leave the checkpoint or show the ticket to proceed. **The replay stops at stage 100 when the group splits.** The party split still needs to carry over to combat and exploration. The automated route moves the player to event triggers, so it cannot verify uninterrupted travel between them.
+Visit Marie's workshop for the Black Ticket. Return through the yard and enter the Black Market at gate 3539. You can leave the checkpoint or show the ticket to proceed. The automated route moves the player to event triggers, so it cannot verify uninterrupted travel between them.
 
 ## Towns and shopping
 

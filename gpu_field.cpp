@@ -55,7 +55,7 @@ Out vs(float3 pos : POSITION, float2 uv : TEXCOORD, float4 color : COLOR, uint b
         o.color.rgb=saturate(lit);
     }
     if (suit && projection.w != 0) {
-        o.uv.y += material[bone-1].x;
+        o.uv += material[bone-1].zx;
         o.color.a *= material[bone-1].y;
     }
     return o;
@@ -322,6 +322,11 @@ void GpuField::draw(SDL_Renderer* renderer, const Room& room, Point eye, float a
     const float yScale = focal / 192.f;
     scene.projection={yScale * (state->viewport.Height / state->viewport.Width), yScale, farClip, 0};
     for (size_t i=0;i<bones.size();++i) DirectX::XMStoreFloat4x4(&pose.bones[i],bones[i]);
+    if(!room.sceneOpacity.empty()) {
+        if(room.sceneOpacity.size()>std::size(scene.material)) throw std::runtime_error("Too many scene materials");
+        scene.projection.w=1;
+        for(size_t i=0;i<room.sceneOpacity.size();++i) scene.material[i]={0,room.sceneOpacity[i],room.sceneUOffset.empty()?0.f:room.sceneUOffset.at(i),0};
+    }
     if(!room.effects.empty()) {
         if(room.rig.size()>std::size(scene.material)) throw std::runtime_error("Too many field materials");
         scene.projection.w=1;

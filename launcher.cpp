@@ -5,6 +5,8 @@
 #include <bit>
 #include <format>
 #include "preferences.h"
+#include "developer.h"
+#include "portable.h"
 #include <windows.h>
 #include <commctrl.h>
 #pragma comment(linker,"/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
@@ -51,18 +53,76 @@ static HWND form, keys, packs;
 static std::vector<fs::path> names;
 static bool updating;
 static HWND item(int id) { return GetDlgItem(form,id); }
+#include "release_update.h"
 static int selection(int id) { return int(SendMessage(item(id),CB_GETCURSEL,0,0)); }
 static void select(int id,int pos) { SendMessage(item(id),CB_SETCURSEL,pos,0); }
 static void add(int id,const wchar_t* text) {
     SendMessage(item(id),CB_ADDSTRING,0,LPARAM(text));
+}
+static std::vector<dev::Choice> targets;
+static fs::path discFolder() {
+    std::wstring dir(32768,0);
+    dir.resize(GetDlgItemTextW(form,IDC_DATA,dir.data(),int(dir.size())));
+    return dir.empty()?fs::path{}:fs::absolute(dir);
+}
+static void optionVisibility() {
+    int mode=selection(IDC_TOOL);
+    bool show=TabCtrl_GetCurSel(item(IDC_TABS))==3;
+    for(int id:{IDC_CONTEXT,IDC_OPTION,IDC_PARTY})
+        ShowWindow(item(id),show && (mode==dev::Battle || mode==dev::Camera || (mode==dev::StoryTest && id!=IDC_PARTY))?SW_SHOW:SW_HIDE);
+}
+static void updateTool() {
+    optionVisibility();
+    int mode=selection(IDC_TOOL);
+    bool battle=mode==dev::Battle || mode==dev::Camera, story=mode==dev::StoryTest;
+    for(int id:{IDC_TARGET,IDC_OPTION,IDC_PARTY}) SendMessage(item(id),CB_RESETCONTENT,0,0);
+    targets.clear();
+    EnableWindow(item(IDC_TEST),FALSE);
+    EnableWindow(item(IDC_TARGET),mode>0);
+    EnableWindow(item(IDC_OPTION),battle||story);
+    EnableWindow(item(IDC_PARTY),battle);
+    SetDlgItemText(form,IDC_CONTEXT,battle?L"Arena / party":story?L"Story stage":L"Options");
+    const wchar_t* hints[]={
+        L"Select a test to skip the title and opening. Run test keeps this launcher open. Launch game always starts normally.",
+        L"F6 shows floors, blockers and triggers. F7 toggles free camera. Use WASD, arrows and Q/E to fly.",
+        L"Choose a formation from the disc. Numbers show the five enemy slots. F7 toggles free camera. F12 exits.",
+        L"Play the selected scene with its dialogue and audio. Enter or Escape ends playback.",
+        L"Left and Right change tracks. Space pauses or resumes playback. Escape exits.",
+        L"Left and Right change cues. Space replays the selected effect. Escape exits.",
+        L"Start at the selected map and stage with a test party. Earlier quest decisions and inventory are not replayed.",
+        L"Preview the original camera path in a sample encounter. Space pauses. Left and Right step one frame. R restarts."};
+    SetDlgItemText(form,IDC_HINT,hints[mode]);
+    if(!mode) return;
+    if(battle) {
+        for(int i=1;i<=7;++i) add(IDC_OPTION,std::format(L"Terrain {}",i).c_str());
+        for(auto s:{L"GM solo",L"GM + Fritz",L"GM + Fritz + Aeon"}) add(IDC_PARTY,s);
+        select(IDC_PARTY,0);
+    }
+    if(story) for(int i=1;i<=156;++i) add(IDC_OPTION,std::format(L"Stage {}",i).c_str());
+    if(battle||story) select(IDC_OPTION,0);
+    auto archive=discFolder()/"AFSLIST0.AFS";
+    if((battle || mode==dev::Music || mode==dev::Effect) && !fs::is_regular_file(archive)) {
+        SetDlgItemText(form,IDC_HINT,L"Select your extracted US disc folder above to read the test list.");
+        return;
+    }
+    targets=dev::choices(mode,archive);
+    for(auto& t:targets) add(IDC_TARGET,t.text.c_str());
+    if(!targets.empty()) { select(IDC_TARGET,0); EnableWindow(item(IDC_TEST),TRUE); }
+}
+static std::wstring testArgs() {
+    auto index=selection(IDC_TARGET);
+    if(index<0 || size_t(index)>=targets.size()) throw std::runtime_error("Choose a test target.");
+    return std::format(L" --dev {} {} {} {}",selection(IDC_TOOL),targets.at(index).id,
+                       selection(IDC_OPTION)+1,std::max(0,selection(IDC_PARTY)));
 }
 static void page() {
     int active=TabCtrl_GetCurSel(item(IDC_TABS));
     for (auto child=GetWindow(form,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT)) {
         int id=GetDlgCtrlID(child);
         if (id==IDC_MODS) id=410;
-        if (id>=200 && id<500) ShowWindow(child,id/100==active+2 ? SW_SHOW : SW_HIDE);
+        if (id>=200 && id<600) ShowWindow(child,id/100==active+2 ? SW_SHOW : SW_HIDE);
     }
+    optionVisibility();
     InvalidateRect(form,nullptr,TRUE);
 }
 static void column(HWND list,int index,const wchar_t* name,int width) {
@@ -136,19 +196,11 @@ static void init(HWND window) {
     form=window;
     set_app_icon(form);
     settings=prefs::load(paths.config);
-    if (settings.disc.empty()) {
-        for (auto dir=app_directory(); ;dir=dir.parent_path()) {
-            if (fs::is_regular_file(dir/"disc_extracted/AFSLIST0.AFS")) {
-                settings.disc=dir/"disc_extracted";
-                break;
-            }
-            if (dir==dir.root_path()) break;
-        }
-    }
+    settings.disc=portable::findDisc(app_directory(),settings.disc);
     SetDlgItemText(form,IDC_DATA,settings.disc.c_str());
     HWND tabs=item(IDC_TABS);
     SetWindowPos(tabs,HWND_BOTTOM,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
-    for (auto text:{L"  Graphics  ",L"  Controls  ",L"  Mods  "}) {
+    for (auto text:{L"  Graphics  ",L"  Controls  ",L"  Mods  ",L" Developer Tools "}) {
         TCITEM t{};
         t.mask=TCIF_TEXT;
         t.pszText=const_cast<wchar_t*>(text);
@@ -164,6 +216,8 @@ static void init(HWND window) {
     select(IDC_AA,std::countr_zero(unsigned(settings.samples)));
     for (auto s:{L"Nearest (original)",L"Bilinear"}) add(IDC_FILTER,s);
     select(IDC_FILTER,settings.linear);
+    for(auto s:dev::names) add(IDC_TOOL,s);
+    select(IDC_TOOL,0); updateTool();
     keys=item(IDC_KEYS);
     packs=item(IDC_PACKS);
     RECT rc{};
@@ -216,11 +270,14 @@ static INT_PTR CALLBACK dialog(HWND window, UINT msg, WPARAM command, LPARAM par
         if (msg==WM_INITDIALOG) {
             paths=param ? *reinterpret_cast<Paths*>(param) : Paths{prefs::file(),app_directory()/"mods"};
             init(window);
+            releases::start(!param);
             return TRUE;
         }
+        if(msg==WM_TIMER && command==901) { releases::poll(); return TRUE; }
+        if(msg==WM_DESTROY) releases::closeCheck();
         if (msg==WM_CTLCOLORSTATIC) {
             int id=GetDlgCtrlID(HWND(param));
-            if (id>=200 && id<500) {
+            if (id>=200 && id<600) {
                 SetBkMode(HDC(command),TRANSPARENT);
                 return INT_PTR(GetStockObject(NULL_BRUSH));
             }
@@ -240,6 +297,10 @@ static INT_PTR CALLBACK dialog(HWND window, UINT msg, WPARAM command, LPARAM par
         }
         if (msg!=WM_COMMAND) return FALSE;
         int id=LOWORD(command);
+        if(id==IDC_UPDATE) { releases::click(); return TRUE; }
+        if(id==IDC_TOOL && HIWORD(command)==CBN_SELCHANGE) { updateTool(); return TRUE; }
+        if(id==IDC_DATA && HIWORD(command)==EN_KILLFOCUS && selection(IDC_TOOL)>0) updateTool();
+        if(id==IDC_TARGET || id==IDC_OPTION || id==IDC_PARTY) return FALSE;
         if (HIWORD(command)==CBN_SELCHANGE || (id==IDC_DATA && HIWORD(command)==EN_CHANGE)
             || id==IDC_RESET || id==IDC_LOOSE || id==IDC_HIGHER || id==IDC_LOWER)
             SetDlgItemText(window,IDC_STATUS,L"Unsaved changes");
@@ -262,7 +323,7 @@ static INT_PTR CALLBACK dialog(HWND window, UINT msg, WPARAM command, LPARAM par
             return TRUE;
         }
         case IDCANCEL: EndDialog(window, 0); return TRUE;
-        case IDC_BROWSE: browse(window); return TRUE;
+        case IDC_BROWSE: browse(window); if(selection(IDC_TOOL)>0) updateTool(); return TRUE;
         case IDC_MODS: {
             auto dir = paths.mods;
             fs::create_directories(dir / "afs");
@@ -270,12 +331,13 @@ static INT_PTR CALLBACK dialog(HWND window, UINT msg, WPARAM command, LPARAM par
                 throw std::runtime_error("Cannot open the mods folder");
             return TRUE;
         }
-        case IDC_SAVE: case IDOK: {
+        case IDC_TEST: case IDC_SAVE: case IDOK: {
             std::wstring data(32768, L'\0');
             data.resize(GetDlgItemTextW(window, IDC_DATA, data.data(), static_cast<int>(data.size())));
             auto dir = data.empty() ? fs::path{} : fs::absolute(data);
-            if (id==IDOK && (dir.empty() || !fs::is_regular_file(dir / "SLUS_212.70") || !fs::is_regular_file(dir / "AFSLIST0.AFS")))
-                throw std::runtime_error("Choose the extracted US disc folder containing SLUS_212.70 and AFSLIST0.AFS.");
+            if (id!=IDC_SAVE && !portable::disc(dir))
+                throw std::runtime_error(portable::help);
+            if(id!=IDC_TEST) {
             settings.disc=dir;
             settings.height=prefs::heights[selection(IDC_RES)];
             settings.samples=1<<selection(IDC_AA);
@@ -286,9 +348,11 @@ static INT_PTR CALLBACK dialog(HWND window, UINT msg, WPARAM command, LPARAM par
             prefs::save(paths.config,settings);
             SetDlgItemText(form,IDC_STATUS,L"Settings saved");
             if (id==IDC_SAVE) return TRUE;
+            }
             auto exe = app_directory() / "MSSagaPC.exe";
             // Append "." so a trailing directory separator cannot escape the closing quote.
             std::wstring cmd = L"\"" + exe.wstring() + L"\" --data \"" + (dir / L".").wstring() + L"\"";
+            if(id==IDC_TEST) cmd+=testArgs();
             STARTUPINFOW si{sizeof(si)};
             PROCESS_INFORMATION pi{};
             if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
@@ -296,6 +360,7 @@ static INT_PTR CALLBACK dialog(HWND window, UINT msg, WPARAM command, LPARAM par
                 throw std::system_error(GetLastError(), std::system_category(), "Cannot start MSSagaPC");
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
+            if(id==IDC_TEST) return TRUE;
             EndDialog(window, 0);
             return TRUE;
         }

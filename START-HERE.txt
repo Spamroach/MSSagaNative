@@ -1,0 +1,19 @@
+MS Saga Native for Windows 10/11 x64
+
+1. Unzip the entire download into a folder you can write to.
+2. Open your own US MS Saga: A New Dawn PS2 ISO in an archive tool.
+   Extract the contents into disc_extracted beside MSSagaLauncher.exe.
+   The two required files are disc_extracted\SLUS_212.70 and
+   disc_extracted\AFSLIST0.AFS. If you already extracted them, use Browse.
+3. Open MSSagaLauncher.exe and click Launch game.
+
+No compiler, Python or emulator is required. Keep the DLLs beside the EXEs.
+This experimental port is incomplete. Back up important saves before updating.
+
+The launcher checks GitHub Releases at startup. You can play offline.
+When an update appears, close the game, save launcher settings, then click
+Update and confirm. Allow the launcher to restart. To update manually, unzip
+the new package over the program files with the game and launcher closed.
+Keep your own disc_extracted folder, mods and saves.
+
+https://github.com/Spamroach/MSSagaNative/releases/latest

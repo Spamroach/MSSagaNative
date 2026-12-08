@@ -13,3 +13,10 @@
 !/recovered/
 /recovered/*
 !/recovered/*.inl
+!/Updater.cs
+!/UpdaterTests.cs
+!/package.ps1
+!/portable-files.txt
+!/START-HERE.txt
+!/DEVELOPER_TOOLS.md
+!/THIRD-PARTY.txt

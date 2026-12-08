@@ -17,4 +17,5 @@ void preload(int id);
 void music(int id,int from=127,int to=127,int ticks=0);
 void play(int id);
 void hover(bool on);
+void testCue(int id,bool pause=false);
 }

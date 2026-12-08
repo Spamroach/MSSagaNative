@@ -1,13 +1,13 @@
 #include <windows.h>
 #include <commctrl.h>
 #include "resource.h"
-IDD_LAUNCHER DIALOGEX 0, 0, 362, 311
+IDD_LAUNCHER DIALOGEX 0, 0, 362, 342
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "MS Saga | A New Dawn"
 FONT 9, "Segoe UI"
 BEGIN
     CONTROL "", IDC_HEADER, "Static", SS_OWNERDRAW, 0, 0, 362, 40
-    LTEXT "Extracted US disc folder", -1, 12, 48, 250, 11
+    LTEXT "US disc folder   /   Extract your ISO into disc_extracted or browse below", -1, 12, 48, 338, 11
     EDITTEXT IDC_DATA, 12, 61, 275, 15, ES_AUTOHSCROLL
     PUSHBUTTON "Browse...", IDC_BROWSE, 292, 60, 58, 17
     CONTROL "", IDC_TABS, "SysTabControl32", WS_TABSTOP | WS_CLIPSIBLINGS, 12, 85, 338, 186
@@ -32,8 +32,21 @@ BEGIN
     PUSHBUTTON "Open mods folder", IDC_MODS, 230, 200, 110, 16
     AUTOCHECKBOX "Enable loose files in mods\\afs (lowest priority)", IDC_LOOSE, 22, 221, 316, 12
     LTEXT "Put files in mods\\Pack name\\afs\\00012.bin, then refresh. The first checked pack with a matching file wins.", 411, 22, 238, 317, 27
-    LTEXT "", IDC_STATUS, 12, 284, 137, 15
-    PUSHBUTTON "Cancel", IDCANCEL, 151, 280, 53, 20
-    PUSHBUTTON "Save", IDC_SAVE, 209, 280, 51, 20
-    DEFPUSHBUTTON "Launch game", IDOK, 265, 280, 85, 20
+    LTEXT "Test mode", 511, 24, 114, 76, 12
+    COMBOBOX IDC_TOOL, 105, 111, 232, 125, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Target", 512, 24, 137, 76, 12
+    COMBOBOX IDC_TARGET, 105, 134, 232, 160, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Options", IDC_CONTEXT, 24, 160, 76, 12
+    COMBOBOX IDC_OPTION, 105, 157, 100, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    COMBOBOX IDC_PARTY, 210, 157, 127, 85, CBS_DROPDOWNLIST | WS_TABSTOP
+    LTEXT "", IDC_HINT, 24, 183, 312, 35
+    LTEXT "Temporary save. Mods off. F12 exits the test.", 513, 24, 230, 214, 24
+    PUSHBUTTON "Run test", IDC_TEST, 246, 225, 91, 21
+    LTEXT "", IDC_VERSION, 13, 282, 240, 17
+    PUSHBUTTON "Check for updates", IDC_UPDATE, 252, 277, 98, 20
+    CONTROL "", -1, "Static", SS_ETCHEDHORZ, 12, 302, 338, 1
+    LTEXT "", IDC_STATUS, 12, 315, 137, 15
+    PUSHBUTTON "Cancel", IDCANCEL, 151, 311, 53, 20
+    PUSHBUTTON "Save", IDC_SAVE, 209, 311, 51, 20
+    DEFPUSHBUTTON "Launch game", IDOK, 265, 311, 85, 20
 END

@@ -2,6 +2,8 @@
 #include "app_icon.h"
 #include "assets.h"
 #include "title.h"
+#include "developer.h"
+#include "portable.h"
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL.h>
@@ -25,27 +27,45 @@ int wmain(int argc, wchar_t** argv) {
         fs::path disc, mods, config;
         for (int i = 1; i < argc; ++i) {
             std::wstring_view arg = argv[i];
-            if (arg == L"--smoke") smoke = true;
+            if (arg == L"--dev" && i+4<argc) {
+                auto number=[&]() {
+                    std::wstring s=argv[++i];
+                    if(s.empty() || s.size()>5 || s.find_first_not_of(L"0123456789")!=s.npos)
+                        throw std::runtime_error("Invalid developer argument");
+                    return std::stoi(s);
+                };
+                dev::request={number(),number(),number(),number(),SDL_getenv("MSSAGA_DEV_PROBE")!=nullptr};
+                if(!dev::request.mode) throw std::runtime_error("Select a developer tool");
+            } else if (arg == L"--smoke") smoke = true;
             else if (arg == L"--fonts") fonts_only = true;
             else if (arg == L"--data" && i + 1 < argc) disc = argv[++i];
             else if (arg == L"--settings" && i + 1 < argc) config = argv[++i];
             else if (arg == L"--mods" && i + 1 < argc) mods = argv[++i];
             else throw std::runtime_error("Usage: MSSagaPC --data <disc folder> [--mods <folder>] [--smoke] [--fonts]");
         }
-        if (disc.empty()) throw std::runtime_error("Select the extracted disc folder in the launcher.");
         SDL_SetMainReady();
         check(SDL_Init(SDL_INIT_VIDEO));
         struct Shutdown { ~Shutdown() { SDL_Quit(); } } shutdown;
         if (!config.empty() || (!smoke && mods.empty()))
             prefs::current = prefs::load(config.empty() ? prefs::file() : config);
+        if(disc.empty()) {
+            auto base=SDL_GetBasePath();
+            check(base!=nullptr);
+            disc=portable::findDisc(fs::path(std::u8string(reinterpret_cast<const char8_t*>(base))),prefs::current.disc);
+        }
         if (mods.empty()) {
             auto base = SDL_GetBasePath();
             check(base != nullptr);
             mods = fs::path(std::u8string(reinterpret_cast<const char8_t*>(base))) / "mods";
         }
-        if (!fs::is_regular_file(disc / "SLUS_212.70") || !fs::is_regular_file(disc / "AFSLIST0.AFS"))
-            throw std::runtime_error("Select the extracted US disc containing SLUS_212.70 and AFSLIST0.AFS.");
+        if(!portable::disc(disc)) throw std::runtime_error(portable::help);
 
+        if(dev::request.mode) {
+            if(smoke || fonts_only) throw std::runtime_error("Developer tests run separately");
+            prefs::current.loose=false;
+            prefs::current.packs.clear();
+            dev::validate(disc/"AFSLIST0.AFS");
+        }
         const int aspectX = fonts_only ? 4 : 16, aspectY = fonts_only ? 3 : 9;
         int units = fonts_only ? 240 : prefs::current.height / 9;
         SDL_Rect desktop{};
@@ -120,7 +140,7 @@ int wmain(int argc, wchar_t** argv) {
             if (!vsync) SDL_Delay(16);
         }
     } catch (const std::exception& error) {
-        if (!smoke) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "MS Saga PC", error.what(), nullptr);
+        if (!smoke && !dev::request.probe) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "MS Saga PC", error.what(), nullptr);
         std::cerr << error.what() << '\n';
         return 1;
     }

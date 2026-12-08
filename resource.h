@@ -6,6 +6,8 @@
 #define IDC_SAVE 105
 #define IDC_HEADER 106
 #define IDC_STATUS 107
+#define IDC_UPDATE 108
+#define IDC_VERSION 109
 #define IDC_RES 201
 #define IDC_AA 202
 #define IDC_FILTER 203
@@ -18,3 +20,11 @@
 #define IDC_LOOSE 403
 #define IDC_HIGHER 404
 #define IDC_LOWER 405
+
+#define IDC_TOOL 501
+#define IDC_TARGET 502
+#define IDC_OPTION 503
+#define IDC_PARTY 504
+#define IDC_TEST 505
+#define IDC_HINT 506
+#define IDC_CONTEXT 507

@@ -1,3 +1,4 @@
+#line 2 "field_scene.cpp"
 #include <fstream>
 #include "field_scene.h"
 #include "battle.h"
@@ -315,7 +316,11 @@ void load_minimap(Room& room,View dgm) {
     // DN13 uses one DGM for A01-A05 and a separate 26-map set for A06-A31.
     unsigned header=outdoor?8:moonArk(room.area)?340:room.area==7?100:76;
     if(miningBase(room.area)) { floor=(room.area-17981)/2; header=244; }
+    if(wyvern(room.area)) { floor=(room.area-18001)/2; header=292; }
+    if(allianceBase(room.area)) { floor=0; header=340; }
+    if(taiga(room.area)) { floor=(room.area-18191)/2; header=76; }
     if(dn10(room.area)) { floor=(room.area-18179)/2; header=76; }
+    if(dn24(room.area) && room.area!=7) { floor=(room.area-18647)/2; header=100; }
     if(dn23(room.area)) { floor=(room.area-18639)/2; header=100; }
     if(pirateBase(room.area)) {
         floor=(room.area-18025)/2;
@@ -383,7 +388,7 @@ void load_minimap(Room& room,View dgm) {
 
 // Static pose of the exit door. Unlike the baked world sectors, this clump
 // stores ordinary indexed triangles and local-to-parent frame matrices.
-void add_clump(Room& room,View clump,const std::map<std::string,unsigned>& ids,DirectX::XMMATRIX anchor) {
+void add_clump(Room& room,View clump,const std::map<std::string,unsigned>& ids,DirectX::XMMATRIX anchor,bool replaceRoot=false) {
     using namespace DirectX;
     auto frames = child(child(clump, 14), 1);
     std::vector<XMMATRIX> matrices;
@@ -396,7 +401,9 @@ void add_clump(Room& room,View clump,const std::map<std::string,unsigned>& ids,D
         XMMATRIX local(row(0, 0), row(1, 0), row(2, 0), row(3, 1));
         int parent = get<int32_t>(frames, p + 48);
         valid(parent >= -1 && parent < int(i));
-        matrices.push_back(local * (parent < 0 ? anchor : matrices[parent]));
+        // WG1 positions the root from the MDL. Its exported frame still
+        // contains the authoring pivot (-300 Z for every terrain sector).
+        matrices.push_back(parent<0 && replaceRoot ? anchor : local*(parent<0 ? anchor : matrices[parent]));
     }
     auto geometries = chunks(child(clump, 26), 15);
     for (auto atomic : chunks(clump, 20)) {
@@ -473,7 +480,7 @@ void add_door(Room& room, View mdl,const std::map<std::string,unsigned>* shared=
     auto clump = child(slice(mdl, tex_start + tex_size, word(mdl, 128)), 16);
     auto anchor = XMMatrixRotationRollPitchYaw(real(mdl, 60), real(mdl, 64), real(mdl, 68)) *
                   XMMatrixTranslation(real(mdl, 48), real(mdl, 52), real(mdl, 56));
-    add_clump(room,clump,ids,anchor);
+    add_clump(room,clump,ids,anchor,room.area==4);
 }
 
 void world(Room& room, View mdl, std::map<std::string,unsigned> shared={}) {
@@ -507,6 +514,25 @@ Arrival opening_transfer(const std::filesystem::path& archive, const std::filesy
 
 #include "cinema.inl"
 
+// SEC_StartCameraTest uses the same 44-byte records as retail SENTO.
+// The US STEST copy starts at 0xf6648 and has 360 slots including empty records.
+BattleShot test_camera(const std::filesystem::path& archive,const Bytes& module,unsigned id) {
+    valid(id<360);
+    View s=module;
+    size_t p=0xf6648+44*id;
+    BattleShot shot{};
+    auto file=get<uint16_t>(s,p);
+    valid(file>=730 && file<=981);
+    shot.path=animation(load_asset(archive,{},file).bytes,true);
+    shot.origin={real(s,p+4),real(s,p+8),real(s,p+12)};
+    shot.rotation=get<std::array<float,4>>(s,p+16);
+    shot.focal=256.f/std::tan(real(s,p+32)*3.14159265f/360.f);
+    shot.nearClip=float(get<int16_t>(s,p+36));
+    shot.farClip=float(get<int16_t>(s,p+38));
+    shot.frames=float(word(s,p+40));
+    valid(shot.frames>0 && shot.path.tracks.size()==1 && shot.focal>0);
+    return shot;
+}
 Room load_first_arena(const std::filesystem::path& archive, const std::filesystem::path& mods,const BattleSetup* encounter) {
     Room room;
     unsigned terrain=encounter?encounter->terrain:42;
@@ -575,7 +601,7 @@ Room load_first_arena(const std::filesystem::path& archive, const std::filesyste
             View eye;
             if(word(model,0)==0x47524d) {
                 // Gogg references its lamp textures from the main clump as well.
-                if(word(model,8)==3 && (parts[0]==288 || parts[0]==293 || parts[0]==295 || parts[0]==297 || parts[0]==300)) {
+                if(word(model,8)==3 && (parts[0]==288 || parts[0]==293 || parts[0]==295 || parts[0]==297 || parts[0]==300 || parts[0]==315)) {
                     eye=slice(model,word(model,16),word(model,word(model,16)-4));
                     auto lights=load_textures(room,child(model.subspan(word(model,20)),22));
                     ids.merge(lights);
@@ -607,6 +633,9 @@ Room load_first_arena(const std::filesystem::path& archive, const std::filesyste
     constexpr unsigned motionIds[]={16007,15986,15970,16014,16015,15998};
     for (int i=0;i<6;i++) room.turnClips[i]=animation(load_asset(archive,mods,motionIds[i]).bytes);
     // Slot 10: the knocked-out Zaku uses resident member 13.
+    // Resident member 2 has a crouch, airborne extension and landing.
+    auto retreat=word(b,12+2*4);
+    room.turnClips[7]=animation(slice(b,retreat,12ull+word(b,retreat+4)));
     auto down=word(b,12+13*4);
     room.turnClips[6]=animation(slice(b,down,12ull+word(b,down+4)));
     auto overlay = load_asset(archive, mods, 4);
@@ -661,10 +690,10 @@ void read_camera(Room& room, const Bytes& data) {
 
 Room load_overworld(const std::filesystem::path& archive,const std::filesystem::path& mods,int cell,unsigned marker) {
     Room room;
-    room.area=4; room.worldCell=cell;
+    room.area=4;
     auto desc=load_asset(archive,mods,17355);
     View map=desc.bytes;
-    valid(word(map,0)==0x50414d && word(map,160)==0x8000e && cell>=0 && cell<112);
+    valid(word(map,0)==0x50414d && word(map,160)==0x8000e && cell>=-1 && cell<112);
     read_camera(room,desc.bytes);
     size_t gates=168+112*2;
     // func_005378D0 uses map object 3534, not its HIT polygon.
@@ -677,11 +706,13 @@ Room load_overworld(const std::filesystem::path& archive,const std::filesystem::
     valid(gate<gates+32*map[152]);
     room.start={real(map,gate+4),real(map,gate+8),real(map,gate+12)};
     room.yaw=real(map,gate+20);
+    if(cell<0) cell=std::clamp(int(room.start.x/600),0,13)+14*std::clamp(int(room.start.z/600),0,7);
+    room.worldCell=cell;
     for(int j=0;j<map[153];++j) {
         size_t p=gates+32*map[152]+36*j;
         unsigned file=get<uint16_t>(map,p+4)+17355;
         unsigned gateId=get<uint16_t>(map,p);
-        unsigned area=file==17771?file:miningBase(file)?file:dn10(file)?file:file==18639?file:gateId==3503?18025:gateId==3535?17531:gateId==3536?18197:fortVerde(file)?file:file==17953?17953:file==17489?17489:file==18407?1:file==17937?5:file==17669?6:file==18647?7:0;
+        unsigned area=(file==18041 || file==17803 || file==17719 || file==17771 || file==18001)?file:miningBase(file)?file:(dn10(file) || taiga(file))?file:file==18639?file:gateId==3503?18025:gateId==3535?17531:gateId==3536?18197:fortVerde(file)?file:file==17953?17953:file==17489?17489:file==18407?1:file==17937?5:file==17669?6:file==18647?7:0;
         if(area) room.routes.push_back({gateId,{area,gateId==3536?3518u:unsigned(get<uint16_t>(map,p+6))}});
     }
     valid(room.routes.size()>=4);
@@ -692,6 +723,11 @@ Room load_overworld(const std::filesystem::path& archive,const std::filesystem::
     };
     auto common=load_asset(archive,mods,17356);
     load_minimap(room,member(common.bytes,10));
+    // Scriptwa 8145 enables the world NPC, but FMAP 0x00578544 specifies color zero.
+    auto npc=member(common.bytes,11);
+    valid(word(npc,0)==0x43504e && get<uint16_t>(npc,48)>0 && get<uint16_t>(npc,58)==1883);
+    auto approach=slice(npc,52,172);
+    room.allianceApproach={{real(approach,24),real(approach,28),real(approach,32)},real(approach,20),1883};
     auto enc=member(common.bytes,12);
     valid(word(enc,0)==0x434e45 && word(enc,12)==17352);
     room.encounters.assign(enc.begin(),enc.end());
@@ -720,6 +756,7 @@ Room load_overworld(const std::filesystem::path& archive,const std::filesystem::
                 if(std::abs(face.plane[1])<1e-7f) continue;
                 face.terrain=get<uint16_t>(rec,2);
                 if(rec[0]==1) room.floor.push_back(face);
+                if(get<uint16_t>(rec,0)==2 && get<uint16_t>(m,20)==0xffff) room.solid.push_back(face);
                 if(rec[0]==8 || (rec[0]==4 && face.terrain==4744))
                     room.triggers.push_back({face,face.terrain,rec[0]});
             }
@@ -773,8 +810,10 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
         unsigned file = get<uint16_t>(ev, 4) + 0x43cbu;
         unsigned dest = file >= 18407 && file <= 18411 && (file & 1) ? 1 + (file - 18407) / 2 : 0;
         if((moonArk(room.area) && moonArk(file)) || (fortVerde(room.area) && fortVerde(file)) ||
-           (miningBase(room.area) && miningBase(file)) || (dn10(room.area) && dn10(file)) || (dn23(room.area) && dn23(file)) || (dn13(room.area) && dn13(file)) ||
+           (miningBase(room.area) && miningBase(file)) || (taiga(room.area) && taiga(file)) || (dn10(room.area) && dn10(file)) || (dn23(room.area) && dn23(file)) || (dn13(room.area) && dn13(file)) ||
            (pirateBase(room.area) && pirateBase(file) && get<uint16_t>(ev,0)!=3686)) dest=file;
+        if((wyvern(room.area) && wyvern(file)) || (dn24(room.area) && dn24(file))) dest=file;
+        if(room.area==18649 && file==18647) dest=7;
         if(isTown(room.area)) dest=file==17669?6:file==17937?5:townInterior(file)?file:0;
         if(room.area==18205 && file==17569) dest=file; // 3518 is only an arrival marker in town.
         if(room.area>=5 && file==17355) dest=4;
@@ -816,13 +855,13 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
     if(room.area==17991 || room.area==17997) importMine(17982);
     if(room.area==17991) importMine(17990);
     world(room, mdl,std::move(shared));
-    if(miningBase(room.area) || dn10(room.area) || dn23(room.area)) for(unsigned j=11;j<count && word(member(j),0)==0x4c444d;++j) {
+    if(miningBase(room.area) || taiga(room.area) || dn10(room.area) || dn23(room.area) || dn24(room.area)) for(unsigned j=11;j<count && word(member(j),0)==0x4c444d;++j) {
         auto prop=member(j);
         unsigned id=get<uint16_t>(prop,32);
         if(id==0xffff) continue; // A04 PrtStd emitter clump
         size_t t=132+word(prop,120),size=word(prop,124);
         auto dict=slice(prop,t,size),body=slice(prop,t+size,word(prop,128));
-        if(id==3267 || id==3268 || id==3066 || id==3067) {
+        if((id>=3267 && id<=3272) || id==3066 || id==3067 || id==3070 || id==3071) {
             field_model(room,body,prop,dict,{real(prop,48),real(prop,52),real(prop,56)},-1,-1);
             room.effects.back().doorFlag=id;
         } else {
@@ -838,15 +877,19 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
         for (unsigned i = 0; i < get<uint16_t>(hit, 60); ++i) {
             auto record = slice(hit, 64 + 56ull * i, 56);
             unsigned type = record[0];
-            if (type != 1 && type != 4 && type != 8 && type != 32 && !((town || storyDungeon(room.area)) && type==16)) continue;
+            if (!(town && get<uint16_t>(record,0)==2 && get<uint16_t>(hit,20)==0xffff) && type != 1 && type != 4 && type != 8 && type != 32 && !((town || storyDungeon(room.area)) && type==16)) continue;
             Face face{};
             for (int k = 0; k < 3; ++k)
                 face.vertices[k] = {real(record, 12 + 8 * k), real(record, 16 + 8 * k)};
             for (int k = 0; k < 4; ++k)
                 face.plane[k] = real(record, 40 + 4 * k);
             if (std::abs(face.plane[1]) < 1e-7f) continue;
-            if((room.area==18175 || miningBase(room.area) || dn10(room.area) || dn13(room.area) || pirateBase(room.area)) && type==1) face.terrain=get<uint16_t>(record,2);
-            if (type == 1 || type==16) room.floor.push_back(face);
+            if((room.area==18175 || room.area==18653 || allianceBase(room.area) || miningBase(room.area) || taiga(room.area) || dn10(room.area) || dn13(room.area) || pirateBase(room.area)) && type==1) face.terrain=get<uint16_t>(record,2);
+            // Town type 16 polygons describe event/door placement. They
+            // can span several rooms and bridge holes in the walking mesh.
+            face.placementOnly=town && type==16;
+            if (type == 2) room.solid.push_back(face);
+            else if (type == 1 || type==16) room.floor.push_back(face);
             else room.triggers.push_back({face, get<uint16_t>(record, 2), type});
         }
     }
@@ -854,10 +897,10 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
         // CmmvTalkEvent rows in msg_td0/msg_tm0. Only permanent residents
         // use the default line here. Guest appearances require story flags.
         bool desert=index<17937;
-        unsigned mapId=portMarley(index)?25+(index-17531)/2:eisengrad(index)?44+(index-17569)/2:angelia(index)?4+(index-17489)/2:index==17515?17:desert?94+(index-17669)/2:227+(index-17937)/2;
+        unsigned mapId=falldust(index)?161+(index-17803)/2:tohai(index)?119+(index-17719)/2:portMarley(index)?25+(index-17531)/2:eisengrad(index)?44+(index-17569)/2:angelia(index)?4+(index-17489)/2:index==17515?17:desert?94+(index-17669)/2:227+(index-17937)/2;
         Bytes directory;
-        if(blackMarket(index) || angelia(index) || eisengrad(index) || portMarley(index)) directory=load_asset(archive,mods,2).bytes;
-        auto msg=load_asset(archive,mods,blackMarket(index)?25603:portMarley(index)?25583:eisengrad(index)?25587:angelia(index) || index==17515?25579:desert?25595:25631);
+        if(falldust(index) || tohai(index) || blackMarket(index) || angelia(index) || eisengrad(index) || portMarley(index)) directory=load_asset(archive,mods,2).bytes;
+        auto msg=load_asset(archive,mods,falldust(index)?25607:tohai(index)?25599:blackMarket(index)?25603:portMarley(index)?25583:eisengrad(index)?25587:angelia(index) || index==17515?25579:desert?25595:25631);
         View data=msg.bytes;
         size_t begin=word(data,20),end=word(data,8)>3?word(data,24):data.size();
         valid(begin<=end && end<=data.size());
@@ -873,6 +916,14 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
                 auto n=slice(npc,52+172ull*k,172);
                 FieldObject obj{};
                 obj.id=get<uint16_t>(n,2);
+                if(index==17793 && (stage==105 || stage==118) && obj.id==11) {
+                    obj.pos={real(n,24),real(n,28),real(n,32)};
+                    obj.yaw=real(n,40);
+                    obj.modelFile=19796; obj.idleFile=21558;
+                    room.objects.push_back(obj);
+                    room.contact={{obj.pos.x+real(n,48),obj.pos.y+real(n,52),obj.pos.z+real(n,56)},real(n,20),obj.id};
+                    continue;
+                }
                 if((index==17773 && stage==98 && obj.id==1938) || (index==17937 && stage==96 && obj.id==1973) || (index==17581 && stage==87 && obj.id==1923) || (index==17635 && stage==90 && obj.id==1926) ||
                    (index==17673 && obj.id==1929) || (index==17535 && obj.id==1918) || (index==17701 && obj.id==1928)) {
                     room.contact={{real(n,24)+real(n,48),real(n,28)+real(n,52),real(n,32)+real(n,56)},real(n,20),obj.id};
@@ -883,23 +934,25 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
                     if(get<uint16_t>(data,p)==mapId && get<uint16_t>(data,p+2)==obj.id)
                         obj.message=get<uint16_t>(data,p+8);
                 // TMAP service registrations, indexed by glb_shop row.
+                const bool inn=(mapId==152 && obj.id==219) || (mapId==65 && obj.id==112 && stage==142);
+                if(inn) obj.message=0; // glb_yadoya rows 5 and 2.
                 if(mapId==114 && obj.id==178) { obj.shop=8; obj.message=4443; }
                 if(mapId==113 && obj.id==186) { obj.shop=9; obj.message=4431; }
                 if(mapId==104 && obj.id==212) { obj.shop=10; obj.message=4455; }
                 if(mapId==24 && obj.id==76) { obj.shop=0; obj.message=4335; }
-                if(!obj.message || obj.message==65535) continue;
+                if((!obj.message || obj.message==65535) && !inn) continue;
                 obj.pos={real(n,24),real(n,28),real(n,32)};
                 obj.center={obj.pos.x+real(n,48),obj.pos.y+real(n,52),obj.pos.z+real(n,56)};
                 obj.yaw=real(n,40);
                 obj.radius=real(n,12);
                 obj.reach=real(n,20);
-                if((obj.message>=4937 && obj.message<=4939) || (obj.message>=4786 && obj.message<=4790) || (obj.message>=5159 && obj.message<=5177)) {
+                if(obj.message==5981 || (obj.message>=5743 && obj.message<=5747) || (obj.message>=4937 && obj.message<=4939) || (obj.message>=4786 && obj.message<=4790) || (obj.message>=5159 && obj.message<=5177)) {
                     // Readable shelves use NPC interaction volumes, without a visible actor.
                     room.objects.push_back(obj);
                     continue;
                 }
                 obj.modelFile=19782+get<uint16_t>(n,6)+(obj.id==12?3:0);
-                if(blackMarket(index) || angelia(index) || eisengrad(index) || portMarley(index)) {
+                if(falldust(index) || tohai(index) || blackMarket(index) || angelia(index) || eisengrad(index) || portMarley(index)) {
                     int idle=get<uint16_t>(n,62);
                     if(idle<5000 || idle>=10670) continue;
                     obj.modelFile=get<uint16_t>(directory,0x85306+2*(int(get<uint16_t>(n,6))-324));
@@ -917,6 +970,40 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
             }
         }
     }
+    if(index==17599 && stage==144) {
+        // Scripttc 996-1008 selects the hangar display. Use the disc's c005
+        // Gundam parts and bake the first idle sample into the town geometry.
+        using namespace DirectX;
+        constexpr unsigned parts[]{1920,1959,2037,1998,2115,2076};
+        auto bay=std::find_if(room.markers.begin(),room.markers.end(),[](auto& m){return m.id==4753;});
+        valid(bay!=room.markers.end() && room.rig.empty() && room.suit.empty());
+        load_suit(room,archive,mods,false,parts);
+        auto motion=load_asset(archive,mods,15959);
+        auto start=word(motion.bytes,12);
+        auto idle=animation(slice(motion.bytes,start,12ull+word(motion.bytes,start+4)));
+        auto root=XMMatrixScaling(.45f,.45f,.45f)*XMMatrixRotationY(bay->yaw)*
+                  XMMatrixTranslation(bay->pos.x,bay->pos.y,bay->pos.z);
+        std::vector<XMMATRIX> matrices;
+        for(auto& bone:room.rig) {
+            auto local=XMMatrixIdentity();
+            if(bone.track>=0) {
+                auto& key=idle.tracks.at(bone.track).front();
+                local=XMMatrixRotationQuaternion(XMVectorSet(key.q[0],key.q[1],key.q[2],key.q[3]))*
+                      XMMatrixTranslation(key.p.x,key.p.y,key.p.z);
+            }
+            matrices.push_back(local*(bone.parent<0?root:matrices.at(bone.parent)));
+        }
+        for(auto& part:room.suit) for(auto tri:part.triangles) {
+            for(auto v:{&tri.a,&tri.b,&tri.c}) {
+                auto p=XMVector3TransformCoord(XMVectorSet(v->p.x,v->p.y,v->p.z,1),matrices.at(part.bone));
+                v->p={XMVectorGetX(p),XMVectorGetY(p),XMVectorGetZ(p)};
+                v->r=v->g=v->b=225;
+            }
+            room.triangles.push_back(tri);
+        }
+        room.rig.clear();
+        room.suit.clear();
+    }
     if(room.area>=5 && !storyDungeon(room.area)) {
         valid(found && !room.floor.empty() && !room.triangles.empty());
         room.minimap.entry=room.start;
@@ -924,21 +1011,24 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
     }
     // DN09 has separate NPC groups for the initial assault and later visits.
     if(room.area==18173 && cleared) room.worldCell=24; // invalidate the cached contact geometry
+    if(room.area==18653) room.worldCell=int(defeated&31u);
     if(room.area==18175) room.worldCell=int(verdeWins);
     if(pirateBase(room.area)) room.worldCell=int(defeated)+(cleared?64:0);
     unsigned group=count-2;
     if(room.area==18197) room.worldCell=cleared?33:31;
     if(room.area==18199) room.worldCell=cleared?35:33;
     if(miningBase(room.area)) room.worldCell=int(defeated&0x3fffu)+(cleared?0x4000:0)+(room.area==17999 && stage==73?0x8000:0);
+    if(wyvern(room.area)) room.worldCell=int(defeated&1023u)+(stage>=130?1024:0);
+    if(taiga(room.area)) room.worldCell=int(defeated&63u);
     if(dn10(room.area)) room.worldCell=int(defeated&31u)+(cleared?64:0);
-    if(fortVerde(room.area) || dn10(room.area) || dn13(room.area)) while(group>10 && word(member(group-1),0)==0x43504e) --group;
+    if(fortVerde(room.area) || taiga(room.area) || dn10(room.area) || dn13(room.area)) while(group>10 && word(member(group-1),0)==0x43504e) --group;
     // Scriptdm member 1 selects the second NPC group on the siege visit.
     if(dn13(room.area) && room.area<=18205 && stage>=80 && stage<=84) {
         ++group;
         room.worldCell=(siegeCutaway?0x20000:0x10000)+int(defeated);
     }
     auto npc = member(group);
-    if(miningBase(room.area) || dn10(room.area)) {
+    if(miningBase(room.area) || taiga(room.area) || dn10(room.area)) {
         size_t markers=52+172ull*get<uint16_t>(npc,48);
         for(unsigned k=0;k<get<uint16_t>(npc,50);++k) {
             auto rec=slice(npc,markers+28ull*k,28);
@@ -956,7 +1046,7 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
             prop.reach+=real(member(7),64);
             prop.radius+=real(member(7),64);
         }
-        if(dn23(room.area) && model==1229) {
+        if((dn23(room.area) && model==1229) || (room.area==18651 && model==1230)) {
             field_object(room,archive,mods,actor);
             auto& sw=room.objects.back();
             sw.reach+=real(member(7),64);
@@ -973,6 +1063,16 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
             continue;
         }
         if (model<1300 || model>=0x779 || (get<uint16_t>(actor,4)&0x8000)) continue;
+        if(room.area==18023 && model==1337) {
+            if(stage!=133) continue;
+            room.defenders.push_back({{real(actor,24),real(actor,28),real(actor,32)},
+                                      real(actor,20)+real(member(7),64),model});
+        }
+        if(wyvern(room.area) && ravineFight(model)) {
+            if((model==1347 && stage>=130) || (defeated&(1u<<(model-1338)))) continue;
+            room.defenders.push_back({{real(actor,24),real(actor,28),real(actor,32)},
+                                      real(actor,20)+real(member(7),64),model});
+        }
         if(dn13(room.area) && siegeFight(model)) {
             if((defeated&siegeBit(model)) || (model>=1532 && !(defeated&Story::siegeActive))) continue;
             room.defenders.push_back({{real(actor,24),real(actor,28),real(actor,32)},
@@ -1000,6 +1100,11 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
                 continue;
             } else if(model==1335) continue;
         }
+        if(room.area==18193 && taigaFight(model)) {
+            if(defeated&(1u<<(model-1503))) continue;
+            room.defenders.push_back({{real(actor,24),real(actor,28),real(actor,32)},
+                real(actor,20)+real(member(7),64),model});
+        }
         if(dn10(room.area) && model>=1462 && model<=1467) {
             if(model==1462 ? cleared : (defeated&(1u<<(model-1463)))) continue;
             room.defenders.push_back({{real(actor,24),real(actor,28),real(actor,32)},
@@ -1009,6 +1114,15 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
             if(model==1352) {
                 if(!cleared || (defeated&128u)) continue;
             } else if((cleared && (model==1356 || model==1358)) || (defeated & (1u<<(model-1353)))) continue;
+            room.defenders.push_back({{real(actor,24),real(actor,28),real(actor,32)},
+                real(actor,20)+real(member(7),64),model});
+        }
+        if(room.area==18653 && ((model==1767 && (stage==109 || stage==110)) ||
+                               (model==1769 && stage==111))) {
+            room.contact={{real(actor,24),real(actor,28),real(actor,32)},real(actor,20)+real(member(7),64),model};
+        }
+        if(room.area==18653 && dn24Fight(model)) {
+            if(defeated&(1u<<(model-1764))) continue;
             room.defenders.push_back({{real(actor,24),real(actor,28),real(actor,32)},
                 real(actor,20)+real(member(7),64),model});
         }

@@ -11,14 +11,21 @@ inline bool siegeFight(unsigned id) { return id>=1525 && id<=1538; }
 inline unsigned siegeBit(unsigned id) { return 1u<<(id-1525); }
 inline bool mineFight(unsigned id) { return (id>=1321 && id<=1329) || (id>=1331 && id<=1334); }
 inline unsigned mineBit(unsigned id) { return 1u<<(id-1321); }
+inline bool allianceBase(unsigned area) { return area==18041; }
+inline bool taiga(unsigned area) { return area>=18191 && area<=18195 && (area&1); }
+inline bool taigaFight(unsigned id) { return id>=1503 && id<=1508; }
 inline bool dn10(unsigned area) { return area>=18179 && area<=18183 && (area&1); }
+inline bool dn24Fight(unsigned id) { return (id>=1764 && id<=1766) || id==1768; }
+inline bool ravineFight(unsigned id) { return id>=1338 && id<=1347; }
+inline bool wyvern(unsigned area) { return area>=18001 && area<=18023 && (area&1); }
+inline bool dn24(unsigned area) { return area==7 || (area>=18649 && area<=18653 && (area&1)); }
 inline bool dn23(unsigned area) { return area>=18639 && area<=18645 && (area&1); }
 inline bool pirateBase(unsigned area) { return area>=18025 && area<=18039 && (area&1); }
 inline bool dn13(unsigned area) { return area>=18197 && area<=18257 && (area&1); }
 inline bool fortVerde(unsigned area) { return area>=18173 && area<=18177 && (area&1); }
 inline bool moonArk(unsigned area) { return area>=17953 && area<=17979 && (area&1); }
 
-inline bool storyDungeon(unsigned area) { return miningBase(area) || dn10(area) || dn23(area) || moonArk(area) || fortVerde(area) || dn13(area) || pirateBase(area); }
+inline bool storyDungeon(unsigned area) { return allianceBase(area) || wyvern(area) || (area!=7 && dn24(area)) || miningBase(area) || taiga(area) || dn10(area) || dn23(area) || moonArk(area) || fortVerde(area) || dn13(area) || pirateBase(area); }
 inline bool contactCleared(unsigned area,unsigned stage) {
     return stage>=(miningBase(area)?71:dn10(area)?60:dn23(area)?(area==18641?54:57):pirateBase(area)?(area==18039?47:46):area==18199?35:dn13(area)?33:fortVerde(area)?24:moonArk(area)?17:4);
 }
@@ -51,30 +58,37 @@ struct Story {
     uint32_t system02{}; // Scriptdw array bits 99[14], 100[24], 99[58].
     uint16_t tremmieHp=0xffff, tremmieExp{}, tremmieUpgrade{}, thirdSlot{};
     uint32_t samniaSeen{}; // Scripttd variable 54.
-    uint16_t gavengerHp=0xffff, gavengerExp{}, gavengerUpgrade{}, reserved{};
+    uint16_t gavengerHp=0xffff, gavengerExp{}, gavengerUpgrade{}, dn24Switch{}; // Previously reserved. Scriptdx 100[25] and 99[59].
     uint16_t reznerHp=0xffff, reznerExp{}, reznerUpgrade{}, siegeWins{};
+    uint16_t liFangHp=0xffff, liFangExp{}, liFangUpgrade{}, taigaDoor{}; // Scriptdl event array 99[8], previously reserved.
     static constexpr uint16_t siegeActive=0x4000, siegeWave=0x3f80;
-    bool reznerJoined() const { return stage>=81 && stage<85; }
+    bool vargasJoined() const { return stage>=108 && stage<138; }
+    bool halRejoined() const { return stage>=147; }
+    bool gundamStored() const { return stage>=146; }
+    bool sniperStored() const { return stage>=138; }
+    bool reznerJoined() const { return (stage>=81 && stage<85) || stage>=151; }
     bool gavengerJoined() const { return stage>=71; }
     enum : uint32_t { CardDoor=1, SwitchOn=2, ExitDoor=4 };
     static constexpr uint32_t maxCredits=999999;
     void addCredits(unsigned amount) {
         credits=amount>maxCredits-credits?maxCredits:credits+amount;
     }
+    bool liFangJoined() const { return stage>=132 && stage<=134; }
+    bool fritzAway() const { return stage==118 || stage==119 || (stage>=122 && stage<=126) || (stage>=128 && stage<=156); }
     bool tremmieJoined() const { return stage>=60; }
     bool aeonActive() const { return stage>=30; }
     bool thirdActive() const { return halActive() || aeonActive(); }
-    unsigned thirdId() const { return thirdSlot==3?7:thirdSlot==2?4:thirdSlot?3:aeonActive()?1:8; }
-    uint16_t& thirdHp() { return thirdSlot==3?reznerHp:thirdSlot==2?gavengerHp:thirdSlot?tremmieHp:aeonActive()?aeonHp:halHp; }
-    uint16_t& thirdExp() { return thirdSlot==3?reznerExp:thirdSlot==2?gavengerExp:thirdSlot?tremmieExp:aeonActive()?aeonExp:halExp; }
-    uint16_t& thirdUpgrade() { return thirdSlot==3?reznerUpgrade:thirdSlot==2?gavengerUpgrade:thirdSlot?tremmieUpgrade:aeonActive()?aeonUpgrade:halUpgrade; }
-    uint16_t thirdHp() const { return thirdSlot==3?reznerHp:thirdSlot==2?gavengerHp:thirdSlot?tremmieHp:aeonActive()?aeonHp:halHp; }
-    uint16_t thirdUpgrade() const { return thirdSlot==3?reznerUpgrade:thirdSlot==2?gavengerUpgrade:thirdSlot?tremmieUpgrade:aeonActive()?aeonUpgrade:halUpgrade; }
+    unsigned thirdId() const { return thirdSlot==5?8:thirdSlot==4?6:thirdSlot==3?7:thirdSlot==2?4:thirdSlot?3:aeonActive()?1:8; }
+    uint16_t& thirdHp() { return thirdSlot==5?halHp:thirdSlot==4?liFangHp:thirdSlot==3?reznerHp:thirdSlot==2?gavengerHp:thirdSlot?tremmieHp:aeonActive()?aeonHp:halHp; }
+    uint16_t& thirdExp() { return thirdSlot==5?halExp:thirdSlot==4?liFangExp:thirdSlot==3?reznerExp:thirdSlot==2?gavengerExp:thirdSlot?tremmieExp:aeonActive()?aeonExp:halExp; }
+    uint16_t& thirdUpgrade() { return thirdSlot==5?halUpgrade:thirdSlot==4?liFangUpgrade:thirdSlot==3?reznerUpgrade:thirdSlot==2?gavengerUpgrade:thirdSlot?tremmieUpgrade:aeonActive()?aeonUpgrade:halUpgrade; }
+    uint16_t thirdHp() const { return thirdSlot==5?halHp:thirdSlot==4?liFangHp:thirdSlot==3?reznerHp:thirdSlot==2?gavengerHp:thirdSlot?tremmieHp:aeonActive()?aeonHp:halHp; }
+    uint16_t thirdUpgrade() const { return thirdSlot==5?halUpgrade:thirdSlot==4?liFangUpgrade:thirdSlot==3?reznerUpgrade:thirdSlot==2?gavengerUpgrade:thirdSlot?tremmieUpgrade:aeonActive()?aeonUpgrade:halUpgrade; }
     bool halActive() const { return stage==25 || stage==26; }
     static constexpr unsigned weapon[2]{478,550};
     bool operator==(const Story&) const = default;
 };
-static_assert(sizeof(Story)==80 && offsetof(Story,reznerHp)==72 && offsetof(Story,gavengerHp)==64 && offsetof(Story,samniaSeen)==60 && offsetof(Story,tremmieHp)==52 && offsetof(Story,system02)==48 && offsetof(Story,bountyPaid)==44 && offsetof(Story,dockSeen)==40 && offsetof(Story,credits)==36 && offsetof(Story,aeonHp)==30 && offsetof(Story,halHp)==24 && offsetof(Story,verdeWins)==22 && offsetof(Story,fritzHp)==10);
+static_assert(sizeof(Story)==88 && offsetof(Story,liFangHp)==80 && offsetof(Story,reznerHp)==72 && offsetof(Story,gavengerHp)==64 && offsetof(Story,samniaSeen)==60 && offsetof(Story,tremmieHp)==52 && offsetof(Story,system02)==48 && offsetof(Story,bountyPaid)==44 && offsetof(Story,dockSeen)==40 && offsetof(Story,credits)==36 && offsetof(Story,aeonHp)==30 && offsetof(Story,halHp)==24 && offsetof(Story,verdeWins)==22 && offsetof(Story,fritzHp)==10);
 struct Checkpoint {
     std::string pilot;
     float x, y, z, yaw, facing;

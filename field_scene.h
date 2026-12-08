@@ -23,6 +23,7 @@ struct Face {
     unsigned terrain{};
     std::array<std::array<float, 2>, 3> vertices;
     std::array<float, 4> plane;
+    bool placementOnly{};
 };
 struct GlowKey {
     Point scale{1,1,1};
@@ -98,9 +99,11 @@ inline bool angelia(unsigned id) {
 }
 inline bool portMarley(unsigned id) { return id>=17531 && id<=17567 && (id&1); }
 inline bool eisengrad(unsigned id) { return id>=17569 && id<=17663 && (id&1); }
+inline bool falldust(unsigned id) { return id>=17803 && id<=17823 && (id&1); }
+inline bool tohai(unsigned id) { return id>=17719 && id<=17769 && (id&1); }
 inline bool blackMarket(unsigned id) { return id>=17771 && id<=17793 && (id&1); }
 inline bool townInterior(unsigned id) {
-    return blackMarket(id) || portMarley(id) || eisengrad(id) || angelia(id) || ((id&1) && ((id>=17671 && id<=17717) || (id>=17939 && id<=17943)));
+    return falldust(id) || tohai(id) || blackMarket(id) || portMarley(id) || eisengrad(id) || angelia(id) || ((id&1) && ((id>=17671 && id<=17717) || (id>=17939 && id<=17943)));
 }
 inline bool isTown(unsigned area) { return area==18855 || area==5 || area==6 || area==17515 || townInterior(area); }
 struct FieldObject {
@@ -142,6 +145,7 @@ struct Room {
     DungeonCamera camera;
     BattleStage stage;
     Contact contact;
+    Contact allianceApproach;
     std::vector<Contact> defenders;
     std::vector<EncounterModel> effects;
     std::vector<FieldObject> objects;
@@ -154,17 +158,19 @@ struct Room {
     std::vector<Bone> rig;
     std::vector<Part> suit;
     std::array<Clip, 3> clips;
-    std::array<Clip,7> turnClips;
+    std::array<Clip,8> turnClips;
     std::vector<Atlas> textures;
     std::vector<Triangle> triangles;
     unsigned system02Flags{}, movingDoor{};
     float doorTime{};
     std::vector<Part> flares;
-    std::vector<Face> floor;
+    std::vector<float> sceneOpacity,sceneUOffset;
+    std::vector<Face> floor,solid;
     Point start{};
     float yaw{};
 };
 void read_camera(Room&, const Bytes&);
+BattleShot test_camera(const std::filesystem::path& archive,const Bytes& module,unsigned id);
 Arrival opening_transfer(const std::filesystem::path& archive, const std::filesystem::path& mods);
 struct BattleSetup;
 Room load_first_arena(const std::filesystem::path& archive, const std::filesystem::path& mods,const BattleSetup* encounter=nullptr);

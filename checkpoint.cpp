@@ -23,7 +23,7 @@ void mapTag(char (&tag)[12],unsigned area) {
         return;
     }
     std::memcpy(tag,"MSPC1-0000",11);
-    unsigned id=dn23(area)?575+(area-18639)/2:236+(area-17953)/2; // DN09 starts at MAP 346.
+    unsigned id=dn24(area)?579+(area-18647)/2:dn23(area)?575+(area-18639)/2:236+(area-17953)/2; // DN09 starts at MAP 346.
     for(int k=9;k>=6;--k,id>>=4) tag[k]="0123456789ABCDEF"[id&15];
 }
 struct Record {
@@ -48,9 +48,15 @@ uint32_t saveHash(const Record& r,const FieldInventory& inventory,const Story* s
     if(story) for(size_t i=0;i<length;++i) h=(h^reinterpret_cast<const uint8_t*>(story)[i])*16777619u;
     return h;
 }
-bool valid(const Checkpoint& c,bool legacy=false,bool beforeDom=false) {
+bool valid(const Checkpoint& c,bool legacy=false,bool beforeDom=false,bool beforeLiFang=false) {
     auto& s=c.story;
-    if(s.reserved) return false;
+    if(s.stage>=135 && wyvern(c.area)) return false;
+    if(s.fritzAway() && (!s.reserve || c.inventory.items[933]!=1)) return false;
+    if(s.dn24Switch>1 || (s.dn24Switch && s.stage<109) || (s.stage>=110 && !s.dn24Switch)) return false;
+    if(s.taigaDoor>1 || (s.taigaDoor && s.stage<148) || s.thirdSlot>5 || (s.thirdSlot==5 && !s.halRejoined()) || (s.thirdSlot==4 && !s.liFangJoined())) return false;
+    if(s.stage>=132 && !beforeLiFang) {
+        if(s.liFangHp>1000 || s.liFangUpgrade>8) return false;
+    } else if(s.thirdSlot==4 || s.liFangHp!=0xffff || s.liFangExp || s.liFangUpgrade) return false;
     if(!s.reznerJoined() && s.thirdSlot==3) return false;
     if(s.stage>=81) {
         if(s.reznerHp>1000 || s.reznerUpgrade>8 || s.siegeWins>0x7fff) return false;
@@ -62,7 +68,7 @@ bool valid(const Checkpoint& c,bool legacy=false,bool beforeDom=false) {
         if(s.gavengerHp>1000 || s.gavengerUpgrade>8) return false;
     } else if(s.gavengerHp!=0xffff || s.gavengerExp || s.gavengerUpgrade || s.thirdSlot==2) return false;
     if(s.tremmieJoined() && !legacy) {
-        if(s.tremmieHp>1000 || s.tremmieUpgrade>8 || s.thirdSlot>3) return false;
+        if(s.tremmieHp>1000 || s.tremmieUpgrade>8) return false;
     } else if(s.tremmieHp!=0xffff || s.tremmieExp || s.tremmieUpgrade || s.thirdSlot) return false;
     if(s.samniaSeen>1 || (s.samniaSeen && s.stage<65)) return false;
     auto flags=c.story.system02;
@@ -76,14 +82,14 @@ bool valid(const Checkpoint& c,bool legacy=false,bool beforeDom=false) {
     if(c.story.stage<25 ? (c.story.halHp!=0xffff || c.story.halExp || c.story.halUpgrade) :
         (c.story.verdeWins!=31 || c.story.halHp>1000 || c.story.halUpgrade>8)) return false;
     if(c.story.verdeWins>31 || (c.story.verdeWins && c.story.stage<24)) return false;
-    if(c.story!=Story{} && (!c.fullStock || (c.story.stage!=4 && (c.story.stage<6 || (c.story.stage>8 && c.story.stage!=10 && c.story.stage!=12 && c.story.stage!=13 && c.story.stage!=15 && c.story.stage!=16 && c.story.stage!=18 && c.story.stage!=20 && c.story.stage!=22 && c.story.stage!=23 && c.story.stage!=24 && c.story.stage!=26 && c.story.stage!=28 && c.story.stage!=29 && c.story.stage!=30 && c.story.stage!=31 && c.story.stage!=33 && c.story.stage!=35 && c.story.stage!=39 && c.story.stage!=41 && c.story.stage!=44 && c.story.stage!=45 && c.story.stage!=46 && c.story.stage!=47 && c.story.stage!=52 && c.story.stage!=53 && c.story.stage!=54 && c.story.stage!=55 && c.story.stage!=57 && c.story.stage!=60 && c.story.stage!=61 && c.story.stage!=62 && c.story.stage!=64 && c.story.stage!=65 && c.story.stage!=67 && c.story.stage!=69 && c.story.stage!=70 && c.story.stage!=71 && c.story.stage!=73 && c.story.stage!=79 && c.story.stage!=80 && c.story.stage!=81 && c.story.stage!=82 && c.story.stage!=83 && c.story.stage!=84 && c.story.stage!=86 && (c.story.stage<87 || (c.story.stage==93 || c.story.stage==99 || c.story.stage>100))))) || c.story.companion!=2 || (!c.story.hp && (!c.story.halActive() || !c.story.halHp) && (!c.story.aeonActive() || !s.thirdHp()) && (!c.story.fritzHp || c.story.reserve || c.story.fritzHp==0xffff)))) return false;
+    if(c.story!=Story{} && (!c.fullStock || (c.story.stage!=4 && (c.story.stage<6 || (c.story.stage>8 && c.story.stage!=10 && c.story.stage!=12 && c.story.stage!=13 && c.story.stage!=15 && c.story.stage!=16 && c.story.stage!=18 && c.story.stage!=20 && c.story.stage!=22 && c.story.stage!=23 && c.story.stage!=24 && c.story.stage!=26 && c.story.stage!=28 && c.story.stage!=29 && c.story.stage!=30 && c.story.stage!=31 && c.story.stage!=33 && c.story.stage!=35 && c.story.stage!=39 && c.story.stage!=41 && c.story.stage!=44 && c.story.stage!=45 && c.story.stage!=46 && c.story.stage!=47 && c.story.stage!=52 && c.story.stage!=53 && c.story.stage!=54 && c.story.stage!=55 && c.story.stage!=57 && c.story.stage!=60 && c.story.stage!=61 && c.story.stage!=62 && c.story.stage!=64 && c.story.stage!=65 && c.story.stage!=67 && c.story.stage!=69 && c.story.stage!=70 && c.story.stage!=71 && c.story.stage!=73 && c.story.stage!=79 && c.story.stage!=80 && c.story.stage!=81 && c.story.stage!=82 && c.story.stage!=83 && c.story.stage!=84 && c.story.stage!=86 && (c.story.stage<87 || (c.story.stage==93 || c.story.stage==99 || (c.story.stage>100 && c.story.stage!=105 && c.story.stage!=108 && c.story.stage!=109 && c.story.stage!=110 && c.story.stage!=113 && c.story.stage!=118 && c.story.stage!=119 && (c.story.stage<122 || c.story.stage>126) && (c.story.stage<128 || (c.story.stage>133 && c.story.stage!=135 && c.story.stage!=138 && c.story.stage!=139 && c.story.stage!=146 && c.story.stage!=147 && c.story.stage!=148 && c.story.stage!=150 && c.story.stage!=151 && c.story.stage!=153 && c.story.stage!=154 && c.story.stage!=156)))))))) || c.story.companion!=2 || (!c.story.hp && (!c.story.halActive() || !c.story.halHp) && (!c.story.aeonActive() || !s.thirdHp()) && (!c.story.fritzHp || c.story.reserve || c.story.fritzHp==0xffff)))) return false;
     if((c.story.stage>=8 && c.inventory.items[932]!=(c.story.stage>=15?0:1)) || (c.story.stage<8 && c.inventory.items[932])) return false;
     if(c.story.fritzUpgrade>8 || c.story.reserve>1 || (c.story.fritzHp!=0xffff && c.story.fritzHp>1000)) return false;
     for(int i=0;i<2;++i) if(c.story.owner[i]>2 || (c.story.owner[i] && !c.inventory.items[Story::weapon[i]])) return false;
     if(c.durability>8 || (!c.fullStock && c.durability)) return false;
     for(auto count:c.inventory.items) if(count>99) return false;
     if (!(c.pitch >= -1.15f && c.pitch <= .08f && c.distance >= 15 && c.distance <= 44)) return false;
-    if (c.area < 1 || (c.area>4 && (miningBase(c.area)?c.story.stage<70:dn10(c.area)?c.story.stage<6:dn23(c.area)?(c.story.stage<6 || (c.area>=18643 && !(flags&Story::CardDoor)) || (c.area==18645 && !(flags&Story::ExitDoor))):pirateBase(c.area)?c.story.stage<45:dn13(c.area)?(c.story.stage<31 || (c.area>18197 && c.story.stage<33)):fortVerde(c.area)?c.story.stage<23:(!moonArk(c.area) || c.story.stage<16))) || (c.area==4 && c.story.stage<6) || c.pilot.empty() || c.pilot.size() > 12 ||
+    if (c.area < 1 || (c.area>4 && (allianceBase(c.area)?s.stage<156:wyvern(c.area)?c.story.stage<129:dn24(c.area)?(c.area!=18649 || c.story.stage<108):miningBase(c.area)?c.story.stage<70:taiga(c.area)?(c.area!=18195 || c.story.stage<148):dn10(c.area)?c.story.stage<6:dn23(c.area)?(c.story.stage<6 || (c.area>=18643 && !(flags&Story::CardDoor)) || (c.area==18645 && !(flags&Story::ExitDoor))):pirateBase(c.area)?c.story.stage<45:dn13(c.area)?(c.story.stage<31 || (c.area>18197 && c.story.stage<33)):fortVerde(c.area)?c.story.stage<23:(!moonArk(c.area) || c.story.stage<16))) || (c.area==4 && c.story.stage<6) || c.pilot.empty() || c.pilot.size() > 12 ||
         c.pilot.find_first_not_of(' ') == std::string::npos ||
         std::any_of(c.pilot.begin(), c.pilot.end(), [](unsigned char b){ return b < 32; }))
         return false;
@@ -118,7 +124,7 @@ bool SaveSlot::write(const Checkpoint& c) const {
     r.tag[11]=char(c.durability);
     std::copy(c.pilot.begin(), c.pilot.end(), r.name);
     bool extended=c.story!=Story{};
-    if(extended) r.tag[4]=c.mapCamera?'X':'W';
+    if(extended) r.tag[4]=c.mapCamera?'Z':'Y';
     r.hash = saveHash(r,c.inventory,extended?&c.story:nullptr);
     auto tmp = file;
     tmp += L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
@@ -148,7 +154,8 @@ std::optional<Checkpoint> SaveSlot::read(std::string& status) const {
     if (!in.read(reinterpret_cast<char*>(&r), prefix)) return {};
     FieldInventory inventory{};
     Story story;
-    bool gyan=r.tag[4]=='W' || r.tag[4]=='X';
+    bool cannon=r.tag[4]=='Y' || r.tag[4]=='Z';
+    bool gyan=cannon || r.tag[4]=='W' || r.tag[4]=='X';
     bool dom=gyan || r.tag[4]=='U' || r.tag[4]=='V';
     bool samnia=dom || r.tag[4]=='S' || r.tag[4]=='T';
     bool tremmie=samnia || r.tag[4]=='Q' || r.tag[4]=='R';
@@ -159,12 +166,12 @@ std::optional<Checkpoint> SaveSlot::read(std::string& status) const {
     bool hal=modern || r.tag[4]=='G' || r.tag[4]=='H';
     bool defenders=hal || r.tag[4]=='E' || r.tag[4]=='F';
     bool party=defenders || r.tag[4]=='C' || r.tag[4]=='D';
-    size_t storyBytes=gyan?sizeof(Story):dom?offsetof(Story,reznerHp):samnia?offsetof(Story,gavengerHp):tremmie?offsetof(Story,samniaSeen):system02?offsetof(Story,tremmieHp):bounty?offsetof(Story,system02):dock?offsetof(Story,bountyPaid):modern?offsetof(Story,dockSeen):hal?offsetof(Story,aeonHp):defenders?offsetof(Story,halHp):party?offsetof(Story,verdeWins):offsetof(Story,fritzHp);
+    size_t storyBytes=cannon?sizeof(Story):gyan?offsetof(Story,liFangHp):dom?offsetof(Story,reznerHp):samnia?offsetof(Story,gavengerHp):tremmie?offsetof(Story,samniaSeen):system02?offsetof(Story,tremmieHp):bounty?offsetof(Story,system02):dock?offsetof(Story,bountyPaid):modern?offsetof(Story,dockSeen):hal?offsetof(Story,aeonHp):defenders?offsetof(Story,halHp):party?offsetof(Story,verdeWins):offsetof(Story,fritzHp);
     bool progress=party || r.tag[4]=='A' || r.tag[4]=='B';
     bool stock=progress || r.tag[4]=='6' || r.tag[4]=='7';
     auto durability=uint8_t(stock?r.tag[11]:0);
     bool extended=stock || r.tag[4]=='4' || r.tag[4]=='5';
-    bool mapCamera = r.tag[4]=='X' || r.tag[4]=='V' || r.tag[4]=='T' || r.tag[4]=='R' || r.tag[4]=='P' || r.tag[4]=='N' || r.tag[4]=='L' || r.tag[4]=='J' || r.tag[4]=='H' || r.tag[4]=='F' || r.tag[4]=='D' || r.tag[4]=='B' || r.tag[4] == '3' || r.tag[4]=='5' || r.tag[4]=='7';
+    bool mapCamera = r.tag[4]=='Z' || r.tag[4]=='X' || r.tag[4]=='V' || r.tag[4]=='T' || r.tag[4]=='R' || r.tag[4]=='P' || r.tag[4]=='N' || r.tag[4]=='L' || r.tag[4]=='J' || r.tag[4]=='H' || r.tag[4]=='F' || r.tag[4]=='D' || r.tag[4]=='B' || r.tag[4] == '3' || r.tag[4]=='5' || r.tag[4]=='7';
     if (r.tag[4] == '1') {
         uint32_t oldHash;
         if (!in.read(reinterpret_cast<char*>(&oldHash), 4) || oldHash != checksum(r, prefix)) return {};
@@ -186,7 +193,7 @@ std::optional<Checkpoint> SaveSlot::read(std::string& status) const {
     unsigned area = 1;
     while (area <= 4 && std::memcmp(r.tag, signatures[area - 1], sizeof r.tag)) ++area;
     if(area>4) {
-        for(unsigned file=17953;file<=18645;file+=2) {
+        for(unsigned file=17953;file<=18653;file+=2) {
             if(!storyDungeon(file)) continue;
             char tag[12]{};
             mapTag(tag,file);
@@ -194,8 +201,8 @@ std::optional<Checkpoint> SaveSlot::read(std::string& status) const {
         }
     }
     Checkpoint c{std::string(r.name, strnlen(r.name, sizeof r.name)), r.x, r.y, r.z, r.yaw, r.facing, area, r.pitch, r.distance, mapCamera,inventory,stock,durability,story};
-    if (!valid(c,!tremmie,!dom)) return {};
-    status = miningBase(area)?"MINING BASE / "+std::to_string(1+(area-17981)/2):dn10(area)?"DN10 / "+std::to_string(1+(area-18179)/2):dn23(area)?"G SYSTEM 02 / "+std::to_string(1+(area-18639)/2):pirateBase(area)?"PIRATE BASE / "+std::to_string(1+(area-18025)/2):dn13(area)?"EISENGRAD / "+std::to_string(1+(area-18197)/2):fortVerde(area)?"FORT VERDE / "+std::to_string(1+(area-18173)/2):moonArk(area)?"MOON ARK / "+std::to_string(1+(area-17953)/2):area==4?"WORLD MAP":"G SYSTEM 01 / " + std::to_string(area);
+    if (!valid(c,!tremmie,!dom,!cannon)) return {};
+    status = wyvern(area)?"WYVERN RAVINE / "+std::to_string(1+(area-18001)/2):area==18649?"DN24 / 2":miningBase(area)?"MINING BASE / "+std::to_string(1+(area-17981)/2):taiga(area)?"FORT TAIGA / "+std::to_string(1+(area-18191)/2):dn10(area)?"DN10 / "+std::to_string(1+(area-18179)/2):dn23(area)?"G SYSTEM 02 / "+std::to_string(1+(area-18639)/2):pirateBase(area)?"PIRATE BASE / "+std::to_string(1+(area-18025)/2):dn13(area)?"EISENGRAD / "+std::to_string(1+(area-18197)/2):fortVerde(area)?"FORT VERDE / "+std::to_string(1+(area-18173)/2):moonArk(area)?"MOON ARK / "+std::to_string(1+(area-17953)/2):area==4?"WORLD MAP":"G SYSTEM 01 / " + std::to_string(area);
     return c;
 }
 void SaveSlot::test_storage() const {
@@ -232,14 +239,14 @@ void SaveSlot::test_storage() const {
         legacy.mapCamera=version=='3';
         if(read(status)!=legacy) throw std::runtime_error("Camera checkpoint migration failed");
     }
-    for(char version:{'A','B','C','D','E','F','G','H','I','J','K','L','M','N','O','P','Q','R','S','T','U','V'}) {
+    for(char version:{'A','B','C','D','E','F','G','H','I','J','K','L','M','N','O','P','Q','R','S','T','U','V','W','X'}) {
         Checkpoint old=c;
         old.fullStock=true;
-        old.mapCamera=version=='B' || version=='D' || version=='F' || version=='H' || version=='J' || version=='L' || version=='N' || version=='P' || version=='R' || version=='T' || version=='V';
+        old.mapCamera=version=='X' || version=='B' || version=='D' || version=='F' || version=='H' || version=='J' || version=='L' || version=='N' || version=='P' || version=='R' || version=='T' || version=='V';
         old.story={4,75,10,218,2};
         r.tag[4]=version;
         if(version>='I') { old.story.legacyCredits=0; old.story.credits=218; }
-        size_t n=version>='U'?offsetof(Story,reznerHp):version>='S'?offsetof(Story,gavengerHp):version>='Q'?offsetof(Story,samniaSeen):version>='O'?offsetof(Story,tremmieHp):version>='M'?offsetof(Story,system02):version>='K'?offsetof(Story,bountyPaid):version>='I'?offsetof(Story,dockSeen):version>='G'?offsetof(Story,aeonHp):version>='E'?offsetof(Story,halHp):version>='C'?offsetof(Story,verdeWins):offsetof(Story,fritzHp);
+        size_t n=version>='W'?offsetof(Story,liFangHp):version>='U'?offsetof(Story,reznerHp):version>='S'?offsetof(Story,gavengerHp):version>='Q'?offsetof(Story,samniaSeen):version>='O'?offsetof(Story,tremmieHp):version>='M'?offsetof(Story,system02):version>='K'?offsetof(Story,bountyPaid):version>='I'?offsetof(Story,dockSeen):version>='G'?offsetof(Story,aeonHp):version>='E'?offsetof(Story,halHp):version>='C'?offsetof(Story,verdeWins):offsetof(Story,fritzHp);
         r.hash=saveHash(r,old.inventory,&old.story,n);
         std::ofstream(file,std::ios::binary).write(reinterpret_cast<const char*>(&r),sizeof r)
             .write(reinterpret_cast<const char*>(&old.inventory),sizeof old.inventory)
@@ -247,6 +254,39 @@ void SaveSlot::test_storage() const {
         old.story.legacyCredits=0;
         old.story.credits=218;
         if(read(status)!=old) throw std::runtime_error("Companion save migration");
+        if(version=='W' || version=='X') {
+            auto joined=old;
+            auto& s=joined.story;
+            s.stage=132; s.verdeWins=31; s.halHp=1; s.aeonHp=100; s.tremmieHp=270;
+            s.gavengerHp=380; s.thirdSlot=2; s.samniaSeen=1; s.reznerHp=100;
+            s.siegeWins=Story::siegeActive|Story::siegeWave;
+            s.dn24Switch=1; s.reserve=1; joined.inventory.items[933]=1;
+            r.hash=saveHash(r,joined.inventory,&s,n);
+            std::ofstream(file,std::ios::binary).write(reinterpret_cast<const char*>(&r),sizeof r)
+                .write(reinterpret_cast<const char*>(&joined.inventory),sizeof joined.inventory)
+                .write(reinterpret_cast<const char*>(&s),n);
+            if(read(status)!=joined) throw std::runtime_error("Legacy Ravine save");
+            s.thirdSlot=4; s.liFangHp=420; s.liFangExp=1000;
+            if(!write(joined) || read(status)!=joined) throw std::runtime_error("Guncannon save");
+            auto bad=joined;
+            bad.story.stage=129;
+            if(write(bad)) throw std::runtime_error("Premature Li Fang");
+            bad.story.stage=134;
+            if(write(bad)) throw std::runtime_error("Mid-battle Apsalus save");
+            bad.story.stage=135;
+            bad.area=4;
+            if(write(bad)) throw std::runtime_error("Departed Li Fang in active slot");
+            bad.story.thirdSlot=2;
+            bad.area=18023;
+            if(write(bad)) throw std::runtime_error("Post-battle Ravine checkpoint");
+            bad.area=4;
+            if(!write(bad) || read(status)!=bad || !write(joined))
+                throw std::runtime_error("Post-battle world save");
+            bad=joined; bad.story.liFangUpgrade=9;
+            if(write(bad)) throw std::runtime_error("Invalid Guncannon upgrade");
+            bad=joined; bad.story.hp=bad.story.liFangHp=0;
+            if(write(bad) || read(status)!=joined) throw std::runtime_error("Invalid Ravine party");
+        }
         if(version=='U' || version=='V') {
             auto joined=old;
             auto& s=joined.story;

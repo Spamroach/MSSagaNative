@@ -307,11 +307,14 @@ void DungeonEvents::enterMoonArk(const Bytes& script) {
 // EVTM command 0x49 uses the BMAP id/team table, followed by FMAP_EncountTeam.
 static std::array<uint16_t,5> courtyardTeam(const Bytes& pack,unsigned team);
 std::array<uint16_t,5> DungeonEvents::defenderTeam(const Bytes& overlay,const Bytes& pack,unsigned id) {
-    require(siegeFight(id) || id==1335 || mineFight(id) || (id>=1439 && id<=1443) || id==1522 || (id>=1462 && id<=1467) || (id>=1352 && id<=1357));
+    require(taigaFight(id) || ravineFight(id) || dn24Fight(id) || siegeFight(id) || id==1335 || mineFight(id) || (id>=1439 && id<=1443) || id==1522 || (id>=1462 && id<=1467) || (id>=1352 && id<=1357));
     constexpr size_t table=0x5a0fb8-0x516a80;
     size_t i=0;
     while(i<0x144 && u16(overlay,table+4*i)!=id) ++i;
     require(i<0x144);
+    if(taigaFight(id)) require(u16(overlay,table+4*i+2)==id-896);
+    if(ravineFight(id)) require(u16(overlay,table+4*i+2)==(id==1347?905:id-808));
+    if(dn24Fight(id)) require(u16(overlay,table+4*i+2)==(id==1768?761:id-1006));
     if(mineFight(id)) require(u16(overlay,table+4*i+2)==id-(id<1330?804:805));
     if(siegeFight(id)) require(u16(overlay,table+4*i+2)==id-912);
     else if(id>=1462 && id<=1467) require(u16(overlay,table+4*i+2)==(id==1462?903:id-870));
@@ -321,7 +324,7 @@ std::array<uint16_t,5> DungeonEvents::defenderTeam(const Bytes& overlay,const By
 }
 static std::array<uint16_t,5> courtyardTeam(const Bytes& pack,unsigned team) {
     unsigned count=u32(pack,8);
-    require(u32(pack,0)==0x47524d && u32(pack,4)==pack.size() && (count>=17 && count<=25));
+    require(u32(pack,0)==0x47524d && u32(pack,4)==pack.size() && (count>=16 && count<=25));
     unsigned offset=u32(pack,8+4*count);
     require(offset<pack.size());
     auto enc=View(pack).subspan(offset);
@@ -734,6 +737,443 @@ void DungeonEvents::departRezner(const Bytes& script) {
     setStage(85);
     vars[22]=vars[31]=0;
 }
+void WorldTimeLimit::start(int16_t seconds,int vsync) {
+    require(vsync>0);
+    remaining=seconds*60/vsync;
+}
+
+WorldTimeLimit DungeonEvents::prisonTimer(const Bytes& script,int vsync) {
+    auto code=section(script,2);
+    require(u32(code,607)==0xc05ec01f && u32(code,612)==0x66c00629 &&
+            u32(code,1857)==0x8dd2000b && u32(code,3526)==0x68c00629 &&
+            u32(code,3539)==0x215fc01e && u32(code,3542)==0xc02ec021 &&
+            u32(code,3546)==0xc097d299);
+    WorldTimeLimit timer;
+    timer.start(code[611],vsync);
+    return timer;
+}
+
+std::array<int,5> DungeonEvents::liftFloors(const Bytes& directory,const Bytes& script,unsigned event) {
+    auto code=section(script,2);
+    require(event>=3400 && event<=3403 && u32(code,3659)==0x0015c01f &&
+            code[3663]==0 && u32(code,3664)==0x0716c01f);
+    constexpr size_t base=0x516a80;
+    auto idx=event-3400;
+    auto list=directory.at(0x596d78-base+idx);
+    auto disabled=directory.at(0x596d48-base+idx);
+    require(list==0 && directory.at(0x596cd8-base+5)==255);
+    std::array<int,5> result{};
+    bool found=false;
+    for(unsigned i=0;i<result.size();++i) {
+        auto row=directory.at(0x596cd8-base+i);
+        require(row<=17);
+        result[i]=int16_t(u16(directory,0x596cb0-base+2*row));
+        if(row==disabled) { result[i]=-9999; found=true; }
+    }
+    require(found);
+    return result;
+}
+
+std::pair<unsigned,unsigned> DungeonEvents::liftDestination(const Bytes& map,int floor) {
+    require(u32(map,0)==0x50414d && u32(map,12)==map.size() && map.size()>=172);
+    unsigned gate=floor==127?3811:floor==2?3803:floor==1?3802:floor==-1?3801:floor==0?3800:0;
+    require(gate!=0);
+    for(unsigned i=0;i<map[153];++i) {
+        size_t p=172+32*map[152]+36*i;
+        if(u16(map,p)==gate) return {0x43cb+u16(map,p+4),u16(map,p+6)};
+    }
+    throw std::runtime_error("Missing TN06 lift route");
+}
+
+void DungeonEvents::joinVargas(const Bytes& script,const Bytes& first,const Bytes& second) {
+    auto code=section(script,2);
+    constexpr uint8_t add[]={0x23,0xc0,0x39,0xc0,10,0xc0,1,0xc0,0,0xc0,0,0xc0,1};
+    require(story.stage==105 && code.size()>1248 &&
+            std::equal(std::begin(add),std::end(add),code.begin()+1020) &&
+            u32(code,1230)==0x01c01629 && u32(code,1238)==0xc22ec021 && code[1242]==0xeb);
+    auto a=section(first,1),b=section(second,1);
+    require(u32(a,124)==0xc026c01f && a[128]==28 && u32(a,241)==0xc22ec021 &&
+            a[245]==0xec && u32(a,252)==0x02c01629 &&
+            u32(b,69)==0xc026c01f && b[73]==29 && u32(b,188)==0x03c01629);
+    vars[22]=1;
+    vars[88]=0;
+}
+
+std::pair<int,int> DungeonEvents::gawLanding(const Bytes& script) {
+    auto code=section(script,1);
+    require(u32(code,3648)==0xff5bc021 && u32(code,3651)==0xffffffff &&
+            u32(code,3655)==0x16c34ac1);
+    return {((code[3655]&31)<<8)+code[3656],((code[3657]&31)<<8)+code[3658]};
+}
+
+void DungeonEvents::dn24Cue(const Bytes& script,Page& page) {
+    // Scriptdx uses 0x65(actor,message). Resolve the seat and most recent body motion.
+    struct Cue { unsigned message,camera,motion; };
+    constexpr Cue cues[]={{267,81,97},{282,81,97},{307,113,129},{346,145,332},
+        {385,177,193},{407,145,332},{447,209,225},{469,145,332},{491,209,225},
+        {506,145,332},{521,145,514},{781,698,714},{813,730,746},
+        {405,265,281},{437,297,313},{478,329,345},{507,361,377},{522,361,377},{537,329,345},
+        {282,152,168},{297,184,200},{312,216,232},{265,225,241},
+        {1183,966,982},{1208,998,1014},{1230,966,982},{1248,1030,1046},
+        {1263,966,982},{1285,1030,1046},{1307,966,982},{1339,1062,1325},
+        {1361,966,982},{1391,966,982},{1754,1721,1605},{1838,1786,1824},
+        {1860,1777,1846},{1899,1660,1885},{1929,1777,1846},
+        {500,421,486},{532,453,518},{554,421,486},
+        {2401,2219,2394},{2416,2251,2267},{2438,2219,2424},{2453,2251,2267},
+        {2729,2565,2715},{2758,2219,2424},{2773,2565,2715},{2805,2597,2613},
+        {2835,2565,2715},{2864,2597,2613},{2895,2629,2645},{2924,2597,2613},
+        {3114,3042,3058},{3136,3042,3058},{3151,2219,2424},{3184,3074,3090},
+        {3242,2219,3228},{3250,3210,3090},{3265,3210,3090},{3294,2219,3228},
+        {3302,3210,3090},{3324,2219,3310},{3339,3210,3090},{3354,2219,3310},
+        {3379,2597,2613},{3401,2219,3310}};
+    int id=page.messageId;
+    require((id>=1217 && id<=1257) || (id>=1267 && id<=1292));
+    bool direct=id==1239 || (id>=1255 && id<=1257);
+    auto code=section(script,direct?2:1);
+    auto [p,c,k]=cues[id-1217-(id>=1267?9:0)];
+    require(u32(code,c)==0xc022c021 && u32(code,k)==0xc00dc020);
+    if(direct) { // 0x13(message,actor) at the core and exit.
+        require(u32(code,p)==0xc413c020 && code[p+4]==id-1024 && code[p+5]==0xc0);
+        page.actor=code[p+6];
+    } else {
+        require(u32(code,p)==0xc065c020 && code[p+5]==0xc0+id/256 && code[p+6]==id%256);
+        page.actor=code[p+4];
+    }
+    require(page.actor==code[k+4]);
+    page.camera.angle=code[c+6];
+    page.stage.motion=(code[k+5]&31)*256+code[k+6];
+}
+
+void DungeonEvents::dn24Cutaway(const Bytes& script,const Bytes& scene) {
+    auto before=section(script,1),after=section(scene,1);
+    require(story.stage==109 && u32(before,877)==0x00c06629 && u16(before,881)==0x01c0 &&
+            u32(before,883)==0xc22ec021 && before[887]==0xee &&
+            u32(after,24)==0xc026c01f && after[28]==31 &&
+            u32(after,641)==0x6ec00629 && u32(after,645)==0x00c01629 &&
+            u32(after,649)==0x00c06629 && u16(after,653)==0x00c0 &&
+            u32(after,655)==0xc22ec021 && after[659]==0x46);
+    setStage(110);
+    vars[22]=0;
+}
+
+void DungeonEvents::dn24Exit(const Bytes& script,const Bytes& a,const Bytes& b,const Bytes& c) {
+    auto door=section(script,2),arrival=section(script,1);
+    auto first=section(a,1),second=section(b,1),last=section(c,1);
+    require(story.stage==112 && u32(door,667)==0xc22ec021 && door[671]==0xf1 &&
+            u32(first,5)==0xc026c01f && first[9]==34 && u32(first,76)==0xc22ec021 && first[80]==0xf2 &&
+            u32(second,5)==0xc026c01f && second[9]==35 && u32(second,69)==0xc22ec021 && second[73]==0xf3 &&
+            u32(last,5)==0xc026c01f && last[9]==36 && u32(last,43)==0x01c01629 &&
+            u32(last,47)==0xc22ec021 && u32(last,51)==0xc0c8cc46 && last[55]==1 &&
+            u32(arrival,3544)==0x00c04d29 && u32(arrival,3548)==0x71c00629 && u32(arrival,3552)==0x00c01629);
+    vars[77]=vars[22]=0;
+    setStage(113);
+}
+
+void DungeonEvents::dn24Target(const Bytes& script,const Bytes& scene,unsigned target) {
+    auto contact=section(script,2),film=section(scene,1),arrival=section(script,1);
+    if(target==1767) {
+        require(story.stage==110 && u32(contact,138)==0xc22ec021 && contact[142]==0xef &&
+                u32(film,29)==0xc026c01f && film[33]==32 && u32(film,399)==0x6fc00629 &&
+                u32(film,407)==0xc22ec021 && u32(film,411)==0xc0e7c646 && film[415]==1);
+        setStage(111);
+    } else {
+        require(target==1769 && story.stage==111 && u32(contact,319)==0xc22ec021 && contact[323]==0xf0 &&
+                u32(film,24)==0xc026c01f && film[28]==33 && u32(film,59)==0x01c01629 &&
+                u32(film,63)==0xc22ec021 && u32(film,67)==0xc091d246 && film[71]==1 &&
+                u32(arrival,2046)==0x70c00629 && u32(arrival,2050)==0x00c01629);
+        setStage(112);
+    }
+    vars[22]=0;
+}
+
+void DungeonEvents::dn24Arrival(const Bytes& script) {
+    auto code=section(script,1);
+    require(story.stage==108 && u32(code,60)==0x45c2130b &&
+            u32(code,668)==0x6dc00629 && u32(code,672)==0x00c01629);
+    vars[22]=0;
+    setStage(109);
+}
+
+std::pair<int,int> DungeonEvents::flyToTohai(const Bytes& town,const Bytes& film,const Bytes& world) {
+    auto tf=section(town,2), scene=section(film,1), wa=section(world,1);
+    require(story.stage==118 && u32(tf,1828)==0x01c05829 && u32(tf,1832)==0x01c04e29 &&
+            u32(tf,1836)==0xc22ec021 && tf[1840]==244 && u32(tf,1841)==0xfeffffff &&
+            u32(scene,330)==0xc026c01f && scene[334]==37 && u32(scene,440)==0xc02ec021 &&
+            u32(scene,444)==0xc0d3cd00 && scene[448]==1 &&
+            u32(wa,5122)==0x00c05829 && u32(wa,5855)==0xff5bc021 && u32(wa,5858)==0xffffffff &&
+            u32(wa,5862)==0x86c58bc8 && u32(wa,5964)==0x77c00629 && u32(wa,5968)==0x00c01629);
+    vars[78]=1;
+    vars[88]=0;
+    vars[22]=0;
+    setStage(119);
+    return {((wa[5862]&31)<<8)+wa[5863],((wa[5864]&31)<<8)+wa[5865]};
+}
+
+void DungeonEvents::ravineVictory(const Bytes& script,unsigned id) {
+    auto code=section(script,2);
+    require(ravineFight(id) && u32(code,65)==0x0049c020 && u32(code,69)==0xffffffff &&
+            u32(code,84)==0x0034c01f);
+    if(id==1347) {
+        require(story.stage==129 && u32(code,612)==0x0049c020 && u32(code,711)==0x82c00629 &&
+                u32(code,715)==0x00c01629 && u32(code,719)==0x0034c01f);
+        setStage(130);
+        vars[22]=0;
+    } else if(id==1341) {
+        require(u32(code,724)==0x01c01629);
+        vars[22]=1;
+    }
+}
+
+std::array<uint16_t,5> DungeonEvents::kowloonTeam(const Bytes& dc,const Bytes& film,const Bytes& pack) {
+    auto approach=section(dc,2),code=section(film,1);
+    // Scriptdc transfers to map 758. E1330201 command 2f selects team and terrain directly.
+    require(story.stage==133 && u32(approach,1588)==0xc22ec021 && approach[1592]==246 &&
+            u32(code,143)==0xc026c01f && code[147]==39 && u32(code,1054)==0xc32fc020 &&
+            code[1058]==138 && code[1059]==192 && code[1060]==16 &&
+            u32(code,1192)==0x86c00629 && u32(code,1196)==0x00c01629 &&
+            u32(code,1200)==0xc534c01f && code[1204]==57);
+    auto team=courtyardTeam(pack,906);
+    require(std::count(team.begin(),team.end(),176)==1 && std::count(team.begin(),team.end(),65535)==4);
+    return team;
+}
+
+void DungeonEvents::boardGaw(const Bytes& world) {
+    auto code=section(world,1);
+    require(story.stage==135 && u32(code,6785)==0xc613c020 && code[6789]==99 &&
+            u32(code,6795)==0x88c00629 && u32(code,6799)==0x00c01629 &&
+            u32(code,6808)==0xc02ec021 && code[6812]==156 && u32(code,6813)==0xfeffffff);
+    setStage(136);
+    vars[22]=0;
+}
+
+void DungeonEvents::gawFarewell(const Bytes& tf,int reply) {
+    auto code=section(tf,1);
+    require(story.stage==136 && (reply==0 || reply==1) &&
+            u32(code,4509)==0xc005c020 && u32(code,4665)==0xc065c020 &&
+            u32(code,4673)==0x01c0070b && u32(code,4713)==0x2249c001 &&
+            u32(code,5244)==0xc03ac022 && code[5248]==10 && u32(code,5622)==0xc613c020 &&
+            code[5626]==122 && u32(code,5981)==0x8ac00629 && u32(code,5985)==0x00c01629 &&
+            u32(code,5989)==0xc059c020 && u16(code,5993)==0xc000 && code[5995]==0);
+    vars[7]=reply;
+    vars[22]=0;
+    setStage(138);
+}
+
+void DungeonEvents::kowloonVictory(const Bytes& aftermath,const Bytes& dc) {
+    auto bt=section(battleScript,0),b16=section(aftermath,1),code=section(dc,1);
+    require(story.stage==134 && u32(bt,411)==0x87c00629 && u32(bt,415)==0x00c01629 &&
+            u32(b16,1065)==0xc12ec021 && b16[1069]==14 && b16[1070]==197 && b16[1071]==57 &&
+            u32(code,3190)==0xc03ac022 && code[3194]==6 && u32(code,3441)==0xc02ec021 &&
+            u32(code,3445)==0xc0aecd00 && u32(code,3450)==0x00c04e29);
+    if(story.thirdSlot==4) {
+        story.thirdSlot=story.gavengerHp?2:story.tremmieHp?1:0;
+        if(!story.thirdHp() && !story.hp) story.hp=1;
+    }
+    vars[78]=vars[22]=0;
+    setStage(135);
+}
+
+void DungeonEvents::ravineDebrief(const Bytes& script) {
+    auto code=section(script,1);
+    require(story.stage==132 && vars[22]==1 && u32(code,1727)==0x01c0160b &&
+            u32(code,2259)==0x85c00629 && u32(code,2263)==0x00c01629);
+    setStage(133);
+    vars[22]=0;
+}
+
+void DungeonEvents::recruitLiFang(const Bytes& script) {
+    auto bt=section(battleScript,0), code=section(script,1);
+    require(story.stage==130 && u32(bt,378)==0x83c00629 && u32(bt,382)==0x00c01629 &&
+            u32(code,621)==0xc039c023 && u32(code,625)==0xc001c006 && u32(code,629)==0xc001c001 &&
+            code[633]==1 && u32(code,639)==0xc613c020 && code[643]==8 &&
+            u32(code,1718)==0x84c00629 && u32(code,1722)==0x00c01629);
+    vars[22]=0;
+    story.liFangHp=uint16_t(starter(gameData(),6).maxHp(0));
+    setStage(132);
+}
+
+void DungeonEvents::ravineCue(const Bytes& script,Page& page) {
+    auto code=section(script,2);
+    struct Cue { unsigned line,camera,pose; };
+    constexpr Cue cues[]={{407,211,393},{446,243,432},{525,484,511},{547,493,432},{569,484,555},{591,493,432}};
+    int id=page.messageId;
+    if(id>=1573 && id<=1634 && id!=1630 && (id<1599 || id>1602)) {
+        constexpr Cue finale[]={
+            {1058,862,878},{1090,894,910},{1119,862,878},{1151,926,1137},{1180,862,878},
+            {1217,862,878},{1239,894,910},{1268,862,878},{1346,862,878},{1385,958,1371},
+            {478,433,416},{526,496,512},{578,537,512},{600,546,416},{622,537,608},{661,546,645},
+            {695,679,645},{719,679,703},{760,730,746},{787,679,778},{832,798,746},{856,807,840},
+            {880,807,864},{943,898,929},{984,951,970},{1034,1002,1018},
+            {219,49,193},{241,49,193},{293,252,33},{308,261,193},{316,261,193},{357,327,343},{417,368,408},{450,425,441},
+            {2480,2326,2342},{2512,2358,2374},{2544,2390,2530},{2587,2422,2573},{2609,2390,2530},
+            {2631,2422,2573},{2653,2326,2342},{2776,2729,2762},{2805,2326,2342},{2914,2874,2890},
+            {2943,2326,2342},{2972,2874,2890},{2994,2422,2980},{3016,2326,2342},{3045,2422,3031},
+            {3067,2874,2890},{3096,2422,3082},{3118,2874,2890},{3147,2326,2342},{3225,2422,3211},
+            {3254,2422,3211},{3276,2326,2342},{3291,2422,3211}};
+        if(id>=1583) code=section(script,1);
+        auto [p,c,k]=finale[id-1573-4*(id>=1603)-(id>1630)];
+        require(u32(code,p)==0xc065c020 && ((code[p+5]&31)*256+code[p+6])==id &&
+                code[p+4]==code[k+4] && u32(code,c)==0xc022c021 && u32(code,k)==0xc00dc020);
+        page.actor=code[p+4];
+        page.camera.angle=code[c+6];
+        page.stage.motion=(code[k+5]&31)*256+code[k+6];
+        return;
+    }
+    if(id>=1533 && id<=1572 && id!=1544) {
+        constexpr Cue party[]={{288,197,281},{327,229,313},{356,197,281},{422,381,408},{444,390,281},
+            {466,381,452},{488,390,281},{510,381,496},{532,390,281},{554,381,540},{576,390,281},
+            {1010,899,996},{1049,867,883},{1078,899,1064},{1117,931,1103},{1146,899,1064},
+            {1175,867,1161},{1204,931,1190},{1233,899,1064},{1272,835,1258},{1294,931,1190},
+            {1323,899,1309},{1370,963,979},{1399,835,1258},{1421,963,979},{1450,899,1436},
+            {1479,963,979},{1508,867,1161},
+            {1845,1755,1771},{1884,1787,1803},{1937,1755,1771},{1959,1787,1945},
+            {1988,1755,1974},{2017,1787,1945},{2046,1755,2032},{2068,1787,1945},
+            {2097,1755,2032},{2119,1787,1945},{2149,1755,2032}};
+        auto [p,c,k]=party[id-1533-(id>1544)];
+        code=section(script,1);
+        require(u32(code,p)==0xc065c020 && ((code[p+5]&31)*256+code[p+6])==id &&
+                code[p+4]==code[k+4] && u32(code,c)==0xc022c021 && u32(code,k)==0xc00dc020);
+        page.actor=code[p+4];
+        page.camera.angle=code[c+6];
+        page.stage.motion=(code[k+5]&31)*256+code[k+6];
+        return;
+    }
+    require(id>=1522 && id<=1527);
+    auto [p,c,k]=cues[id-1522];
+    require(u32(code,p)==0xc065c020 && code[p+6]==id-1280 && code[p+4]==code[k+4] &&
+            u32(code,c)==0xc022c021 && u32(code,k)==0xc00dc020);
+    page.actor=code[p+4];
+    page.camera.angle=code[c+6];
+    page.stage.motion=(code[k+5]&31)*256+code[k+6];
+}
+
+void DungeonEvents::ravineStage(const Bytes& world,unsigned next) {
+    auto wa=section(world,next==128?1:2);
+    if(next==128) require(story.stage==126 && u32(wa,6725)==0x80c00629);
+    else require(next==129 && story.stage==128 && u32(wa,8516)==0x81c00629 && u32(wa,8520)==0x00c01629);
+    vars[22]=0;
+    setStage(next);
+}
+
+void DungeonEvents::tohaiManor(const Bytes& town) {
+    auto te=section(town,1);
+    require(story.stage==123 && u32(te,2699)==0xc513c020 && u16(te,2703)==0xc0b8 &&
+            u32(te,2969)==0xc02ec021 && u32(te,2973)==0xc09cd28f && u32(te,2989)==0x01c01629 &&
+            u32(te,3211)==0xc513c020 && u16(te,3215)==0xc0c1 &&
+            u32(te,3678)==0x7cc00629 && u32(te,3682)==0x01c00c29);
+    vars[22]=1;
+    vars[12]=1;
+    setStage(124);
+}
+
+void DungeonEvents::tohaiCourtyard(const Bytes& town) {
+    auto te=section(town,1);
+    require(story.stage==124 && u32(te,2031)==0xc513c020 && te[2035]==204 &&
+            u32(te,2268)==0x7dc00629 && u32(te,2272)==0x00c01629);
+    vars[22]=0;
+    setStage(125);
+}
+
+void DungeonEvents::tohaiClue(const Bytes& town,bool exit) {
+    auto te=section(town,2);
+    require(story.stage==125 && u32(te,1950)==0xc513c020 && u16(te,1954)==0xc0d6 &&
+            u32(te,2111)==0xc513c020 && te[2115]==223 && u32(te,2179)==0x01c01629 &&
+            u32(te,1796)==0x7ec00629 && u32(te,1800)==0x00c01629);
+    if(!exit) vars[22]=1;
+    else if(foundRavine()) {
+        vars[22]=0;
+        setStage(126);
+    }
+}
+
+void DungeonEvents::tohaiMeeting(const Bytes& town,const Bytes& film) {
+    auto te=section(town,1), movie=section(film,1);
+    require(story.stage==122 && u32(te,987)==0xc22ec021 && te[991]==245 && u32(te,998)==0x01c01629 &&
+            u32(movie,5)==0xc026c01f && movie[9]==38 && u32(movie,94)==0xc02ec021 && movie[98]==126 &&
+            u32(te,1915)==0xc02ec021 && u32(te,1919)==0xc094d28e && u32(te,1932)==0x7bc00629 &&
+            u32(te,1936)==0x00c01629);
+    vars[22]=0;
+    setStage(123);
+}
+
+void DungeonEvents::enterTohai(const Bytes& world) {
+    auto code=section(world,2);
+    require(story.stage==119 && u32(code,8109)==0x7ac00629 && u32(code,8121)==0x7f2dc01e);
+    setStage(122);
+}
+
+void DungeonEvents::gawReturn(const Bytes& script) {
+    auto code=section(script,1);
+    require(story.stage==105 && u32(code,4499)==0x01c05b29 &&
+            u32(code,4506)==0x6cc00629 && u32(code,4510)==0x00c01629);
+    vars[91]=1;
+    vars[22]=0;
+    setStage(108);
+}
+
+void DungeonEvents::controlRoomStage(const Bytes& script) {
+    auto code=section(script,1);
+    require(story.stage==104 && u32(code,2740)==0x69c00629 && u32(code,2744)==0x00c01629 &&
+            u32(code,2774)==0xc02ec021 && u32(code,2778)==0xc096d29c);
+    setStage(105);
+    vars[22]=0;
+}
+
+void DungeonEvents::prisonStage(const Bytes& script) {
+    unsigned stage=story.stage;
+    require(stage>=100 && stage<=102);
+    auto code=section(script,stage==100?1:2);
+    unsigned p=stage==100?1125:stage==101?612:3526;
+    unsigned next=stage==102?104:stage+1;
+    require(u32(code,p)==(0xc00629u | next<<24) && u32(code,p+4)==0x00c01629);
+    if(stage==100) require(u32(code,827)==0xc02ec021 && u32(code,831)==0xffffff99 &&
+                           u16(code,835)==0xc0fe && code[837]==0);
+    if(stage==101) {
+        require(u32(code,620)==0x00c02229);
+        vars[34]=0;
+    }
+    if(stage==102) require(u32(code,3539)==0x215fc01e && u32(code,3546)==0xc097d299);
+    setStage(uint16_t(next));
+    vars[22]=0;
+}
+
+void DungeonEvents::fritzLetter(const Bytes& script,FieldInventory& inventory) {
+    auto code=section(script,1);
+    require(story.stage==117 && vars[32]==2 && u32(code,3979)==0xc03bc021 &&
+            u32(code,3983)==0xc0a5c300 && code[3987]==1 &&
+            u32(code,4450)==0xc03ac022 && u32(code,4454)==0xc000c002 &&
+            u16(code,4458)==0xc001 && code[4460]==1 &&
+            u32(code,4461)==0x76c00629 && u32(code,4465)==0x00c01629 && u32(code,4469)==0x01c04229 &&
+            u32(code,4499)==0xc02ec021 && u32(code,4503)==0xc04bcb93 && code[4507]==0);
+    inventory.items[933]=1;
+    story.reserve=1;
+    vars[66]=1;
+    vars[22]=0;
+    setStage(118);
+}
+
+void DungeonEvents::marketReturn(const Bytes& script,unsigned stage) {
+    auto code=section(script,1);
+    if(stage==114) {
+        require(story.stage==113 && u32(code,5070)==0x72c00629 && u32(code,5074)==0x01c01629 &&
+                u32(code,5078)==0x00c05629 && u32(code,5082)==0x00c05b29 &&
+                u32(code,5086)==0xc059c020 && u32(code,5101)==0xc02ec021 &&
+                code[5105]==156 && u32(code,5106)==0xfeffffff && u16(code,5110)==0x01c0);
+        vars[22]=1;
+        vars[86]=vars[91]=0;
+    } else if(stage==115) {
+        require(story.stage==114 && vars[22]==1 && u32(code,2917)==0xd211c022 && code[2921]==155 &&
+                u32(code,3217)==0x73c00629 && u32(code,3221)==0x00c01629 && u32(code,3225)==0x01c02029);
+        vars[22]=0;
+        vars[32]=1;
+    } else {
+        require(stage==117 && story.stage==115 && vars[32]==1 && u32(code,3296)==0xd211c022 &&
+                code[3300]==149 && u32(code,3522)==0x75c00629 && u32(code,3526)==0x00c01629);
+        vars[22]=0;
+    }
+    setStage(stage);
+}
+
 void DungeonEvents::marketStage(const Bytes& script) {
     require(story.stage>=97 && story.stage<=99);
     auto code=section(script,story.stage==99?1:2);
@@ -768,6 +1208,72 @@ void DungeonEvents::ticketCue(const Bytes& script,Page& page) {
         {3174,2766,2782},{3203,2805,3070},{3344,3289,3337},{3359,2844,3138},{3381,2844,3138}};
     auto code=section(script,1);
     int id=page.messageId;
+    if(id>=1506 && id<=1519) {
+        constexpr Cue path[]={{6169,6046,6162},{6201,6110,6194},{6223,6046,6162},{6255,6078,6248},
+            {6277,6046,6270},{6404,6356,6397},{6426,6110,6419},{6486,6356,6479},{6575,6527,6568},
+            {6659,6046,6270},{8205,8158,8191},{8381,8302,8318},{8413,8334,8399},{8435,8302,8318}};
+        if(id>=1516) code=section(script,2);
+        auto [p,c,k]=path[id-1506];
+        require(u32(code,c)==0xc022c021 && u32(code,k)==0xc00dc020);
+        if(id<1517) require(u32(code,p)==0xc513c020 && code[p+4]==id-1280 && code[p+6]==code[k+4]);
+        else require(u32(code,p)==0xc065c020 && code[p+6]==id-1280 && code[p+4]==code[k+4]);
+        page.actor=code[k+4];
+        page.camera.angle=code[c+6];
+        page.stage.motion=(code[k+5]&31)*256+code[k+6];
+        return;
+    }
+    if(id>=1363 && id<=1371) {
+        code=section(script,2);
+        constexpr Cue gate[]={{7659,7618,7634},{7674,7618,7667},{7896,7783,7889},{7911,7822,7838},
+            {7933,7822,7926},{7955,7783,7948},{7977,7783,7948},{7999,7822,7926},{8021,7783,8014}};
+        auto [p,c,k]=gate[id-1363];
+        require(u32(code,p)==0xc513c020 && code[p+4]==id-1280 &&
+                u32(code,c)==0xc022c021 && u32(code,k)==0xc00dc020 && code[p+6]==code[k+4]);
+        page.actor=code[p+6];
+        page.camera.angle=code[c+6];
+        page.stage.motion=(code[k+5]&31)*256+code[k+6];
+        return;
+    }
+    if(id>=1349 && id<=1362) {
+        constexpr Cue arrival[]={{5496,5456,5472},{5527,5417,5433},{5542,5456,5472},{5564,5417,5433},
+            {5593,5456,5586},{5623,5417,5616},{5638,5456,5586},{5669,5378,5394},{5691,5456,5684},
+            {5713,5378,5394},{5735,5456,5728},{5757,5378,5743},{5779,5456,5772},{5801,5378,5743}};
+        auto [p,c,k]=arrival[id-1349];
+        require(u32(code,p)==0xc513c020 && code[p+4]==id-1280 &&
+                u32(code,c)==0xc022c021 && u32(code,k)==0xc00dc020 && code[p+6]==code[k+4]);
+        page.actor=code[p+6];
+        page.camera.angle=code[c+6];
+        page.stage.motion=(code[k+5]&31)*256+code[k+6];
+        return;
+    }
+    if(id>=1293 && id<=1306) {
+        constexpr Cue calls[]={{4730,4679,4695},{4738,4679,4695},{4762,4601,4617},
+            {4777,4679,4695},{4792,4601,4617},{4807,4679,4695},{4822,4601,4617},
+            {4839,4640,4656},{4854,4601,4617},{4876,4679,4869},{4898,4601,4891},
+            {4920,4679,4869},{4942,4601,4891},{4957,4679,4869}};
+        auto [p,c,k]=calls[id-1293];
+        require(u32(code,p)==0xc513c020 && code[p+4]==id-1280 &&
+                u32(code,c)==0xc022c021 && u32(code,k)==0xc00dc020 && code[p+6]==code[k+4]);
+        page.actor=code[p+6];
+        page.camera.angle=code[c+6];
+        page.stage.motion=(code[k+5]&31)*256+code[k+6];
+        return;
+    }
+    if(id>=1191 && id<=1209) {
+        // Scriptwa 0x0d also selects expressions (48xx). Keep the last body clip.
+        constexpr Cue gaw[]={{3938,3898,3914},{3962,3802,3818},{4000,3834,3993},
+            {4022,3898,4008},{4060,3866,3882},{4082,3898,4068},{4112,3866,4098},
+            {4134,3898,4068},{4156,3898,4142},{4178,3866,4098},{4193,3898,4142},
+            {4222,3866,4201},{4244,3898,4230},{4267,3866,4201},{4289,3898,4275},
+            {4304,3898,4275},{4335,3802,3818},{4350,3898,4275},{4365,3802,3818}};
+        auto [p,c,k]=gaw[id-1191];
+        require(u32(code,p)==0xc413c020 && code[p+4]==id-1024 &&
+                u32(code,c)==0xc022c021 && u32(code,k)==0xc00dc020 && code[p+6]==code[k+4]);
+        page.actor=code[p+6];
+        page.camera.angle=code[c+6];
+        page.stage.motion=(code[k+5]&31)*256+code[k+6];
+        return;
+    }
     if(id>=1074 && id<=1081) {
         constexpr Cue market[]={{6642,6574,6590},{6732,6678,6725},{6754,6574,6747},{6776,6678,6725},
                                 {6852,6812,6828},{6874,6574,6867},{6889,6678,6725},{6911,6678,6725}};
@@ -788,7 +1294,140 @@ void DungeonEvents::ticketCue(const Bytes& script,Page& page) {
     page.camera.angle=code[c+6];
     page.stage.motion=(code[k+5]&31)*256+code[k+6];
 }
+void DungeonEvents::allianceSignal(const Bytes& world) {
+    auto code=section(world,2);
+    require(story.stage==153 && code.size()>=9375 && u32(code,9260)==0xc713c020 &&
+            code[9264]==0x37 && code[9286]==0x38 && u32(code,9361)==0xc734c01f &&
+            code[9365]==0x5b && u32(code,9371)==0x9ac00629);
+    setStage(154);
+}
+void DungeonEvents::allianceLanding(const Bytes& world,const Bytes& scene) {
+    auto gate=section(world,2),code=section(scene,1);
+    require(story.stage==154 && gate.size()>=9405 && u32(gate,9390)==0xc22ec021 &&
+            gate[9394]==0xf7 && u32(gate,9401)==0x01c01629 && code.size()>=1040 &&
+            u32(code,125)==0xc026c01f && code[129]==40 && u32(code,1023)==0x9bc00629 &&
+            u32(code,1027)==0x00c01629 && u32(code,1031)==0xc12ec021 &&
+            code[1035]==24 && u16(code,1036)==0xb2cd);
+    setStage(155);
+    vars[22]=0;
+}
+void DungeonEvents::allianceEntry(const Bytes& base) {
+    auto code=section(base,1);
+    require(story.stage==155 && code.size()>=474 && u32(code,462)==0x9cc00629 &&
+            u32(code,466)==0x00c01629 && u32(code,470)==0x00c05529);
+    setStage(156);
+    vars[22]=vars[85]=0;
+}
+void DungeonEvents::falldustDeparture(const Bytes& world) {
+    auto code=section(world,1);
+    require(story.stage==151 && code.size()>=8154 && u32(code,7937)==0xc714c01f &&
+            code[7941]==0x32 && u32(code,7987)==0xc713c020 && code[7991]==0x33 &&
+            u32(code,8049)==0xc713c020 && code[8053]==0x35 && u32(code,8150)==0x99c00629);
+    setStage(153);
+}
+void DungeonEvents::falldustBriefing(const Bytes& script) {
+    auto code=section(script,1);
+    constexpr uint8_t add[]={0x23,0xc0,0x39,0xc0,7,0xc0,0,0xc0,1,0xc0,1,0xc0,1,0};
+    require(story.stage==150 && code.size()>=1643+sizeof(add) &&
+            u32(code,1100)==0x01c0070b && code[1104]==4 && u32(code,1105)==0xbbffffff &&
+            u32(code,1607)==0x97c00629 && u32(code,1616)==0xc005c020 && code[1620]==1 && u16(code,1621)==0x9ad2 &&
+            std::equal(std::begin(add),std::end(add),code.begin()+1643));
+    // The siege departure kept Rezner's HP, EXP and upgrades in the save.
+    setStage(151);
+}
+void DungeonEvents::falldustArrival(const Bytes& script,bool town) {
+    auto code=section(script,town?1:2);
+    if(town) {
+        require(story.stage==149 && u32(code,538)==0x96c00629 &&
+                u32(code,550)==0xc02ec021 && code[554]==161 && u16(code,555)==0x94d2);
+        setStage(150);
+    } else {
+        require(story.stage==148 && u32(code,9056)==0x95c00629);
+        setStage(149);
+    }
+}
+void DungeonEvents::taigaEntry(const Bytes& world) {
+    auto code=section(world,2);
+    require(story.stage==147 && u32(code,8605)==0xc713c020 && code[8609]==16 &&
+            u32(code,8648)==0x94c00629);
+    setStage(148);
+}
+void DungeonEvents::unlockTaiga(const Bytes& script) {
+    auto code=section(script,2);
+    require(story.stage>=148 && u32(code,223)==0x08c06329 && u16(code,227)==0x01c0 &&
+            u32(code,229)==0xd213c020 && code[233]==0x8e);
+    story.taigaDoor=1;
+}
+void DungeonEvents::taigaContact(const Bytes& script,unsigned id) {
+    auto code=section(script,2);
+    require(taigaFight(id) && u16(code,114)==0x173c && u32(code,123)==0x01c04d29 &&
+            u32(code,127)==0x0049c020 && u32(code,146)==0x0034c01f);
+    if(++vars[23]>=6) vars[77]=1;
+}
+void DungeonEvents::halReturn(const Bytes& world) {
+    auto run=section(world,1);
+    require(story.stage==146 && u32(run,7161)==0xc039c023 && run[7165]==8 &&
+            u32(run,7166)==0x01c000c0 && u32(run,7170)==0x01c001c0 &&
+            u32(run,7814)==0x93c00629);
+    setStage(147);
+}
+
+void DungeonEvents::hangarGift(const Bytes& script) {
+    auto load=section(script,0),run=section(script,1);
+    require(story.stage==144 && u32(load,1015)==0x01c01629 && u32(run,9200)==0xc04ec01f &&
+            run[9204]==0 && u32(run,9205)==0xc613c020 && run[9209]==0xfe &&
+            u32(run,9266)==0x92c00629 && u32(run,9270)==0x00c01629);
+    vars[22]=0;
+    setStage(146);
+}
+
+void DungeonEvents::innScene(const Bytes& script,int phase,int reply) {
+    auto load=section(script,0),run=section(script,1),talk=section(script,2);
+    require(reply==0 || reply==1);
+    if(phase==0) {
+        require(story.stage==142 && vars[32]==1 && u32(talk,1815)==0xcf13c020 &&
+                talk[1819]==112 && talk[1827]==113 && u32(talk,1838)==0x42c01229 &&
+                u16(talk,1848)==0xc01e && talk[1850]==0x43);
+        vars[7]=reply;
+        if(!reply) { vars[18]=66; vars[0]=-1; }
+        return;
+    }
+    require(stayedAtInn() && vars[18]==66);
+    if(phase==1) {
+        require(story.stage==142 && u32(load,735)==0x01c01629 && u32(run,6859)==0x8fc00629 &&
+                u32(run,6863)==0x00c01629 && u32(run,6888)==0xc02ec021 && run[6892]==65);
+        setStage(143);
+        vars[22]=0;
+    } else if(phase==2) {
+        require(story.stage==143 && vars[22]==0 && u32(load,837)==0x01c01629 &&
+                u32(run,7518)==0x02c01629 && u32(run,7527)==0xc02ec021 && run[7531]==64);
+        vars[22]=2;
+    } else {
+        require(phase==3 && story.stage==143 && vars[22]==2 && u32(load,944)==0x03c01629 &&
+                u32(run,7995)==0x01c0070b && u32(run,8633)==0x90c00629 && u32(run,8637)==0x00c01629);
+        vars[7]=reply;
+        vars[22]=0;
+        setStage(144);
+    }
+}
+
 void DungeonEvents::palaceStage(const Bytes& script,FieldInventory& inventory,int choice) {
+    if(story.stage==138 || story.stage==139) {
+        bool street=story.stage==138;
+        auto load=section(script,0),run=section(script,1);
+        size_t p=street?5803:6592;
+        require(u32(load,street?641:703)==0x01c01629 &&
+                u32(run,p)==(street?0x8bc00629:0x8ec00629) && u32(run,p+4)==0x00c01629);
+        if(street) {
+            require(u32(run,5842)==0xc02ec021 && u32(run,5846)==0xc099d22d);
+        } else {
+            require(u32(run,6600)==0x01c02029);
+            vars[32]=1;
+        }
+        vars[22]=0;
+        setStage(street?139:142);
+        return;
+    }
     // Scripttc writes the next stage followed by a reset of local phase 22.
     struct Transition { unsigned member,offset,next; };
     static constexpr Transition route[]={{2,1026,88},{1,3122,89},{1,4015,90},
@@ -1094,7 +1733,7 @@ void DungeonEvents::finishOrphanage(const Bytes& script) {
 Card DungeonEvents::card(int id,const Bytes* source,const std::string& pilot) const {
     auto md=section(source?*source:messages,0);
     bool farewell=id==124;
-    require(source ? (id==123 || farewell || id==193 || id==358 || id==906 || id==926) : (id==22 || id==23));
+    require(source ? (id==123 || farewell || id==193 || id==358 || id==906 || id==926 || id==1842) : (id==22 || id==23));
     unsigned count=u16(md,4), index=0;
     while(index<count && u16(md,8+2*count+2*index)!=id) ++index;
     require(index+1<count);
@@ -1176,22 +1815,24 @@ static void decodePages(View md,Page page,std::deque<Page>& pages,const std::str
         auto c = next();
         if(c==0x81) {
             auto trail=next();
+            if(trail==0x49 && id==1784) { line+='!'; colors.push_back(yellow); continue; }
+            if(trail==0x45 && id==3953) { line+='-'; colors.push_back(yellow); continue; }
             if(trail==0x46) { line+=':'; colors.push_back(yellow); continue; }
             require(trail==0xa2);
             line+="Menu"; colors.insert(colors.end(),4,true); continue;
         }
-        if (c == 0xfa && ((id>=4786 && id<=4790) || (id>=4937 && id<=4939) || (id>=5159 && id<=5177))) {
+        if (c == 0xfa && (id==5981 || id==1327 || (id>=5743 && id<=5747) || (id>=4786 && id<=4790) || (id>=4937 && id<=4939) || (id>=5159 && id<=5177))) {
             require(u32(md,p)==0);
             p+=4;
             continue;
         }
         if(c==0xf4) {
-            require((id==237 || id==268 || id==323 || id==406 || id==420 || id==630 || id==851 || id==852 || id==997 || id==1082) && line.empty() && next()==page.choices.size());
+            require((id==237 || id==268 || id==323 || id==406 || id==420 || id==630 || id==851 || id==852 || id==997 || id==1082 || id==1097 || id==1179 || id==1343 || id==1494 || id==1636 || id==3953 || id==1762 || id==1830) && line.empty() && next()==page.choices.size());
             page.choices.push_back(page.lines.size());
             continue;
         }
         if(c==0xf3) {
-            require((id==237 || id==268 || id==323 || id==406 || id==420 || id==630 || id==851 || id==852 || id==997 || id==1082) && !page.choices.empty() && next()==(page.choices.size()==1?0:2));
+            require((id==237 || id==268 || id==323 || id==406 || id==420 || id==630 || id==851 || id==852 || id==997 || id==1082 || id==1097 || id==1179 || id==1343 || id==1494 || id==1636 || id==3953 || id==1762 || id==1830) && !page.choices.empty() && next()==(page.choices.size()==1?0:2));
             continue;
         }
         if (c == 0xf2) continue;
@@ -1223,7 +1864,8 @@ static void decodePages(View md,Page page,std::deque<Page>& pages,const std::str
             }
             colors.clear();
             line.clear();
-            if (c == 0xfe) continue;
+            // The retail letter is one long document. Paginate it for the field dialogue box.
+            if (c == 0xfe && ((id!=1327 && (id<5743 || id>5747)) || page.lines.size()<4)) continue;
             require(page.lines.size() <= 4);
             pages.push_back(page);
             page.choices.clear();

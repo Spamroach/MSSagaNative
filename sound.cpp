@@ -241,6 +241,28 @@ void play(int id) {
     std::lock_guard guard(m.lock);
     m.voices[1+m.next++%(m.voices.size()-1)]={&c};
 }
+void testCue(int id,bool pause) {
+    if(!active) throw std::runtime_error("Audio device unavailable");
+    if(pause) {
+        if(!SDL_PauseAudioStreamDevice(active->output)) throw std::runtime_error(SDL_GetError());
+        return;
+    }
+    if(id>=0xfc) {
+        hover(id==0x10d);
+        if(id!=0x10d) play(id);
+    } else {
+        // Keep the test browser bounded even after paging through the entire library.
+        if(!active->tracks.contains(id)) {
+            auto track=active->load(id);
+            std::lock_guard guard(active->lock);
+            active->song=nullptr;
+            active->tracks.clear();
+            active->tracks.emplace(id,std::move(track));
+        }
+        music(id);
+    }
+    if(!SDL_ResumeAudioStreamDevice(active->output)) throw std::runtime_error(SDL_GetError());
+}
 void hover(bool on) {
     if(!active) return;
     auto& m=*active;

@@ -6,6 +6,21 @@
 #include <string>
 
 namespace field {
+// TMAP 0x536470, 0x5364C8 and the timeout branch of 0x5226E8.
+// The caller owns event-pending flags. Expiration itself does not cancel the timer.
+class WorldTimeLimit {
+    int remaining=-1;
+public:
+    void start(int16_t seconds,int vsync);
+    void cancel() { remaining=-1; }
+    unsigned poll(int mode,bool mapBlocked,unsigned flags,unsigned pending) {
+        if(mapBlocked || (flags&0x10) || pending || remaining<0 || mode==1) return 0;
+        if(!remaining) return 0x128d;
+        --remaining;
+        return 0;
+    }
+};
+
 struct CameraCue {
     int mode{}, marker{}, angle{}, speed{}, offset{};
 };
@@ -66,8 +81,9 @@ public:
     void restoreStory(Story s) {
         // O/P records predate the fourth pilot's stats.
         if(s.tremmieJoined() && s.tremmieHp==0xffff) s.tremmieHp=uint16_t(starter(gameData(),3).maxHp(0));
+        if(s.liFangJoined() && s.liFangHp==0xffff) s.liFangHp=uint16_t(starter(gameData(),6).maxHp(0));
         if(s.gavengerJoined() && s.gavengerHp==0xffff) s.gavengerHp=uint16_t(starter(gameData(),4).maxHp(0));
-        story=s; setStage(s.stage); restoreDefenders(); vars[38]=s.dockSeen; vars[39]=s.bountyPaid; vars[53]=s.stage>=57; vars[77]=s.stage>=57 && s.stage<73; vars[54]=s.samniaSeen; vars[31]=s.stage>=80 && s.stage<=84;
+        story=s; setStage(s.stage); restoreDefenders(); vars[91]=s.stage>=108 && s.stage<114; vars[32]=s.stage==142?1:s.stage>=118?2:s.stage>=115; vars[66]=s.fritzAway(); vars[78]=s.stage>=119 && s.stage<135; if(s.stage>=124) { vars[12]=1; vars[22]=s.stage==124; } vars[38]=s.dockSeen; vars[39]=s.bountyPaid; vars[53]=s.stage>=57; vars[77]=s.stage>=57 && s.stage<73; vars[54]=s.samniaSeen; vars[31]=s.stage>=80 && s.stage<=84;
         if(s.stage==83) { vars[22]=(s.siegeWins&Story::siegeActive)?4:1; vars[24]=0;
             for(unsigned id=1532;id<=1538;++id) if(s.siegeWins&siegeBit(id)) ++vars[24]; } }
     void victory(const std::string& pilot,FieldInventory& inventory);
@@ -99,6 +115,51 @@ public:
     static void tremmieCue(const Bytes& script,Page& page);
     void startSiegeWave(const Bytes& script,const Bytes& cutaway);
     void departRezner(const Bytes& script);
+    static WorldTimeLimit prisonTimer(const Bytes& script,int vsync);
+    static std::array<int,5> liftFloors(const Bytes& directory,const Bytes& script,unsigned event);
+    static std::pair<unsigned,unsigned> liftDestination(const Bytes& map,int floor);
+    void joinVargas(const Bytes& script,const Bytes& first,const Bytes& second);
+    static std::pair<int,int> gawLanding(const Bytes& script);
+    static void dn24Cue(const Bytes& script,Page& page);
+    void dn24Cutaway(const Bytes& script,const Bytes& scene);
+    void dn24Exit(const Bytes& script,const Bytes& a,const Bytes& b,const Bytes& c);
+    void dn24Target(const Bytes& script,const Bytes& scene,unsigned target);
+    void dn24Arrival(const Bytes& script);
+    std::pair<int,int> flyToTohai(const Bytes& town,const Bytes& film,const Bytes& world);
+    std::array<uint16_t,5> kowloonTeam(const Bytes& dc,const Bytes& film,const Bytes& pack);
+    void boardGaw(const Bytes& world);
+    void gawFarewell(const Bytes& tf,int reply);
+    void kowloonVictory(const Bytes& aftermath,const Bytes& dc);
+    void ravineDebrief(const Bytes& script);
+    void recruitLiFang(const Bytes& script);
+    void ravineVictory(const Bytes& script,unsigned id);
+    static void ravineCue(const Bytes& script,Page& page);
+    void ravineStage(const Bytes& world,unsigned next);
+    void tohaiManor(const Bytes& town);
+    void tohaiCourtyard(const Bytes& town);
+    void tohaiClue(const Bytes& town,bool exit);
+    bool foundRavine() const {return story.stage==125 && vars[22]==1;}
+    void tohaiMeeting(const Bytes& town,const Bytes& film);
+    void enterTohai(const Bytes& world);
+    void gawReturn(const Bytes& script);
+    void controlRoomStage(const Bytes& script);
+    void prisonStage(const Bytes& script);
+    void allianceSignal(const Bytes& world);
+    void allianceLanding(const Bytes& world,const Bytes& scene);
+    void allianceEntry(const Bytes& base);
+    void falldustDeparture(const Bytes& world);
+    void falldustBriefing(const Bytes& script);
+    void falldustArrival(const Bytes& script,bool town);
+    void taigaEntry(const Bytes& world);
+    void unlockTaiga(const Bytes& script);
+    void taigaContact(const Bytes& script,unsigned id);
+    void halReturn(const Bytes& world);
+    void hangarGift(const Bytes& script);
+    void innScene(const Bytes& script,int phase,int reply=0);
+    void paidInn() { if(vars[32]==1) vars[32]=2; }
+    bool stayedAtInn() const { return vars[32]==2; }
+    void fritzLetter(const Bytes& script,FieldInventory& inventory);
+    void marketReturn(const Bytes& script,unsigned stage);
     void marketStage(const Bytes& script);
     void ticketStage(const Bytes& script,FieldInventory& inventory);
     static void ticketCue(const Bytes& script,Page& page);

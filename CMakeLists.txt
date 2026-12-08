@@ -4,6 +4,7 @@ if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_VS_PLATFORM_NAME STREQUAL "x64")
     message(FATAL_ERROR "Configure with a Visual Studio generator and -A x64")
 endif()
 
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 include(FetchContent)
 FetchContent_Declare(sdl_sdk
     URL https://github.com/libsdl-org/SDL/releases/download/release-3.2.28/SDL3-devel-3.2.28-VC.zip
@@ -24,7 +25,7 @@ add_custom_command(TARGET MSSagaPC POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${sdl_sdk_SOURCE_DIR}/LICENSE.txt" "$<TARGET_FILE_DIR:MSSagaPC>/SDL-LICENSE.txt"
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:MSSagaPC>/mods/afs")
 
-add_executable(MSSagaLauncher WIN32 preferences.cpp launcher.cpp launcher.rc)
+add_executable(MSSagaLauncher WIN32 preferences.cpp assets.cpp launcher.cpp launcher.rc)
 target_compile_features(MSSagaLauncher PRIVATE cxx_std_20)
 target_link_libraries(MSSagaLauncher PRIVATE SDL3::SDL3-shared comctl32 ole32 shell32 uuid)
 add_dependencies(MSSagaLauncher MSSagaPC)
@@ -43,7 +44,7 @@ add_custom_command(TARGET MSSagaPC POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ffmpeg_dlls} "$<TARGET_FILE_DIR:MSSagaPC>"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${ffmpeg_sdk_SOURCE_DIR}/licenses" "$<TARGET_FILE_DIR:MSSagaPC>/ffmpeg-licenses")
 
-add_executable(LauncherTests EXCLUDE_FROM_ALL launcher_tests.cpp preferences.cpp launcher.rc)
+add_executable(LauncherTests EXCLUDE_FROM_ALL launcher_tests.cpp preferences.cpp assets.cpp launcher.rc)
 target_compile_features(LauncherTests PRIVATE cxx_std_20)
 target_link_libraries(LauncherTests PRIVATE SDL3::SDL3-shared comctl32 ole32 shell32 uuid)
 add_dependencies(LauncherTests MSSagaLauncher)
