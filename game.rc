@@ -1,0 +1,2 @@
+#include "resource.h"
+IDI_MSSAGA ICON "MSSaga.ico"

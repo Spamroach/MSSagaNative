@@ -1,3 +1,4 @@
+#define IDI_MSSAGA 1
 #define IDD_LAUNCHER 100
 #define IDC_DATA 101
 #define IDC_BROWSE 102

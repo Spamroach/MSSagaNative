@@ -250,7 +250,7 @@ static void header(const DRAWITEMSTRUCT& draw) {
     FillRect(dc,&r,brush);
     DeleteObject(brush);
     int h=r.bottom;
-    DrawIconEx(dc,h/4,h/6,LoadIcon(nullptr,IDI_APPLICATION),
+    DrawIconEx(dc,h/4,h/6,LoadIcon(GetModuleHandle(nullptr),MAKEINTRESOURCE(IDI_MSSAGA)),
                h*2/3,h*2/3,0,nullptr,DI_NORMAL);
     SetBkMode(dc,TRANSPARENT);
     SetTextColor(dc,RGB(245,250,255));

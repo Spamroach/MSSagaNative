@@ -10,6 +10,8 @@
 !/*.h
 !/*.inl
 !/launcher.rc
+!/game.rc
+!/MSSaga.ico
 !/recovered/
 /recovered/*
 !/recovered/*.inl

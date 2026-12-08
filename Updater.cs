@@ -158,7 +158,8 @@ class Updater {
         using(var mutex=new System.Threading.Mutex(false,@"Local\MSSagaNativeUpdate")) {
             try { if(!mutex.WaitOne(0)) return 1; } catch(System.Threading.AbandonedMutexException) {}
             Application.EnableVisualStyles();
-            var window=new Form {Text="Updating MS Saga Native",Width=420,Height=120,ControlBox=false,
+            var window=new Form {Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath),
+                Text="Updating MS Saga Native",Width=420,Height=120,ControlBox=false,
                 StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog};
             window.Controls.Add(new Label {Text="Downloading and verifying the GitHub release...",Left=20,Top=14,AutoSize=true});
             window.Controls.Add(new ProgressBar {Style=ProgressBarStyle.Marquee,Left=20,Top=42,Width=365});

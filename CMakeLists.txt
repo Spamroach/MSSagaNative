@@ -15,7 +15,7 @@ set(SDL_CPU_X64 TRUE)
 find_package(SDL3 CONFIG REQUIRED PATHS "${sdl_sdk_SOURCE_DIR}/cmake" NO_DEFAULT_PATH)
 
 
-add_executable(MSSagaPC preferences.cpp main.cpp assets.cpp title.cpp name_entry.cpp opening.cpp sound.cpp field.cpp field_scene.cpp gpu_field.cpp dungeon_events.cpp battle.cpp checkpoint.cpp)
+add_executable(MSSagaPC game.rc preferences.cpp main.cpp assets.cpp title.cpp name_entry.cpp opening.cpp sound.cpp field.cpp field_scene.cpp gpu_field.cpp dungeon_events.cpp battle.cpp checkpoint.cpp)
 target_include_directories(MSSagaPC PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/recovered")
 target_compile_features(MSSagaPC PRIVATE cxx_std_20)
 target_compile_options(MSSagaPC PRIVATE /W4 /utf-8)

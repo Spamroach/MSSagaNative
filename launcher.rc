@@ -1,6 +1,6 @@
 #include <windows.h>
 #include <commctrl.h>
-#include "resource.h"
+#include "game.rc"
 IDD_LAUNCHER DIALOGEX 0, 0, 362, 342
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "MS Saga | A New Dawn"
