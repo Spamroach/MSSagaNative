@@ -6,7 +6,7 @@
 
 namespace portable {
 namespace fs=std::filesystem;
-inline constexpr unsigned version=1001; // major * 1,000,000 + minor * 1,000 + patch
+inline constexpr unsigned version=1002; // major * 1,000,000 + minor * 1,000 + patch
 inline bool disc(const fs::path& dir) {
     std::error_code ec;
     return !dir.empty() && fs::file_size(dir/"SLUS_212.70",ec)==2944224 &&
