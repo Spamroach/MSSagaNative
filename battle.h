@@ -20,7 +20,7 @@ struct TurnHit {
     bool counter{};
     bool closeAttack{};
     bool selfAction() const { return item==0xffff && (code==4 || code==5); }
-    bool healing() const { return item==852 || item==858; }
+    bool healing() const { return item==852 || item==858 || item==18 || item==19; }
     bool melee() const { return closeAttack || counter; }
     float contact() const { return counter?.50777775f:melee()?.84f:1.0f; }
     float damageTime() const { return contact()+(counter?.20222225f:.21f); }
@@ -37,11 +37,19 @@ struct Turn {
     std::array<Combatant,5> enemies{};
 };
 struct BattleSetup {
+    unsigned switchIndex{};
     uint16_t starterBody{};
     unsigned experience{},credits{},balance=200,terrain{};
     int playerMax{},enemyMax{};
     struct Fighter { int melee, ranged, armor, speed, pilotMelee, pilotRanged, reaction; };
-    struct Attack { uint16_t item; uint8_t cost, accuracy, critical, kind; int16_t power; std::string name; };
+    struct Attack { uint16_t item; uint8_t cost, accuracy, critical, kind; int16_t power; std::string name;
+        bool usable(int en) const { return cost<=en && (item<0x19c || item>=0x1be || accuracy); }
+    };
+    struct Technique { uint16_t id; int tp; std::string name; };
+    std::array<std::vector<Technique>,3> repairs;
+    std::array<int,3> intelligence{};
+    std::array<uint32_t,3> suitFlags{};
+    std::array<uint32_t,5> enemyFlags{};
     std::array<uint8_t,4> weights{};
     uint8_t strategy{}, enemyIntent{};
     static constexpr uint32_t firstSeed=0x3dbdc949u;
@@ -97,9 +105,13 @@ struct BattleMenu {
         int hp=setup.ally(who).hp;
         return n?hp==0:hp>0 && hp<(who==2?setup.thirdMax:who?setup.partnerMax:setup.playerMax);
     }
+    bool canRepair(int index) const {
+        auto& unit=setup.ally(actor);
+        return unit.charge && unit.tp>=setup.repairs[actor].at(index).tp;
+    }
     void submit();
     bool defeated() const { return turn.player.hp<=0 && (!setup.paired() || turn.partner.hp<=0) && (!setup.recruited() || turn.third.hp<=0); }
-    enum Step { Commands, Attack, Target, Playback, Pending, Items, Recipient } step{Commands};
+    enum Step { Commands, Attack, Target, Playback, Pending, Items, Recipient, Techniques, TechTarget } step{Commands};
     SntCmdWork wheel;
     std::array<int,3> lastCommand{},lastWeapon{};
     void resetWheel();

@@ -8,22 +8,34 @@ struct TownVisit {
     std::string title;
     bool inn=false;
     std::array<unsigned,2> rates{};
-    void openInn(const std::filesystem::path& archive,Page& page,bool eisengradInn=false) {
+    int service[4]{};
+    bool afterDialogue=false;
+    void openInn(const std::filesystem::path& archive,Page& page,int index) {
         *this={};
+        page={};
         std::ifstream exe(archive.parent_path()/"SLUS_212.70",std::ios::binary);
         std::array<uint16_t,5> row{};
-        if(!exe.seekg(0x3b85f0-0xff000+10*(eisengradInn?2:5)).read(reinterpret_cast<char*>(row.data()),sizeof(row)) ||
-           row[3]!=(eisengradInn?112:219) || row[4]!=(eisengradInn?65:152) || row[0]>32767 || row[1]>32767)
+        auto site=townFacilities[index];
+        if(!exe.seekg(0x3b85f0-0xff000+10*index).read(reinterpret_cast<char*>(row.data()),sizeof(row)) ||
+           row[3]!=site.actor || row[4]!=site.map)
             throw std::runtime_error("Invalid inn row");
         inn=true;
         rates={row[0],row[1]};
-        page.speaker="Inn";
-        page.lines={"Stay and repair   "+std::to_string(rates[0])+" G","Rest   "+std::to_string(rates[1])+" G","Cancel"};
-        page.choices={0,1,2};
+        page.speaker=index==11?"Marie":"Inn";
+        auto add=[&](int id,std::string text) {
+            service[page.lines.size()]=id;
+            page.choices.push_back(page.lines.size());
+            page.lines.push_back(std::move(text));
+        };
+        // TownNaibu_TopMenuSelectChk: signed negative prices hide that service.
+        if(row[0]<32768) add(0,"Stay and repair   "+std::to_string(row[0])+" G");
+        if(row[1]<32768) add(1,"Rest   "+std::to_string(row[1])+" G");
+        add(2,"Save");
+        add(3,"Cancel");
     }
     void innInput(SDL_Keycode key,bool accept,Camp& camp,DungeonEvents& script,std::optional<Page>& prompt) {
         auto& page=*prompt;
-        if(key==SDLK_Z || key==SDLK_ESCAPE || (accept && page.selection==2)) {
+        if(key==SDLK_Z || key==SDLK_ESCAPE || (accept && service[page.selection]==3)) {
             prompt.reset(); inn=false; sound::play(0xfe); return;
         }
         if(key==SDLK_UP || key==SDLK_DOWN) {
@@ -32,11 +44,15 @@ struct TownVisit {
         }
         if(!accept) return;
         auto& s=script.story;
-        unsigned price=rates.at(page.selection);
+        unsigned price=rates.at(service[page.selection]);
         if(s.credits<price) { page.speaker="Inn - Not enough G"; sound::play(0xff); return; }
         // TownNaibu_ShukuhakuShuri repairs incapacitated units too. Kyukei skips them.
-        bool stay=page.selection==0;
+        bool stay=service[page.selection]==0;
         auto recover=[&](uint16_t& hp,int maximum) { if(stay || hp) hp=uint16_t(maximum); };
+        // TMAP ShukuhakuShuri / Kyukei both refill TP. Rest skips KO pilots.
+        if(stay || s.hp) s.spentTp[0]=0;
+        if(camp.joined() && !s.fritzAway() && (stay || s.fritzHp)) s.spentTp[2]=0;
+        if(s.thirdActive() && (stay || s.thirdHp())) s.spentTp.at(s.thirdId())=0;
         recover(s.hp,camp.maxFor(0));
         if(camp.joined() && !s.fritzAway()) recover(s.fritzHp,camp.maxFor(1));
         if(s.halRejoined()) recover(s.halHp,camp.hal.maxHp(s.halUpgrade));
@@ -52,7 +68,11 @@ struct TownVisit {
     void open(const std::filesystem::path& archive,const std::filesystem::path& mods,
               const FieldObject& npc,unsigned area,Camp& camp,Page& prompt,unsigned storyMessage=0) {
         *this={};
-        if(area==17785 && npc.id==219){openInn(archive,prompt);return;}
+        int index=facilityRow(area);
+        if(index>=0 && townFacilities[index].actor==npc.id) {
+            if(area!=17939 || !npc.message) { openInn(archive,prompt,index); return; }
+            afterDialogue=true;
+        }
         unsigned file=storyMessage?25631:falldust(area)?25689:tohai(area)?25677:blackMarket(area)?25683:portMarley(area)?25653:eisengrad(area)?25659:angelia(area)?(npc.shop==0?25579:25647):npc.shop!=0xffff?25595:(area==5 || area>=17939)?25725:25671;
         lines=DungeonEvents::townMessage(load_asset(archive,mods,file).bytes,storyMessage?storyMessage:npc.message,camp.pilot);
         prompt=lines.front();

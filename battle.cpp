@@ -153,7 +153,10 @@ Combatant BattleMenu::allyShown(int who) const {
     auto shown=setup.ally(who);
     if(step==Playback) for(size_t j=0;j<=action;++j) {
         auto& h=turn.hits[j];
-        if(h.actor==who) shown.charge=h.charge;
+        if(h.actor==who) {
+            shown.charge=h.charge;
+            if(h.item==18 || h.item==19) shown.tp=(who==2?turn.third:who?turn.partner:turn.player).tp;
+        }
         if(h.target==who && (j<action || actionTime>=h.damageTime())) shown.hp=h.hp;
     }
     return shown;
@@ -170,6 +173,7 @@ int BattleMenu::shownHp(int i) const {
 void BattleMenu::resetWheel() {
     wheel={}; elapsed=0; selected=0;
     if(setup.terrain) {
+        wheel.cmdOk[2]=setup.repairs[actor].empty()?-1:0;
         wheel.cmdOk[4]=wheel.cmdOk[5]=0;
         wheel.cmdOk[6]=canSwitch && !rounds && queued.actor==255?0:-1;
         if(gamecfg::values[4] && actor>=0 && actor<3) {
@@ -180,7 +184,7 @@ void BattleMenu::resetWheel() {
 }
 void BattleMenu::submit() {
     if(setup.terrain) {
-        lastCommand[actor]=command.kind-1;
+        lastCommand[actor]=command.kind==2?2:command.kind-1;
         if(command.kind==1) lastWeapon[actor]=selected;
     }
     if(int next=setup.nextActor(actor+1);next>=0) {
@@ -195,6 +199,31 @@ void BattleMenu::submit() {
     step=Playback;
 }
 bool BattleMenu::input(uint16_t pad) {
+    if(step==Techniques || step==TechTarget) {
+        auto& list=setup.repairs[actor];
+        if(pad==0x20) {
+            if(step==TechTarget) step=Techniques;
+            else { step=Commands; resetWheel(); }
+            sound::play(0xfe);
+        } else if(pad&0xf000) {
+            int dir=(pad&0x9000)?-1:1;
+            if(step==Techniques) selected=(selected+dir+int(list.size()))%int(list.size());
+            else do { recipient=(recipient+3+dir)%3; } while(setup.ally(recipient).id==0xffff);
+            sound::play(0xfc);
+        } else if(pad==0x40) {
+            if(!canRepair(selected)) { sound::play(0xff); return false; }
+            if(step==Techniques) { recipient=actor; step=TechTarget; }
+            else {
+                if(!setup.ally(recipient).hp) { sound::play(0xff); return false; }
+                command={}; command.actor=u8(actor); command.kind=2;
+                command.targets[0]=u8(recipient); command.targets[1]=255;
+                command.item=list.at(selected).id;
+                submit();
+            }
+            sound::play(0xfd);
+        }
+        return false;
+    }
     if(step==Items || step==Recipient) {
         if(pad==0x20) {
             if(step==Recipient) step=Items;
@@ -283,6 +312,9 @@ bool BattleMenu::input(uint16_t pad) {
             submit();
             return false;
         }
+        if(wheel.result==1 && wheel.unk4==2 && !setup.repairs[actor].empty()) {
+            selected=0; step=Techniques; wheel.suspend=1;
+        }
         if(wheel.result==1 && wheel.unk4==3) {
             selected=0; step=Items; wheel.suspend=1;
         }
@@ -301,7 +333,7 @@ bool BattleMenu::input(uint16_t pad) {
         else if (pad == 0x40) {
             // func_0051D7E0 cases 1 and 2, SELLIST_BukiGetInfo.
             const auto& choice=setup.choice(actor,selected);
-            if(choice.cost>setup.ally(actor).charge) { sound::play(0xff); return false; }
+            if(!choice.usable(setup.ally(actor).charge)) { sound::play(0xff); return false; }
             command.actor = u8(actor);
             command.kind = 1;
             command.item = choice.item | (!setup.terrain && setup.attacks[selected].mount==4 ? 0x8000 : 0);
@@ -391,6 +423,15 @@ BattleSetup firstBattle(const Bytes& global,const Bytes& sento,const std::array<
     }
     db.start();
     BattleSetup result;
+    // BMAP CMMF_GetSwEffectInfo: formation priority, including the pilot override.
+    unsigned kinds=0;
+    for(unsigned id:enemies) if(id!=0xffff) {
+        auto kind=get<u16>(roster,id*20);
+        if(kind<16) kinds|=1u<<(kind&7);
+        if(get<u16>(roster,id*20+4)==0xc0) result.switchIndex=8;
+    }
+    if(!result.switchIndex) for(unsigned k:{6,5,7,4,3,2,1})
+        if(kinds&(1u<<k)) { result.switchIndex=k; break; }
     result.starterBody=gm.parts[0];
     result.terrain=terrain;
     if(!terrain) {
@@ -438,6 +479,7 @@ BattleSetup firstBattle(const Bytes& global,const Bytes& sento,const std::array<
         auto& slot=result.units[i];
         slot.stats={get<s16>(unit,24),get<s16>(unit,26),get<s16>(unit,28),get<s16>(unit,30),
             get<s16>(pilot,18),get<s16>(pilot,20),get<s16>(pilot,22)};
+        result.enemyFlags[i]=get<uint32_t>(unit,96);
         slot.name=label(unit.first(18));
         slot.maxHp=get<s32>(unit,20);
         slot.parts=get<std::array<u16,6>>(unit,58);
@@ -497,7 +539,27 @@ BattleSetup firstBattle(const Bytes& global,const Bytes& sento,const std::array<
             result.equipped[who][result.count[who]++]=12+i;
         }
     }
-    if(terrain) return result;
+    if(terrain) {
+        // SentoNaibu_GetShutokuTech. Read each pilot's learned slots, never grant a move.
+        auto tech=table(global,6,70*34);
+        for(int i=0;i<3;++i) {
+            auto& ally=i==2?result.third:i?result.partner:result.player;
+            auto id=ally.id;
+            if(id==0xffff) continue;
+            if(story) ally.tp=u16(story->currentTp(id,ally.tp));
+            auto p=table(global,0,11*120).subspan(id*120,120);
+            result.intelligence[i]=get<s16>(p,28);
+            result.suitFlags[i]=get<uint32_t>(table(global,1,11*124),id*124+116);
+            for(int j=0;j<28;++j) {
+                auto n=get<u16>(p,32+j*2);
+                if(n!=18 && n!=19) continue;
+                auto rec=tech.subspan(n*34,34);
+                require(rec[26]==8 && rec[27]==3 && rec[33]==(n==18?14:12));
+                result.repairs[i].push_back({n,rec[24],label(rec.first(24))});
+            }
+        }
+        return result;
+    }
     // Preview the same decision on a separate calculator, without consuming turn RNG.
     auto preview=std::make_unique<FirstTurn>(result);
     auto decision=preview->choose(BattleSetup::firstSeed,result.opponents[2].charge);

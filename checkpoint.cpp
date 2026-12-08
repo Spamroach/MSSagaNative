@@ -18,12 +18,13 @@ namespace {
 constexpr char signatures[][12] = {"MSPC1-01CF", "MSPC1-01D0", "MSPC1-01D1", "MSPC1-0000"};
 // DN01A01..14 are consecutive MAP IDs beginning at 236.
 void mapTag(char (&tag)[12],unsigned area) {
-    if(!storyDungeon(area)) {
+    int facility=facilityRow(area);
+    if(facility<0 && !storyDungeon(area)) {
         std::memcpy(tag,signatures[area-1],sizeof tag);
         return;
     }
     std::memcpy(tag,"MSPC1-0000",11);
-    unsigned id=dn24(area)?579+(area-18647)/2:dn23(area)?575+(area-18639)/2:236+(area-17953)/2; // DN09 starts at MAP 346.
+    unsigned id=facility>=0?townFacilities[facility].map:dn24(area)?579+(area-18647)/2:dn23(area)?575+(area-18639)/2:236+(area-17953)/2; // DN09 starts at MAP 346.
     for(int k=9;k>=6;--k,id>>=4) tag[k]="0123456789ABCDEF"[id&15];
 }
 struct Record {
@@ -89,7 +90,7 @@ bool valid(const Checkpoint& c,bool legacy=false,bool beforeDom=false,bool befor
     if(c.durability>8 || (!c.fullStock && c.durability)) return false;
     for(auto count:c.inventory.items) if(count>99) return false;
     if (!(c.pitch >= -1.15f && c.pitch <= .08f && c.distance >= 15 && c.distance <= 44)) return false;
-    if (c.area < 1 || (c.area>4 && (allianceBase(c.area)?s.stage<156:wyvern(c.area)?c.story.stage<129:dn24(c.area)?(c.area!=18649 || c.story.stage<108):miningBase(c.area)?c.story.stage<70:taiga(c.area)?(c.area!=18195 || c.story.stage<148):dn10(c.area)?c.story.stage<6:dn23(c.area)?(c.story.stage<6 || (c.area>=18643 && !(flags&Story::CardDoor)) || (c.area==18645 && !(flags&Story::ExitDoor))):pirateBase(c.area)?c.story.stage<45:dn13(c.area)?(c.story.stage<31 || (c.area>18197 && c.story.stage<33)):fortVerde(c.area)?c.story.stage<23:(!moonArk(c.area) || c.story.stage<16))) || (c.area==4 && c.story.stage<6) || c.pilot.empty() || c.pilot.size() > 12 ||
+    if (c.area < 1 || (c.area>4 && (facilityRow(c.area)>=0?s.stage<6:allianceBase(c.area)?s.stage<156:wyvern(c.area)?c.story.stage<129:dn24(c.area)?(c.area!=18649 || c.story.stage<108):miningBase(c.area)?c.story.stage<70:taiga(c.area)?(c.area!=18195 || c.story.stage<148):dn10(c.area)?c.story.stage<6:dn23(c.area)?(c.story.stage<6 || (c.area>=18643 && !(flags&Story::CardDoor)) || (c.area==18645 && !(flags&Story::ExitDoor))):pirateBase(c.area)?c.story.stage<45:dn13(c.area)?(c.story.stage<31 || (c.area>18197 && c.story.stage<33)):fortVerde(c.area)?c.story.stage<23:(!moonArk(c.area) || c.story.stage<16))) || (c.area==4 && c.story.stage<6) || c.pilot.empty() || c.pilot.size() > 12 ||
         c.pilot.find_first_not_of(' ') == std::string::npos ||
         std::any_of(c.pilot.begin(), c.pilot.end(), [](unsigned char b){ return b < 32; }))
         return false;
@@ -109,10 +110,17 @@ SaveSlot::SaveSlot(bool smoke) : temporary(smoke) {
         SDL_free(dir);
     }
 }
+SaveSlot SaveSlot::entry(unsigned card,unsigned index) const {
+    if(card>=2 || index>=16) throw std::out_of_range("Memory card entry");
+    // Preserve existing checkpoints as card 1, file 01.
+    if(file.empty() || (!card && !index)) return SaveSlot(file);
+    return SaveSlot(file.parent_path()/("card"+std::to_string(card+1)+"-file"+std::to_string(index+1)+".sav"));
+}
 SaveSlot::~SaveSlot() {
     if (!temporary) return;
     std::error_code ec;
-    fs::remove(file, ec);
+    for(unsigned c=0;c<2;++c) for(unsigned i=0;i<16;++i)
+        fs::remove(entry(c,i).path(),ec);
     fs::remove(file.parent_path(), ec);
 }
 bool SaveSlot::write(const Checkpoint& c) const {
@@ -124,14 +132,16 @@ bool SaveSlot::write(const Checkpoint& c) const {
     r.tag[11]=char(c.durability);
     std::copy(c.pilot.begin(), c.pilot.end(), r.name);
     bool extended=c.story!=Story{};
-    if(extended) r.tag[4]=c.mapCamera?'Z':'Y';
-    r.hash = saveHash(r,c.inventory,extended?&c.story:nullptr);
+    bool hasTp=c.story.spentTp!=Story{}.spentTp;
+    size_t storyBytes=hasTp?sizeof(Story):offsetof(Story,spentTp);
+    if(extended) r.tag[4]=hasTp?(c.mapCamera?'b':'a'):(c.mapCamera?'Z':'Y');
+    r.hash = saveHash(r,c.inventory,extended?&c.story:nullptr,storyBytes);
     auto tmp = file;
     tmp += L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
     std::ofstream out(tmp, std::ios::binary);
     out.write(reinterpret_cast<const char*>(&r), sizeof r);
     out.write(reinterpret_cast<const char*>(&c.inventory),sizeof c.inventory);
-    if(extended) out.write(reinterpret_cast<const char*>(&c.story),sizeof c.story);
+    if(extended) out.write(reinterpret_cast<const char*>(&c.story),storyBytes);
     out.close();
     if (out && MoveFileExW(tmp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
         return true;
@@ -154,7 +164,8 @@ std::optional<Checkpoint> SaveSlot::read(std::string& status) const {
     if (!in.read(reinterpret_cast<char*>(&r), prefix)) return {};
     FieldInventory inventory{};
     Story story;
-    bool cannon=r.tag[4]=='Y' || r.tag[4]=='Z';
+    bool hasTp=r.tag[4]=='a' || r.tag[4]=='b';
+    bool cannon=hasTp || r.tag[4]=='Y' || r.tag[4]=='Z';
     bool gyan=cannon || r.tag[4]=='W' || r.tag[4]=='X';
     bool dom=gyan || r.tag[4]=='U' || r.tag[4]=='V';
     bool samnia=dom || r.tag[4]=='S' || r.tag[4]=='T';
@@ -166,12 +177,12 @@ std::optional<Checkpoint> SaveSlot::read(std::string& status) const {
     bool hal=modern || r.tag[4]=='G' || r.tag[4]=='H';
     bool defenders=hal || r.tag[4]=='E' || r.tag[4]=='F';
     bool party=defenders || r.tag[4]=='C' || r.tag[4]=='D';
-    size_t storyBytes=cannon?sizeof(Story):gyan?offsetof(Story,liFangHp):dom?offsetof(Story,reznerHp):samnia?offsetof(Story,gavengerHp):tremmie?offsetof(Story,samniaSeen):system02?offsetof(Story,tremmieHp):bounty?offsetof(Story,system02):dock?offsetof(Story,bountyPaid):modern?offsetof(Story,dockSeen):hal?offsetof(Story,aeonHp):defenders?offsetof(Story,halHp):party?offsetof(Story,verdeWins):offsetof(Story,fritzHp);
+    size_t storyBytes=hasTp?sizeof(Story):cannon?offsetof(Story,spentTp):gyan?offsetof(Story,liFangHp):dom?offsetof(Story,reznerHp):samnia?offsetof(Story,gavengerHp):tremmie?offsetof(Story,samniaSeen):system02?offsetof(Story,tremmieHp):bounty?offsetof(Story,system02):dock?offsetof(Story,bountyPaid):modern?offsetof(Story,dockSeen):hal?offsetof(Story,aeonHp):defenders?offsetof(Story,halHp):party?offsetof(Story,verdeWins):offsetof(Story,fritzHp);
     bool progress=party || r.tag[4]=='A' || r.tag[4]=='B';
     bool stock=progress || r.tag[4]=='6' || r.tag[4]=='7';
     auto durability=uint8_t(stock?r.tag[11]:0);
     bool extended=stock || r.tag[4]=='4' || r.tag[4]=='5';
-    bool mapCamera = r.tag[4]=='Z' || r.tag[4]=='X' || r.tag[4]=='V' || r.tag[4]=='T' || r.tag[4]=='R' || r.tag[4]=='P' || r.tag[4]=='N' || r.tag[4]=='L' || r.tag[4]=='J' || r.tag[4]=='H' || r.tag[4]=='F' || r.tag[4]=='D' || r.tag[4]=='B' || r.tag[4] == '3' || r.tag[4]=='5' || r.tag[4]=='7';
+    bool mapCamera = r.tag[4]=='b' || r.tag[4]=='Z' || r.tag[4]=='X' || r.tag[4]=='V' || r.tag[4]=='T' || r.tag[4]=='R' || r.tag[4]=='P' || r.tag[4]=='N' || r.tag[4]=='L' || r.tag[4]=='J' || r.tag[4]=='H' || r.tag[4]=='F' || r.tag[4]=='D' || r.tag[4]=='B' || r.tag[4] == '3' || r.tag[4]=='5' || r.tag[4]=='7';
     if (r.tag[4] == '1') {
         uint32_t oldHash;
         if (!in.read(reinterpret_cast<char*>(&oldHash), 4) || oldHash != checksum(r, prefix)) return {};
@@ -193,6 +204,11 @@ std::optional<Checkpoint> SaveSlot::read(std::string& status) const {
     unsigned area = 1;
     while (area <= 4 && std::memcmp(r.tag, signatures[area - 1], sizeof r.tag)) ++area;
     if(area>4) {
+        for(auto& site:townFacilities) if(site.supported) {
+            char tag[12]{};
+            mapTag(tag,site.area);
+            if(!std::memcmp(tag,r.tag,sizeof tag)) { area=site.area; break; }
+        }
         for(unsigned file=17953;file<=18653;file+=2) {
             if(!storyDungeon(file)) continue;
             char tag[12]{};
@@ -202,7 +218,7 @@ std::optional<Checkpoint> SaveSlot::read(std::string& status) const {
     }
     Checkpoint c{std::string(r.name, strnlen(r.name, sizeof r.name)), r.x, r.y, r.z, r.yaw, r.facing, area, r.pitch, r.distance, mapCamera,inventory,stock,durability,story};
     if (!valid(c,!tremmie,!dom,!cannon)) return {};
-    status = wyvern(area)?"WYVERN RAVINE / "+std::to_string(1+(area-18001)/2):area==18649?"DN24 / 2":miningBase(area)?"MINING BASE / "+std::to_string(1+(area-17981)/2):taiga(area)?"FORT TAIGA / "+std::to_string(1+(area-18191)/2):dn10(area)?"DN10 / "+std::to_string(1+(area-18179)/2):dn23(area)?"G SYSTEM 02 / "+std::to_string(1+(area-18639)/2):pirateBase(area)?"PIRATE BASE / "+std::to_string(1+(area-18025)/2):dn13(area)?"EISENGRAD / "+std::to_string(1+(area-18197)/2):fortVerde(area)?"FORT VERDE / "+std::to_string(1+(area-18173)/2):moonArk(area)?"MOON ARK / "+std::to_string(1+(area-17953)/2):area==4?"WORLD MAP":"G SYSTEM 01 / " + std::to_string(area);
+    status = area==17939 || area==17943?"MARIE":facilityRow(area)>=0?"TOWN":wyvern(area)?"WYVERN RAVINE / "+std::to_string(1+(area-18001)/2):area==18649?"DN24 / 2":miningBase(area)?"MINING BASE / "+std::to_string(1+(area-17981)/2):taiga(area)?"FORT TAIGA / "+std::to_string(1+(area-18191)/2):dn10(area)?"DN10 / "+std::to_string(1+(area-18179)/2):dn23(area)?"G SYSTEM 02 / "+std::to_string(1+(area-18639)/2):pirateBase(area)?"PIRATE BASE / "+std::to_string(1+(area-18025)/2):dn13(area)?"EISENGRAD / "+std::to_string(1+(area-18197)/2):fortVerde(area)?"FORT VERDE / "+std::to_string(1+(area-18173)/2):moonArk(area)?"MOON ARK / "+std::to_string(1+(area-17953)/2):area==4?"WORLD MAP":"G SYSTEM 01 / " + std::to_string(area);
     return c;
 }
 void SaveSlot::test_storage() const {
@@ -388,5 +404,10 @@ void SaveSlot::test_storage() const {
     std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(&r), prefix)
         .write(reinterpret_cast<const char*>(&oldHash), 4);
     if (read(status) != c) throw std::runtime_error("Legacy checkpoint failed");
+    auto tp=c;
+    tp.fullStock=true;
+    tp.story={4,75,10,0,2};
+    tp.story.spentTp[2]=2;
+    if(!write(tp) || read(status)!=tp) throw std::runtime_error("Saved TP expenditure");
     fs::remove(file);
 }

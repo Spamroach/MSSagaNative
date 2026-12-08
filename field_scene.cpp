@@ -993,7 +993,7 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
         bool desert=index<17937;
         unsigned mapId=falldust(index)?161+(index-17803)/2:tohai(index)?119+(index-17719)/2:portMarley(index)?25+(index-17531)/2:eisengrad(index)?44+(index-17569)/2:angelia(index)?4+(index-17489)/2:index==17515?17:desert?94+(index-17669)/2:227+(index-17937)/2;
         Bytes directory;
-        if(falldust(index) || tohai(index) || blackMarket(index) || angelia(index) || eisengrad(index) || portMarley(index)) directory=load_asset(archive,mods,2).bytes;
+        if(facilityRow(index)>=0 || falldust(index) || tohai(index) || blackMarket(index) || angelia(index) || eisengrad(index) || portMarley(index)) directory=load_asset(archive,mods,2).bytes;
         auto msg=load_asset(archive,mods,falldust(index)?25607:tohai(index)?25599:blackMarket(index)?25603:portMarley(index)?25583:eisengrad(index)?25587:angelia(index) || index==17515?25579:desert?25595:25631);
         View data=msg.bytes;
         size_t begin=word(data,20),end=word(data,8)>3?word(data,24):data.size();
@@ -1036,8 +1036,9 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
                     if(get<uint16_t>(data,p)==mapId && get<uint16_t>(data,p+2)==obj.id)
                         obj.message=get<uint16_t>(data,p+8);
                 // TMAP service registrations, indexed by glb_shop row.
-                const bool inn=(mapId==152 && obj.id==219) || (mapId==65 && obj.id==112 && stage==142);
-                if(inn) obj.message=0; // glb_yadoya rows 5 and 2.
+                int facility=facilityRow(index);
+                const bool inn=facility>=0 && townFacilities[facility].actor==obj.id;
+                if(inn && index!=17939) obj.message=0;
                 if(mapId==114 && obj.id==178) { obj.shop=8; obj.message=4443; }
                 if(mapId==113 && obj.id==186) { obj.shop=9; obj.message=4431; }
                 if(mapId==104 && obj.id==212) { obj.shop=10; obj.message=4455; }
@@ -1054,7 +1055,7 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
                     continue;
                 }
                 obj.modelFile=19782+get<uint16_t>(n,6)+(obj.id==12?3:0);
-                if(falldust(index) || tohai(index) || blackMarket(index) || angelia(index) || eisengrad(index) || portMarley(index)) {
+                if((inn && index!=17939) || falldust(index) || tohai(index) || blackMarket(index) || angelia(index) || eisengrad(index) || portMarley(index)) {
                     int idle=get<uint16_t>(n,62);
                     if(idle<5000 || idle>=10670) continue;
                     obj.modelFile=get<uint16_t>(directory,0x85306+2*(int(get<uint16_t>(n,6))-324));

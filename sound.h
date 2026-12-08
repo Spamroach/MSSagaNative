@@ -13,6 +13,7 @@ struct Session {
 private:
     std::unique_ptr<Mixer> device;
 };
+int currentMusic();
 void preload(int id);
 void music(int id,int from=127,int to=127,int ticks=0);
 void play(int id);

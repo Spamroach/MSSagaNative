@@ -347,7 +347,7 @@ struct Camp {
             do {sprite(first++,value%10); value/=10;} while(value);
         };
         for(int i:{0,2,7,12,16,27,28}) sprite(i);
-        number(1,1); number(3,health(0));number(8,hp());number(13,unit.tp);number(17,unit.tp);
+        number(1,1); number(3,health(0));number(8,hp());number(13,story->currentTp(0,unit.tp));number(17,unit.tp);
         number(29,std::max(0,int(half(global,table(0)+14))-(story?story->experience:0)));
         text(208,59,name(unit.parts[0]),white,8,16);
         if(mode==Commands && cmd==3) icon(7,94,73,32,24);
@@ -412,7 +412,7 @@ struct Camp {
             if(story && story->companion==2 && !story->fritzAway()) {
                 panel(118,158,385,65);
                 text(297,168,"HP "+std::to_string(health(1))+"/"+std::to_string(maxFor(1)),white,8,16);
-                text(297,190,"TP "+std::to_string(fritz.tp)+"   "+(story->reserve?"Reserve":"Active"),gold,8,16);
+                text(297,190,"TP "+std::to_string(story->currentTp(2,fritz.tp))+"   "+(story->reserve?"Reserve":"Active"),gold,8,16);
                 icon(40,123,158,64,64);
                 text(197,167,stringAt(global,table(1)+124*story->companion,18),sky,8,16);
                 text(197,189,stringAt(global,table(0)+120*story->companion,14),white,9,22);
@@ -423,7 +423,7 @@ struct Camp {
                 text(197,241,stringAt(global,table(1)+124*story->thirdId(),18),sky,8,16);
                 text(197,263,pilotName(2),white,9,22);
                 text(297,242,"HP "+std::to_string(health(2))+"/"+std::to_string(maxFor(2)),white,8,16);
-                text(297,264,"TP "+std::to_string(third().tp)+"   Active",gold,8,16);
+                text(297,264,"TP "+std::to_string(story->currentTp(story->thirdId(),third().tp))+"   Active",gold,8,16);
             }
             panel(8,377,152,52);
             icon(10,17,385,64,16);
@@ -518,7 +518,7 @@ struct Camp {
             };
             if(!statusPage) {
                 stat(116,"Level",global.at(pilotBase+14));
-                stat(145,"TP",selectedUnit.tp);
+                stat(145,"TP",story->currentTp(who==2?story->thirdId():who?2:0,selectedUnit.tp));
                 constexpr const char* labels[]{"Melee","Ranged","Reflexes","Skill","Mind"};
                 for(int i=0;i<5;++i) stat(174.f+29*i,labels[i],half(global,pilotBase+22+2*i));
                 bool extra=selectedUnit.mounts[4]!=0xffff;

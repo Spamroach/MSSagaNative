@@ -1,4 +1,5 @@
 #include "sound.h"
+#include "save_menu.h"
 #include "developer.h"
 #include "game_config.h"
 #include <fstream>
@@ -699,7 +700,10 @@ CameraPose battleCamera(const BattleStage& stage,const TurnHit& hit,float second
     return {{m._41,std::max(1.f,m._42),m._43},std::atan2(m._31,-m._33),
             std::atan2(m._32,std::hypot(m._31,m._33)),shot.focal,shot.nearClip,shot.farClip};
 }
+#include "battle_switch.inl"
 struct Viewport {
+    std::unique_ptr<BattleSwitch> reveal;
+    bool fastSwitch=false;
     FieldCamera rig;
     bool collision=false,fly=false;
     CameraPose inspection{};
@@ -990,6 +994,29 @@ struct Viewport {
         else battleTime=0;
         float time = combat ? battleTime : std::fmod(player.animation_time, 1.f) * baseClip.duration;
         const Clip* activeClip=&baseClip;
+        // The same HAnim channels drive each articulated battle rig. Only
+        // use the captured item-specific attack motions for their own items.
+        auto actionClip=[&](bool enemy) {
+            bool attacking=enemy==(hit->actor>=6);
+            if(retreat>=0 && enemy==hit->enemyRush()) {
+                activeClip=&room.turnClips[7]; time=retreat*activeClip->duration;
+            } else if (attacking && closeRange && (!wild || hit->item==609 || hit->item==550)) {
+                if(phase<1.6f || hit->hp) {
+                    activeClip=&room.turnClips[hit->item==550?(hit->counter?1:5):0];
+                    time=std::min(hit->counter?phase:phase*40/41,activeClip->duration);
+                }
+            } else if (attacking && (hit->item==478 || (!wild && hit->actor==8)) && phase<1.45f) {
+                float fire=phase-20.f/30;
+                activeClip=&room.turnClips[fire<0?3:4];
+                time=fire<0?std::max(0.f,fire+.5f):std::fmod(fire,activeClip->duration);
+            } else if (!attacking && !hit->hp && phase>=hit->contact()) {
+                activeClip=&room.turnClips[6];
+                time=std::min(activeClip->duration,(phase-hit->contact())*50/51);
+            } else if (!attacking && hit->delta<0 && phase>=hit->contact() &&
+                       phase<hit->contact()+room.turnClips[2].duration) {
+                activeClip=&room.turnClips[2]; time=phase-hit->contact();
+            }
+        };
         pose.resize(room.rig.size());
         auto anchor =
             XMMatrixRotationY(player.facing) * XMMatrixTranslation(player.pos.x, player.pos.y, player.pos.z);
@@ -1025,14 +1052,11 @@ struct Viewport {
                     auto pos=n==menu->focus()?foe:room.stage.positions[n];
                     float facing=std::atan2(gm.x-pos.x,gm.z-pos.z);
                     anchor=XMMatrixRotationY(facing)*XMMatrixTranslation(pos.x,pos.y,pos.z);
-                    if(!menu->shownHp(n)) anchor=XMMatrixTranslation(0,-1000,0);
+                    bool acting=hit && !hit->healing() && !hit->selfAction() && n==menu->focus();
+                    bool falling=acting && hit->target==6+n && !hit->hp;
+                    if(!menu->shownHp(n) && !falling) anchor=XMMatrixTranslation(0,-1000,0);
                     activeClip=&baseClip; time=battleTime;
-                    if(retreat>=0 && hit->enemyRush() && n==menu->focus()) {
-                        activeClip=&room.turnClips[7]; time=retreat*activeClip->duration;
-                    } else if(hit && n==menu->focus() && hit->delta<0 && hit->actor<6 && phase>=hit->contact()) {
-                        float t=phase-hit->contact();
-                        if(t<.35f) anchor=XMMatrixRotationX(-.14f*std::sin(t*9))*anchor;
-                    }
+                    if(acting && menu->setup.units[n].parts[0]<268) actionClip(true);
                 }
             } else if (combat && (i==0 || i==room.stage.secondRig || (paired && i==room.stage.partnerRig) || (third && i==room.stage.thirdRig))) {
                 bool enemy=i==room.stage.secondRig;
@@ -1042,27 +1066,9 @@ struct Viewport {
                 float facing=wild?std::atan2(foe.x-pos.x,foe.z-pos.z):enemy?0.f:XM_PI;
                 activeClip=&baseClip;
                 time=battleTime;
-                if (hit && active && !hit->selfAction()) {
-                    bool attacking=enemy==(hit->actor>=6);
+                if(hit && active && !hit->selfAction() && !hit->healing()) {
                     if(closeRange) facing=std::atan2(foe.x-gm.x,foe.z-gm.z)+(enemy?XM_PI:0.f)-(enemy==hit->enemyRush()?1.f/30:0.f);
-                    if(retreat>=0 && enemy==hit->enemyRush()) {
-                        activeClip=&room.turnClips[7]; time=retreat*activeClip->duration;
-                    } else if (attacking && closeRange) {
-                        if(phase<1.6f || hit->hp) {
-                            activeClip=&room.turnClips[hit->item==550?(hit->counter?1:5):0];
-                            time=std::min(hit->counter?phase:phase*40/41,activeClip->duration);
-                        }
-                    } else if (attacking && (hit->actor==8 || hit->item==478) && phase<1.45f) {
-                        float fire=phase-20.f/30;
-                        activeClip=&room.turnClips[fire<0?3:4];
-                        time=fire<0?std::max(0.f,fire+.5f):std::fmod(fire,activeClip->duration);
-                    } else if (!attacking && !hit->hp && phase>=hit->contact()) {
-                        activeClip=&room.turnClips[6];
-                        time=std::min(activeClip->duration,(phase-hit->contact())*50/51);
-                    } else if (!attacking && hit->delta<0 && phase>=hit->contact() &&
-                               phase<hit->contact()+room.turnClips[2].duration) {
-                        activeClip=&room.turnClips[2]; time=phase-hit->contact();
-                    }
+                    actionClip(enemy);
                 }
                 if(traceShot && activeClip!=&baseClip) {
                     // Audit the clip and time actually selected for rendering.
@@ -1228,6 +1234,10 @@ struct Viewport {
             check(SDL_UpdateTexture(frame.get(), nullptr, pixels.data(), width * 4));
         }
         if (offscreen) return;
+        if(reveal && page && page->menu) {
+            reveal->play(r,frame.get(),fastSwitch);
+            reveal.reset();
+        }
         check(SDL_SetRenderDrawColor(r, 0, 0, 0, 255));
         check(SDL_RenderClear(r));
         SDL_FRect dst{0, 0, fieldWidth, 480};
@@ -1547,6 +1557,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     view.instantText=smoke || dev::request.probe;
     TownVisit visit;
     std::optional<Page> prompt;
+    SaveMenu saveMenu;
     bool confirmSave=false;
     auto checkpoint = [&] {
         auto c = player.capture(pilot);
@@ -2304,12 +2315,30 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         roaming.cycle(1);
     };
     bool guardianBattle=false,verdeBoss=false;
+    Bytes battleMap;
+    int fieldSong=0,battleSong=0,resultSong=0;
     auto startBattle=[&](const WorldEncounters& roll,unsigned attr,bool directArena=false) {
         constexpr unsigned terrain[]{0,1,2,3,4,5,6,7,1,2,5,6};
         std::array<unsigned,5> roster;
         std::copy(roll.members.begin(),roll.members.end(),roster.begin());
         battleRoster=roster;
         initialTeam=firstBattle(script.gameData(),{},roster,script.durability,directArena?attr:attr==41?41:attr>=12?attr-4:terrain[attr],&script.story);
+        if(battleMap.empty()) battleMap=load_asset(archive,mods,2).bytes;
+        // D_00595E60 pairs the switch effect with its sound_dll stream.
+        size_t switchRow=0x595e60-0x516a80+4*initialTeam.switchIndex;
+        fieldSong=sound::currentMusic();
+        battleSong=battleMap.at(switchRow+2)|(battleMap.at(switchRow+3)<<8);
+        resultSong=0;
+        unsigned type=battleMap.at(switchRow)|(battleMap.at(switchRow+1)<<8);
+        BattleSwitch transition;
+        transition.prepare(archive,type,roll.seed);
+        view.reveal=std::make_unique<BattleSwitch>();
+        view.reveal->prepare(archive,5,transition.seed);
+        view.fastSwitch=smoke || tool.mode;
+        sound::hover(false);
+        sound::play(0x105);
+        if(!tool.mode) transition.play(r,view.frame.get(),smoke);
+        sound::music(battleSong);
         initialTeam.player.hp=std::min(int(script.story.hp),initialTeam.playerMax);
         initialTeam.balance=script.story.credits;
         initialTeam.stock={view.inventory.items[852],view.inventory.items[858]};
@@ -2321,8 +2350,6 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         script.pages.push_back(std::move(page));
         view.arena.reset();
         notice=nullptr;
-        sound::hover(false);
-        sound::play(0x105);
     };
     auto startVerdeBoss=[&] {
         if(smoke) {
@@ -4117,7 +4144,40 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         if(quit) return FieldExit::Quit;
         startVerdeBoss();
     }
+    auto fileInput=[&](unsigned pad) {
+        auto result=saveMenu.input(slot,pad);
+        if(!smoke && result!=SaveMenu::Waiting) {
+            saveMenu.fade(r,font,false);
+            // func_0056B778 returns to the map with SWEF_FadeIn(0x30,1,0).
+            for(int alpha=255;alpha>0;alpha-=0x30) {
+                view.render(r,room,player,pilot,0.f,nullptr,nullptr,Uint8(alpha));
+                SDL_Delay(16);
+            }
+        }
+        if(result==SaveMenu::Done) {
+            sound::play(0x103);
+            if(prompt) prompt->lines={"Game saved."};
+            else { notice="Game saved."; until=SDL_GetTicks()+2500; }
+        } else if(result==SaveMenu::Cancel) prompt.reset();
+    };
+    auto chooseFile=[&] {
+        saveMenu.open(r,archive,mods,checkpoint());
+        if(!smoke) saveMenu.fade(r,font,true);
+        if(smoke) {
+            fileInput(0x40);
+            fileInput(0x40);
+            if(saveMenu.step==SaveMenu::Confirm) { fileInput(0x1000); fileInput(0x40); }
+            if(saveMenu.step!=SaveMenu::Closed) throw std::runtime_error("Save file selection failed");
+        }
+    };
     auto field_key = [&](SDL_Keycode key) {
+        if(saveMenu.step!=SaveMenu::Closed) {
+            fileInput(key==SDLK_Z || key==SDLK_ESCAPE?0x20:
+                      key==SDLK_RETURN || key==SDLK_SPACE || key==SDLK_X?0x40:
+                      key==SDLK_UP || key==SDLK_W || key==SDLK_LEFT || key==SDLK_A?0x1000:
+                      key==SDLK_DOWN || key==SDLK_S || key==SDLK_RIGHT || key==SDLK_D?0x4000:0);
+            return false;
+        }
         if(switching) {
             auto oldReserve=script.story.reserve,oldThird=script.story.thirdSlot;
             camp.input(key);
@@ -4159,8 +4219,15 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 if (pad && menu->input(pad)) {
                     if(tool.mode==dev::Battle) return true;
                     if(menu==&roaming) {
+                        if(sound::currentMusic()==(resultSong?resultSong:battleSong)) sound::music(fieldSong);
                         if(menu->won()) {
                             auto& state=script.story;
+                            for(int who=0;who<3;++who) {
+                                auto& start=initialTeam.ally(who);
+                                if(start.id==0xffff) continue;
+                                auto& end=who==2?menu->turn.third:who?menu->turn.partner:menu->turn.player;
+                                if(end.tp<start.tp) state.spentTp.at(start.id)+=start.tp-end.tp;
+                            }
                             state.hp=uint16_t(menu->turn.player.hp);
                             view.inventory.items[852]=uint8_t(menu->setup.stock[0]);
                             view.inventory.items[858]=uint8_t(menu->setup.stock[1]);
@@ -4301,6 +4368,8 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                             camp.refresh();
                         } else if(fixedContact || guardianBattle || verdeBoss || (menu->step==BattleMenu::Pending && confirm)) {
                             restartBattle();
+                            resultSong=0;
+                            sound::music(battleSong);
                             return false;
                         }
                         fixedContact=defenderId=0;
@@ -4354,10 +4423,18 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         if(prompt) {
             if(isTown(room.area)) {
                 if(visit.inn) {
+                    if(accept && visit.service[prompt->selection]==2) {
+                        visit={};
+                        prompt.reset();
+                        chooseFile();
+                        return false;
+                    }
                     visit.innInput(key,accept,camp,script,prompt);
                     if(!prompt && room.area==17611 && script.story.stage==142 && script.stayedAtInn())
                         eisengradMorning();
                 }
+                else if(accept && visit.afterDialogue && visit.lines.empty())
+                    visit.openInn(archive,*prompt,facilityRow(room.area));
                 else visit.input(key,accept,camp,prompt);
                 return false;
             }
@@ -4365,9 +4442,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             else if(accept) {
                 if(confirmSave) {
                     confirmSave=false;
-                    bool saved=slot.write(checkpoint());
-                    sound::play(saved?0x103:0xff);
-                    prompt->lines={saved?"Game saved.":"Unable to save the game."};
+                    chooseFile();
                 } else { sound::play(0x13c); prompt.reset(); }
             }
             return false;
@@ -4387,7 +4462,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 storyTalk(25589,3952,3953);
                 if(quit) return false;
                 script.innScene(load_asset(archive,mods,17164).bytes,0,answer);
-                if(!answer) visit.openInn(archive,prompt.emplace(),true);
+                if(!answer) visit.openInn(archive,prompt.emplace(),2);
                 return false;
             }
             if(room.area==17763 && obj->id==184 && script.story.stage==125 && !script.foundRavine()) {
@@ -4444,7 +4519,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             if(!obj->chest()) {
                 sound::play(0x104);
                 confirmSave=true;
-                page.lines={"Save here and replace the checkpoint?", "Confirm to save. Cancel to go back."};
+                page.lines={"Save your game?", "Confirm to save. Cancel to go back."};
             } else if(view.inventory.opened(obj->id)) page.lines={"The chest is empty."};
             else if(obj->key && !view.inventory.items.at(obj->key)) page.lines={"The chest is locked."};
             else if(obj->message==4724) {
@@ -4481,10 +4556,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         }
         if (key == SDLK_F5) {
             if(room.area>=5 && !storyDungeon(room.area)) { notice="Save on the world map"; until=SDL_GetTicks()+2500; return false; }
-            bool saved=slot.write(checkpoint());
-            sound::play(saved?0x103:0xff);
-            notice = saved ? "Checkpoint saved" : "Could not save checkpoint";
-            until = SDL_GetTicks() + 2500;
+            chooseFile();
         }
         return key == SDLK_ESCAPE;
     };
@@ -4508,6 +4580,15 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         if (script.pages.size() != 3 || script.pages.front().speaker != "Fritz:" ||
             script.pages.back().speaker != pilot + ":")
             throw std::runtime_error("Tutorial message order or name substitution failed");
+        for(unsigned type:{0,3,4,5}) {
+            BattleSwitch test;
+            for(unsigned seed=0;seed<64;++seed) {
+                test={};
+                test.prepare(archive,type,seed);
+            }
+            test.play(r,view.frame.get(),true);
+            std::cout<<"SWEF "<<type<<" cells "<<test.D_00285888<<" frames "<<test.end<<std::endl;
+        }
         field_key(SDLK_F5);
         if (notice || script.pages.size() != 3) throw std::runtime_error("Dialogue did not block saving");
 
@@ -4920,7 +5001,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             }
             throw std::runtime_error("Gate transfer failed "+std::to_string(gate));
         };
-        int residents=0,merchants=0,rooms=0,transfers=0;
+        int facilities=0,residents=0,merchants=0,rooms=0,transfers=0;
         for(unsigned file=17489;file<=17943;file+=2) {
             unsigned area=file==17669?6:file==17937?5:file;
             if(!isTown(area) || area==17515) continue;
@@ -4965,12 +5046,25 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 TownVisit probe;
                 Page page;
                 probe.open(archive,mods,obj,area,camp,page);
+                if(probe.inn || probe.afterDialogue) {
+                    if(probe.afterDialogue) probe.openInn(archive,page,facilityRow(area));
+                    if(std::find(page.lines.begin(),page.lines.end(),"Save")==page.lines.end())
+                        throw std::runtime_error("Missing facility save command");
+                    auto c=checkpoint();
+                    c.area=area; c.x=guest.pos.x; c.y=guest.pos.y; c.z=guest.pos.z;
+                    auto other=slot.entry(1,15);
+                    std::string status;
+                    if(!other.write(c) || other.read(status)!=c || !Player(test).restore(c))
+                        throw std::runtime_error("Facility save round trip "+std::to_string(area));
+                    ++facilities;
+                }
                 ++residents;
                 if(!probe.stock.empty()) ++merchants;
             }
         }
 
-        if(rooms!=160 || residents!=225 || merchants!=4 || transfers!=302) throw std::runtime_error("Town coverage "+std::to_string(rooms)+" "+std::to_string(residents)+" "+std::to_string(transfers));
+        if(facilities!=9 || rooms!=160 || residents!=232 || merchants!=4 || transfers!=302) throw std::runtime_error("Town coverage "+std::to_string(rooms)+" "+std::to_string(residents)+" "+std::to_string(transfers));
+        std::cout<<"Facility saves "<<facilities<<std::endl;
         std::cout<<"Town audit "<<rooms<<" "<<residents<<" "<<merchants<<" "<<transfers<<std::endl;
         auto routes=room.routes;
         for(auto route:routes) if(route.destination.area>=5 && route.id!=3506 && route.id!=3539 && route.id!=3538 && route.id!=3502 && route.id!=3501 && route.id!=3540 && route.id!=3516 && route.id!=3517 && route.id!=3512 && route.id!=3513 && route.id!=3529 && route.id!=3503 && route.id!=3534 && route.id!=3535 && route.id!=3536 && route.id!=3500 && route.id!=3510 && route.id!=3511) {
@@ -4993,7 +5087,15 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 if(!prompt || prompt->messageId!=(expected?expected:int(it->message))) throw std::runtime_error("Town dialogue");
                 if(shots) view.capture=shot;
                 view.render(r,room,player,pilot,frame,nullptr,&*prompt);
-                while(prompt && !visit.trading) field_key(SDLK_RETURN);
+                while(prompt && !visit.trading && !visit.inn) field_key(SDLK_RETURN);
+                if(visit.inn) {
+                    if(id!=12 || visit.service[0]!=2) throw std::runtime_error("Marie save service");
+                    field_key(SDLK_RETURN);
+                    std::string status;
+                    auto saved=slot.read(status);
+                    if(!saved || *saved!=checkpoint() || !Player(room).restore(*saved))
+                        throw std::runtime_error("Marie save round trip");
+                }
             };
             if(room.area==5) {
                 if(script.story.stage!=7) throw std::runtime_error("Missing yard story");
@@ -5508,6 +5610,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 if(shots) view.capture="guardian-fight.bmp";
                 view.render(r,room,player,pilot,frame,nullptr,&script.pages.front());
                 // Smoke only. Preview legal orders on copies, then issue the best round through the UI.
+                using Orders=std::array<int,3>;
                 auto planOrders=[](const BattleMenu& start) {
                     std::array<int,3> best{}, orders{};
                     int high=-100000000;
@@ -5530,7 +5633,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                                 cmd.kind=4; cmd.item=kit?858:852; cmd.targets[0]=uint8_t(who);
                             } else {
                                 auto& attack=m.setup.choice(a,j);
-                                if(attack.cost>m.setup.ally(a).charge) continue;
+                                if(!attack.usable(m.setup.ally(a).charge)) continue;
                                 cmd.kind=1; cmd.item=attack.item; cmd.extra=255;
                             }
                             if(j<0) {
@@ -5560,17 +5663,30 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 if(fixedContact==1467) roaming.seed+=3;
                 if(fixedContact==1535) roaming.seed+=3; // Smoke fixture for the five-unit siege team.
                 if(fixedContact==1335) roaming.seed+=6; // Deterministic smoke input for team 904.
+                // Deterministic inputs for the passive-shield formations, smoke only.
+                if(fixedContact==1329) roaming.seed+=8u*0x10dcdu;
+                if(fixedContact==1325) roaming.seed+=44u*0x10dcdu;
+                if(fixedContact==1334) roaming.seed+=0x10dcdu;
+                // Smoke only. Legal attack and kit orders for the +1 EN Apsalus retry.
+                constexpr Orders replay[]={
+                    {20,0,20},{20,0,20},{-3,0,-3},{20,0,20},{-3,0,20},{-3,0,-3},{-3,0,20},{-3,0,-3},
+                    {-3,0,20},{-3,0,-1},{21,0,20},{-3,0,-1},{-1,0,-3},{-3,0,-3},{-3,0,20},{22,0,20},
+                    {-3,0,-3},{-3,0,-3},{-3,0,-3},{-3,0,-1},{-3,0,-3},{-3,0,20},{22,0,-3},{0,0,-1},
+                    {-3,0,21},{21,0,-3},{0,0,-1},{-3,0,-1},{-3,0,-3},{-3,0,20},{20,0,-3},{-3,0,-3},
+                    {22,0,-3},{0,0,-1},{-3,0,-1},{-3,0,-3},{-3,0,-3},{-3,0,-3},{-3,0,-3},{20,0,-1},
+                    {0,0,-1},{-3,0,20},{-3,0,-3},{-3,0,20},{-1,0,-3},{-3,0,20},{-3,0,-3},{-3,0,-3},
+                    {21,0,20},{0,0,-1},{-3,0,-1},{21,0,-3},{-3,0,21},{-3,0,-3},{-3,0,-3},{20,0,-1},
+                    {-3,0,-3},{-3,0,20},{-3,0,-3},{-3,0,-3},{21,0,20},{20,0,20},{0,0,20},
+                };
                 for(int round=0;round<110;++round) {
-                    auto orders=(ravineFight(fixedContact) || fixedContact==1337 || fixedContact==1335 || mineFight(fixedContact) || fixedContact>=1462)?planOrders(roaming):std::array<int,3>{};
+                    auto orders=(guardianBattle || ravineFight(fixedContact) || fixedContact==1337 || fixedContact==1335 || mineFight(fixedContact) || fixedContact>=1462)?planOrders(roaming):std::array<int,3>{};
                     if(retryBoss) {
-                        constexpr std::array<int,3> path[]={{22,0,20},{20,0,20},{-3,0,-3},{-3,0,-3},{-3,0,-3},{-3,0,-3},{-3,0,20},{-3,0,20},{-3,0,20},{20,0,-3},{0,0,-1},{-3,0,-3},{-3,0,20},{-3,0,-3},{-3,0,20},{-3,0,-3},{-3,0,20},{-3,0,20},{-3,0,-3},{-3,0,-3},{0,0,-1},{-3,0,20},{-3,0,-3},{-3,0,-3},{-3,0,20},{-3,0,20},{-3,0,-3},{-3,0,20},{-3,0,-3},{-3,0,-3},{0,0,-3},{0,0,-1},{-3,0,20},{-3,0,-3},{-3,0,20},{20,0,-3},{22,0,20},{-1,0,20},{0,0,20},{0,0,-3},{0,0,20},{0,0,20},{0,0,20},};
-                        if(round>=int(std::size(path))) throw std::runtime_error("Apsalus replay length");
-                        orders=path[round];
+                        if(round>=int(std::size(replay))) throw std::runtime_error("Apsalus replay length");
+                        orders=replay[round];
                     }
-
                     for(int i=0;i<3 && roaming.step!=BattleMenu::Playback;++i) {
                         roaming.tick(.2f);
-                        if(ravineFight(fixedContact) || fixedContact==1337 || fixedContact==1335 || mineFight(fixedContact) || fixedContact>=1462) {
+                        if(guardianBattle || ravineFight(fixedContact) || fixedContact==1337 || fixedContact==1335 || mineFight(fixedContact) || fixedContact>=1462) {
                             int j=orders[roaming.actor];
                             if(j<0) {
                                 int who=-1-j;
@@ -5611,7 +5727,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                         field_key(SDLK_RETURN);
                         return;
                     }
-                    if(roaming.step!=BattleMenu::Pending || roaming.defeated()) throw std::runtime_error("Contact battle round "+std::to_string(round)+" step "+std::to_string(roaming.step)+" lost "+std::to_string(roaming.defeated()));
+                    if(roaming.step!=BattleMenu::Pending || roaming.defeated()) throw std::runtime_error("Contact "+std::to_string(fixedContact)+" battle round "+std::to_string(round)+" step "+std::to_string(roaming.step)+" lost "+std::to_string(roaming.defeated()));
                     bool won=roaming.won();
                     field_key(SDLK_RETURN);
                     if(won) break;
@@ -5835,7 +5951,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                            initialTeam.credits!=2000 || initialTeam.experience!=5000 || script.story.stage!=134)
                             throw std::runtime_error("Apsalus retry");
                         std::cout<<"Apsalus retry "<<script.story.stage<<" "<<script.story.credits<<" "<<roaming.setup.opponents[2].hp<<std::endl;
-                        roaming.seed+=13246u*0x10dcdu;
+                        roaming.seed+=158u*0x10dcdu;
                         fightContact(true);
                         if(fixedContact || script.story.credits!=beforeFight.credits+2000 ||
                            script.story.stage!=135 || room.area!=4) throw std::runtime_error("Apsalus settlement");
@@ -7161,6 +7277,26 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         startBattle(probe,walker.terrain);
         if(!initialTeam.paired() || initialTeam.choice(0,2).item!=478 || initialTeam.choice(1,1).item!=550)
             throw std::runtime_error("Loadout did not reach battle");
+        {
+            auto test=roaming;
+            test.setup.player.hp=std::max(1,test.setup.playerMax-60);
+            test.setup.partner.charge=0;
+            test.setup.partner.tp=2;
+            test.input(0x40); test.input(0x40); test.input(0x40);
+            test.tick(.2f);
+            test.input(0x4000); test.input(0x4000); test.input(0x40);
+            if(test.step!=BattleMenu::Techniques || test.setup.repairs[1].at(0).id!=18)
+                throw std::runtime_error("Fritz learned technique");
+            test.input(0x40);
+            if(test.step!=BattleMenu::Techniques) throw std::runtime_error("Repair accepted without EN");
+            test.setup.partner.charge=1;
+            test.input(0x40); test.input(0x1000); test.input(0x40);
+            auto heal=std::find_if(test.turn.hits.begin(),test.turn.hits.end(),[](auto& h){return h.item==18;});
+            if(test.step!=BattleMenu::Playback || heal==test.turn.hits.end() || heal->target!=0 ||
+               heal->delta<=0 || heal->charge!=0 || test.turn.partner.tp || test.turn.used[0])
+                throw std::runtime_error("Repair HP, TP and EN");
+            std::cout<<"Fritz Repair "<<heal->delta<<" HP, 2 TP, 1 EN"<<std::endl;
+        }
         unsigned acted=0;
         for(int round=0;round<12 && !roaming.won();++round) {
             roaming.tick(.2f);
@@ -7504,7 +7640,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST ||
                 (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_RIGHT))
                 mouse.set(false);
-            if (!prompt && camp.mode==Camp::Closed && script.pages.empty()) {
+            if (saveMenu.step==SaveMenu::Closed && !prompt && camp.mode==Camp::Closed && script.pages.empty()) {
                 if (event.type == SDL_EVENT_MOUSE_WHEEL ||
                     (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_RIGHT))
                     view.rig.fixed = false;
@@ -7522,6 +7658,13 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         auto now = SDL_GetTicksNS();
         float dt = std::min(.1f, float(now - prev) * 1e-9f);
         prev = now;
+        if(saveMenu.step!=SaveMenu::Closed) {
+            mouse.set(false);
+            saveMenu.draw(r,font);
+            SDL_RenderPresent(r);
+            SDL_Delay(8);
+            continue;
+        }
         if(view.fly) {
             auto k=SDL_GetKeyboardState(nullptr);
             auto& cam=view.inspection;
@@ -7537,6 +7680,12 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         }
         if (!script.pages.empty()) {
             view.render(r, room, player, pilot, dt, nullptr, &script.pages.front());
+            // SENTO func_0051D7E0 states 0x13/0x14. Respect script music overrides.
+            if(script.pages.front().menu==&roaming && !resultSong && roaming.step==BattleMenu::Pending &&
+               (roaming.won() || roaming.defeated()) && sound::currentMusic()==battleSong) {
+                resultSong=roaming.defeated()?39:battleSong==29?37:38;
+                sound::music(resultSong);
+            }
             continue;
         }
         if(camp.mode!=Camp::Closed) {

@@ -6,6 +6,19 @@
 #include <optional>
 #include <string>
 
+// US glb_yadoya rows 0..13 joined to the BMAP map directory.
+// Only rooms supported by the native town loader can be resumed.
+struct TownFacility { unsigned area,actor,map; bool supported; };
+inline constexpr TownFacility townFacilities[]{
+    {17501,78,10,true},{17545,98,32,true},{17611,112,65,true},{17711,188,115,true},
+    {17743,207,131,true},{17785,219,152,true},{17817,238,168,true},{17845,250,182,false},
+    {17907,278,213,false},{17925,141,221,false},{17933,307,225,false},{17939,12,228,true},
+    {17943,141,230,true},{17945,212,231,false}
+};
+inline int facilityRow(unsigned area) {
+    for(int i=0;i<14;++i) if(townFacilities[i].supported && townFacilities[i].area==area) return i;
+    return -1;
+}
 inline bool miningBase(unsigned area) { return area>=17981 && area<=17999 && (area&1); }
 inline bool siegeFight(unsigned id) { return id>=1525 && id<=1538; }
 inline unsigned siegeBit(unsigned id) { return 1u<<(id-1525); }
@@ -61,6 +74,11 @@ struct Story {
     uint16_t gavengerHp=0xffff, gavengerExp{}, gavengerUpgrade{}, dn24Switch{}; // Previously reserved. Scriptdx 100[25] and 99[59].
     uint16_t reznerHp=0xffff, reznerExp{}, reznerUpgrade{}, siegeWins{};
     uint16_t liFangHp=0xffff, liFangExp{}, liFangUpgrade{}, taigaDoor{}; // Scriptdl event array 99[8], previously reserved.
+    // Native a/b saves append TP expenditure by pilot. Y/Z records end here.
+    std::array<uint16_t,12> spentTp{};
+    int currentTp(unsigned pilot,int maximum) const {
+        return spentTp.at(pilot)<maximum ? maximum-spentTp[pilot] : 0;
+    }
     static constexpr uint16_t siegeActive=0x4000, siegeWave=0x3f80;
     bool vargasJoined() const { return stage>=108 && stage<138; }
     bool halRejoined() const { return stage>=147; }
@@ -88,7 +106,7 @@ struct Story {
     static constexpr unsigned weapon[2]{478,550};
     bool operator==(const Story&) const = default;
 };
-static_assert(sizeof(Story)==88 && offsetof(Story,liFangHp)==80 && offsetof(Story,reznerHp)==72 && offsetof(Story,gavengerHp)==64 && offsetof(Story,samniaSeen)==60 && offsetof(Story,tremmieHp)==52 && offsetof(Story,system02)==48 && offsetof(Story,bountyPaid)==44 && offsetof(Story,dockSeen)==40 && offsetof(Story,credits)==36 && offsetof(Story,aeonHp)==30 && offsetof(Story,halHp)==24 && offsetof(Story,verdeWins)==22 && offsetof(Story,fritzHp)==10);
+static_assert(sizeof(Story)==112 && offsetof(Story,spentTp)==88 && offsetof(Story,liFangHp)==80 && offsetof(Story,reznerHp)==72 && offsetof(Story,gavengerHp)==64 && offsetof(Story,samniaSeen)==60 && offsetof(Story,tremmieHp)==52 && offsetof(Story,system02)==48 && offsetof(Story,bountyPaid)==44 && offsetof(Story,dockSeen)==40 && offsetof(Story,credits)==36 && offsetof(Story,aeonHp)==30 && offsetof(Story,halHp)==24 && offsetof(Story,verdeWins)==22 && offsetof(Story,fritzHp)==10);
 struct Checkpoint {
     std::string pilot;
     float x, y, z, yaw, facing;
@@ -105,6 +123,7 @@ struct Checkpoint {
 class SaveSlot {
     std::filesystem::path file;
     bool temporary;
+    explicit SaveSlot(const std::filesystem::path& path) : file(path), temporary(false) {}
 public:
     explicit SaveSlot(bool smoke);
     ~SaveSlot();
@@ -112,5 +131,7 @@ public:
     SaveSlot& operator=(const SaveSlot&) = delete;
     std::optional<Checkpoint> read(std::string& status) const;
     bool write(const Checkpoint& save) const;
+    SaveSlot entry(unsigned card,unsigned index) const;
+    const std::filesystem::path& path() const { return file; }
     void test_storage() const;
 };

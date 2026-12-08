@@ -162,6 +162,21 @@
             };
             int front=menu.placement(0).priority>menu.placement(1).priority?0:1;
             side(1-front); side(front);
+        } else if(menu.step==BattleMenu::Techniques || menu.step==BattleMenu::TechTarget) {
+            auto& list=menu.setup.repairs[menu.actor];
+            bool pick=menu.step==BattleMenu::TechTarget;
+            banner(pick?"Choose a Mobile Suit":"Select a technique");
+            fill(screen(7,178,274,98),{12,30,58,237});
+            text(16,183,pick?list.at(menu.selected).name:"Technique",gold);
+            for(int i=0;i<(pick?3:int(list.size()));++i) {
+                if(pick && menu.setup.ally(i).id==0xffff) continue;
+                float y=206.f+i*23;
+                if(i==(pick?menu.recipient:menu.selected)) fill(screen(11,y,265,19),{135,39,6,255});
+                auto color=(pick?menu.setup.ally(i).hp>0:menu.canRepair(i))?white:SDL_Color{153,160,172,255};
+                text(16,y+1,pick?(i==2?menu.setup.thirdName():i?"Fritz":pilot):list[i].name,color);
+                text(165,y+1,pick?"HP "+std::to_string(menu.setup.ally(i).hp):
+                     std::to_string(list[i].tp)+" TP  1 EN",color);
+            }
         } else if(menu.step==BattleMenu::Items || menu.step==BattleMenu::Recipient) {
             bool pick=menu.step==BattleMenu::Recipient;
             banner(pick?"Choose a Mobile Suit":"Select an item");
@@ -191,7 +206,7 @@
                 int power=a.power+(a.kind<5?f.melee+f.pilotMelee:f.ranged+f.pilotRanged);
                 float y=206.f+i*23;
                 fill(screen(11,y,251,19),i==menu.selected?SDL_Color{135,39,6,255}:SDL_Color{12,30,58,255});
-                text(16,y+1,a.name,white);
+                text(16,y+1,a.name,a.usable(menu.setup.ally(menu.actor).charge)?white:SDL_Color{153,160,172,255});
                 text(181,y+1,std::to_string(power),white);
                 text(236,y+1,std::to_string(a.cost),gold);
             }

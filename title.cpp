@@ -1,4 +1,5 @@
 #include "sound.h"
+#include "save_menu.h"
 #include "developer.h"
 #include "preferences.h"
 #include "title.h"
@@ -41,7 +42,7 @@ struct Title {
     std::optional<NameEntry> name;
     SaveSlot slot;
     std::optional<Checkpoint> saved;
-    std::string status;
+    SaveMenu browser;
     TitleWork state;
     TitleBlinkWork blink;
     Task blink_task{&blink};
@@ -61,8 +62,10 @@ struct Title {
     int func_0052CBF8() const { return fade_delta == 0; }
     void SNDDRV_StartSound(int id) { sound::play(id); }
     void SL_StartGameDataLoad() {
-        saved = slot.read(status);
+        saved.reset();
+        browser.open(renderer,archive,mods);
         if (!name) name.emplace(renderer,archive,mods);
+        browser.fade(renderer,name->font_atlas(),true);
     }
     void SL_GameDataLoadPadOn() {}
     void INPUTCHARANAME_Start(int) {
@@ -99,9 +102,12 @@ struct Title {
                 interactive_step(&state);
             }
         } else if (handoff()) {
-            if (!back && saved && (pressed & 0x40)) {
+            auto result=browser.input(slot,back?0x20:pressed|(repeat&0xf000));
+            if(result!=SaveMenu::Waiting) browser.fade(renderer,name->font_atlas(),false);
+            if(result==SaveMenu::Done) {
+                saved=browser.data;
                 state.step = 21;
-            } else if (back || (pressed & 0x840)) {
+            } else if(result==SaveMenu::Cancel) {
                 state.step = 16;
                 func_0052C950(0x5E8, 1);
                 func_0052CA50(1);
@@ -135,19 +141,7 @@ void draw(SDL_Renderer* r, const Title& title, const std::vector<Texture>& textu
     if (title.state.step == 19) {
         title.name->draw();
     } else if (title.handoff()) {
-        title.name->draw_background();
-        const char* name = "Load Game";
-        check(SDL_SetRenderDrawColor(r, 13, 30, 49, 255));
-        SDL_FRect panel{56, 150, menu::width - 112, 180};
-        check(SDL_RenderFillRect(r, &panel));
-        check(SDL_SetRenderDrawColor(r, 88, 189, 222, 255));
-        check(SDL_RenderRect(r, &panel));
-        check(SDL_SetRenderDrawColor(r, 255, 255, 255, 255));
-        check(SDL_RenderDebugText(r, menu::inset + 80, 190, name));
-        check(SDL_RenderDebugText(r, menu::inset + 80, 220, title.status.c_str()));
-        if (title.saved) draw_font_g22(r, title.name->font_atlas(), {menu::inset + 210, 213, 9, 22}, title.saved->pilot);
-        check(SDL_RenderDebugText(r, menu::inset + 80, 280, title.saved ?
-            "Enter  Resume     Esc  Back" : "Enter or Esc  Back"));
+        title.browser.draw(r,title.name->font_atlas());
     } else {
         // Priority order is stable for primitives sharing a layer.
         for (int priority : {5, 6, 7, 10, 15, 20}) {
@@ -262,9 +256,15 @@ int run_title(SDL_Renderer* r, const std::filesystem::path& disc, const std::fil
         title.tick(0x40, 0, false);
         settle();
         expect(18, 0);
-        if (title.saved || !title.status.starts_with("No checkpoint"))
+        title.tick(0x4000,0,false);
+        title.tick(0x40,0,false);
+        title.tick(0x1000,0,false);
+        title.tick(0x40,0,false);
+        if(title.browser.card!=1 || title.browser.index!=15 || title.browser.top!=11 ||
+           title.browser.step!=SaveMenu::Files || title.saved)
             throw std::runtime_error("Expected empty Load Game slot");
-        title.tick(0x40, 0, false);
+        title.tick(0,0,true);
+        title.tick(0,0,true);
         settle();
         expect(16, 0);
         title.tick(0x1000, 0x1000, false);
@@ -306,6 +306,9 @@ int run_title(SDL_Renderer* r, const std::filesystem::path& disc, const std::fil
         settle();
         expect(18, 0);
         title.tick(0x40, 0, false);
+        title.tick(0x40,0,false);
+        if(title.browser.step!=SaveMenu::Confirm) throw std::runtime_error("Load confirmation");
+        title.tick(0x40,0,false);
         if (title.state.step != 21 || !title.saved ||
             explore_starting_room(r,title.archive,mods,title.saved->pilot,title.name->font_atlas(),
                                   true,title.slot,&*title.saved) != FieldExit::Title)
@@ -358,7 +361,8 @@ int run_title(SDL_Renderer* r, const std::filesystem::path& disc, const std::fil
             if (result == FieldExit::InvalidSave) {
                 sound::music(41);
                 title.saved.reset();
-                title.status = "Checkpoint position is outside the room.";
+                title.browser.scan(title.slot);
+                title.browser.error = "Checkpoint position is outside the room.";
                 title.state.step = 18;
             } else title.show_prompt();
             deadline = SDL_GetTicksNS();

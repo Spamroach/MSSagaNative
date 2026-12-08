@@ -192,9 +192,29 @@ struct FirstTurn {
             act->chara[0]=who;
             act->hit[who][0]=c->unkD-1;
             if(c->unkD==5) D_005EC4C0[who]=1;
-            else ally.charge=u8(std::min(SentoNaibu_GetMaxCharge(who),ally.charge+1));
+            else ally.charge=u8(std::min(SentoNaibu_GetMaxCharge(who),ally.charge+((setup.suitFlags[who]&0x04000000)?2:1)));
             out.hits.push_back({who,who,u8(c->unkD-1),ally.charge,0xffff,0,ally.hp,false,false,
                                 c->unkD==5?"Defend":"Charge"});
+            return;
+        }
+        if(c->unkD==2) {
+            // SENTO func_00557128 case 2, ComonNaibu_GetTechKaihukuryo kinds 14 and 12.
+            u8 user=c->unk0,target=c->unk1[0];
+            require(user<3 && target<3 && (c->unkE==18 || c->unkE==19));
+            auto& list=setup.repairs[user];
+            auto it=std::find_if(list.begin(),list.end(),[&](auto& t){return t.id==c->unkE;});
+            require(it!=list.end());
+            auto& caster=unit(user);
+            if(!caster.charge || caster.tp<it->tp || !unit(target).hp) return;
+            int stat=setup.intelligence[user];
+            int amount=c->unkE==18?35+int(roll(11))+stat/2:(180+int(roll(21))+stat)*3/2;
+            int before=unit(target).hp;
+            int after=Naibu_HpZogen(target,std::min(amount,Naibu_GetMaxHp(target)-before));
+            caster.tp-=u16(it->tp);
+            --caster.charge;
+            std::memset(act->chara,255,sizeof act->chara);
+            act->chara[0]=user; act->chara[1]=target;
+            out.hits.push_back({user,target,0,caster.charge,c->unkE,after-before,after,false,false,it->name});
             return;
         }
         if(c->unkD==4) {
@@ -258,7 +278,7 @@ struct FirstTurn {
                 cmd[who]=std::bit_cast<SentoComd>(*order);
                 continue;
             }
-            if(order->kind==4) {
+            if(order->kind==4 || order->kind==2) {
                 require(who<3 && Naibu_GetNowHp(who)>0 && order->targets[0]<3 &&
                         TekiMikataHantei(order->targets[0])==1);
                 cmd[who]=std::bit_cast<SentoComd>(*order);
@@ -279,7 +299,7 @@ struct FirstTurn {
                 int first=count>1?roll(count):0;
                 for(int j=0;j<count;++j) {
                     auto& g=setup.gear[2+2*i+(first+j)%count];
-                    if(g.cost>e.charge) continue;
+                    if(!g.usable(e.charge)) continue;
                     u8 alive[3]{}, n=0;
                     for(u8 a=0;a<3;++a) if(Naibu_GetNowHp(a)>0) alive[n++]=a;
                     require(n>0);
@@ -299,7 +319,14 @@ struct FirstTurn {
         out.rng=D_00437DD0.lcg[0];
         for(u8 id=0;id<=10;++id) if(Naibu_GetNowHp(id)>0) {
             auto& u=unit(id);
-            u.charge=u8(std::min(SentoNaibu_GetMaxCharge(id),u.charge+2));
+            // SENTO func_0051D7E0 state 0x16.
+            int gain=2;
+            if(id<3) gain+=(setup.suitFlags[id]&0x02000000)!=0;
+            if(id>=6) {
+                auto flags=setup.enemyFlags[id-6];
+                gain+=(flags&0x80?1:0)+(flags&0x100?2:0)+(flags&0x200?3:0);
+            }
+            u.charge=u8(std::min(SentoNaibu_GetMaxCharge(id),u.charge+gain));
         }
         out.player=chara[mikata[0]];
         if(setup.recruited()) out.third=chara[1];

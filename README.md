@@ -36,7 +36,9 @@ Message Speed affects interactive text. Confirm once to finish a line and again 
 
 In ordinary encounters, assign Defend, Charge and Switch to the keys shown in Config (Tab, Q and E by default). Assigning an occupied key swaps the two choices. Switch is available before the first command of a battle when the party can be rearranged. Tutorial battles keep their scripted commands. Cursor Memory remembers each pilot's previous battle command and weapon within an encounter.
 
-Set display, input and mod options in the launcher. Start with mods disabled. Use the arrow keys to move and Enter to confirm. Z backs out of menus. F5 writes a single checkpoint in supported field areas.
+Set display, input and mod options in the launcher. Start with mods disabled. Use the arrow keys to move and Enter to confirm. Z backs out of menus. F5 opens the save menu in supported field areas. In town, talk to a registered innkeeper or speak to Marie in her workshop and finish her dialogue. Choose **Save**, select a memory card and pick a file. Use Up/Down to change the selection, Enter to confirm and Z to go back. Overwriting requires a separate Yes. Select **Load Game** at the title screen to resume.
+
+Each of the two virtual cards holds 16 native files. Card 1, file 01 keeps the original checkpoint.sav. These files use the PC save format. The native town loader currently supports nine of the fourteen town facility entries in the US executable. Only implemented maps and supported story states can be resumed.
 
 The current build includes title and name entry, opening scenes, G System 01, the tutorial fight, early world travel and random encounters. Choose Fight, pick a weapon, switch targets with Left or Right and confirm. Up to five opponents can act. Confirm victory to keep HP, EXP and credit changes. Confirm defeat to retry or press Z to return to the field.
 
@@ -45,9 +47,9 @@ After the tutorial, Fritz joins in a Zaku I. Press **M** on the field to open ca
 - **Equip** assigns the salvaged Zaku Machine Gun and Iron Axe. Select a row with Up/Down, choose the GM pilot, Fritz or Bag with Left/Right and confirm. Each item has one owner. Knuckle and the GM's Head Vulcan stay available.
 - **Switch** moves Fritz between active duty and reserve. **Status** uses Up/Down to change pilots and Left/Right to switch between pilot and suit details.
 - **Item** lets you target an active suit. A Repair Kit restores up to 150 HP to an operational suit. A Regeneration Kit restores 50 HP to a disabled suit. Armor upgrades are applied separately.
-- During a world encounter, issue orders to each active pilot. Use **Fight** or **Item** and confirm a target. Press **Z** on Fritz's command screen to revise the first order. Inventory changes commit on victory. Retry restores the pre-battle state.
+- During a world encounter, issue orders to each active pilot. Use **Fight**, **Item**, or a learned **Technique** and confirm a target. Repair and High Repair cost 1 EN plus the TP shown in battle. Other techniques and Boost attacks remain incomplete. Press **Z** on Fritz's command screen to revise the first order. Inventory changes commit on victory. Retry restores the pre-battle state.
 
-F5 checkpoints preserve the equipment assignments, reserve choice, HP, EXP and upgrades. Back up your save before switching versions. The current build reads older checkpoint formats, but earlier releases may reject newer saves.
+Saves preserve equipment assignments, reserve choice, HP, TP expenditure, EXP and upgrades. Back up your save before switching versions. The current build reads older checkpoint formats, but earlier releases may reject newer saves.
 
 ## Visiting Marie
 
@@ -65,7 +67,7 @@ Visit Marie's workshop for the Black Ticket. Return through the yard and enter t
 
 ## Towns and shopping
 
-Use world gates 3537 and 3546 to explore the two town areas. Walk into exits to change rooms. Face a resident or counter and press Confirm to talk. Advance through the merchant's greeting to trade. Use Up/Down to browse, Left/Right to switch between buying and selling, and Confirm twice to trade one item. Cancel backs out. Return to the world map to save.
+Use world gates 3537 and 3546 to explore the two town areas. Walk into exits to change rooms. Face a resident or counter and press Confirm to talk. Advance through the merchant's greeting to trade. Use Up/Down to browse, Left/Right to switch between buying and selling, and Confirm twice to trade one item. Cancel backs out. You can save on the world map or at a supported town facility.
 
 The replay checks 123 town maps and 232 transfers. Some residents still use default conversations. Rest and garage services, equipment customization, combat techniques and enemy tactics remain incomplete. Camera staging, lighting, effects and audio timing can differ from the PS2 version.
 

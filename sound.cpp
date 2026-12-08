@@ -187,6 +187,7 @@ Session::Session(const Path& archive,const Path& mods,bool smoke) {
 Session::~Session() { active=nullptr; }
 void Session::verify() {
     if(!device) return;
+    for(int id:{29,30,31,32,33,34,35,36,37,38,39,68}) preload(id);
     std::lock_guard guard(device->lock);
     if(!device->playedMusic || !device->playedEffect || device->failed)
         throw std::runtime_error("Game audio callback failed or silent");
@@ -219,6 +220,12 @@ void preload(int id) {
         if(active->test) throw;
         SDL_Log("Music %d unavailable: %s",id,e.what());
     }
+}
+int currentMusic() {
+    if(!active) return 0;
+    std::lock_guard guard(active->lock);
+    for(auto& [id,track]:active->tracks) if(&track==active->song) return id;
+    return 0;
 }
 void music(int id,int from,int to,int ticks) {
     if(!active) return;
