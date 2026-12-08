@@ -21,7 +21,7 @@ constexpr char shader[] = R"(
 cbuffer Scene : register(b0) {
     float4 eyeNear;
     float4 angles;
-    float4 projection, depthParams;
+    float4 projection, depthParams, fog;
     float4 material[1024];
     float4 lightColor[3], lightDir[3];
 };
@@ -62,14 +62,19 @@ Out vs(float3 pos : POSITION, float2 uv : TEXCOORD, float4 color : COLOR, uint b
 }
 Texture2D surface : register(t0);
 SamplerState nearestWrap : register(s0);
+float3 distanceFog(float3 color,float inverseZ) {
+    if (fog.w==0) return color;
+    return lerp(color,fog.rgb,saturate((rcp(inverseZ)-depthParams.z)*fog.w));
+}
 float4 ps(Out i) : SV_Target {
     float4 texel = surface.Sample(nearestWrap, i.uv);
     clip(texel.a - 79.5/255.0);
-    return float4(floor(saturate(texel.rgb*i.color.rgb)*255.0)/255.0,1);
+    return float4(distanceFog(floor(saturate(texel.rgb*i.color.rgb)*255.0)/255.0,i.position.w),1);
 }
 float4 marker(Out i) : SV_Target {
     float4 c=surface.Sample(nearestWrap,i.uv)*i.color;
     clip(c.a-0.001);
+    c.rgb=distanceFog(c.rgb,i.position.w);
     return c;
 }
 )";
@@ -90,7 +95,7 @@ struct MeshVertex {
 };
 static_assert(sizeof(MeshVertex)==32);
 struct Scene {
-    DirectX::XMFLOAT4 eyeNear, angles, projection, depthParams;
+    DirectX::XMFLOAT4 eyeNear, angles, projection, depthParams, fog;
     DirectX::XMFLOAT4 material[1024],lightColor[3],lightDir[3];
 };
 struct PoseBuffer { DirectX::XMFLOAT4X4 bones[1024]; };
@@ -247,7 +252,8 @@ struct GpuField::State {
         ComPtr<ID3D11DeviceContext> cmd;
         hr(device->CreateDeferredContext(0,&cmd),"Create room command context");
         cmd->OMSetRenderTargets(1,color.GetAddressOf(),depth.Get());
-        const float background[]{16.f/255,16.f/255,21.f/255,1};
+        float background[]{0,0,0,1};
+        for(int i=0;i<3;++i) background[i]=room.background[i]/255.f;
         cmd->ClearRenderTargetView(color.Get(),background);
         cmd->ClearDepthStencilView(depth.Get(),D3D11_CLEAR_DEPTH,0,0);
         cmd->OMSetDepthStencilState(depthState.Get(),0);
@@ -259,6 +265,7 @@ struct GpuField::State {
         cmd->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         cmd->VSSetShader(vertex.Get(),nullptr,0);
         cmd->VSSetConstantBuffers(0,1,constants.GetAddressOf());
+        cmd->PSSetConstantBuffers(0,1,constants.GetAddressOf());
         cmd->VSSetConstantBuffers(1,1,poses.GetAddressOf());
         cmd->PSSetShader(pixel.Get(),nullptr,0);
         cmd->PSSetSamplers(0,1,sampler.GetAddressOf());
@@ -317,6 +324,11 @@ void GpuField::draw(SDL_Renderer* renderer, const Room& room, Point eye, float a
     // Cinematics put the entire set on bones. Both the hardware depth
     // range and the user clip plane must admit the camera's near distance.
     scene.depthParams={cinematic?std::min(nearClip,.3f):.3f,cinematic?nearClip:.3f,0,0};
+    if(room.fog.enabled()) {
+        auto& f=room.fog;
+        scene.depthParams.z=f.start;
+        scene.fog={f.color[0]/255.f,f.color[1]/255.f,f.color[2]/255.f,1.f/(f.end-f.start)};
+    }
     scene.eyeNear={eye.x,eye.y,eye.z,nearClip};
     scene.angles={std::cos(angle),std::sin(angle),std::cos(pitch),std::sin(pitch)};
     const float yScale = focal / 192.f;

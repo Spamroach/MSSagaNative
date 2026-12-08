@@ -136,7 +136,14 @@ struct Minimap {
 struct SceneLight {
     Point color{},direction{};
 };
+struct FieldFog {
+    float start{},end{};
+    std::array<uint8_t,3> color{};
+    bool enabled() const { return end>start; }
+};
 struct Room {
+    FieldFog fog{};
+    std::array<uint8_t,3> background{16,16,21};
     std::array<SceneLight,3> lights{};
     int worldCell=-1;
     Point angeliaCenter{};

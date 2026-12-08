@@ -179,6 +179,19 @@ std::map<std::string, unsigned> load_textures(Room& room, View dictionary) {
     for (auto tex : chunks(dictionary, 21)) {
         ids[name(chunks(tex, 2).at(0))] = static_cast<unsigned>(room.textures.size());
         room.textures.push_back(raster(tex));
+        // Several retail sky panels end at the edge of the original camera
+        // framing. Extend their upper edge color into uncovered widescreen
+        // pixels without adding geometry that can block the field camera.
+        auto key=name(chunks(tex,2).at(0));
+        if(isTown(room.area) && (key=="t_m01013" || key=="t_a03007" || key=="t_b01047" ||
+            key=="t_b02134" || key=="t_b03234" || key=="t_d01012" || key=="t_f01027" || key=="t_e01007")) {
+            auto& image=room.textures.back();
+            for(unsigned c=0;c<3;++c) {
+                unsigned sum=0;
+                for(unsigned x=0;x<image.width;++x) sum+=image.rgba[x*4+c];
+                room.background[c]=uint8_t(sum/image.width);
+            }
+        }
     }
     return ids;
 }
@@ -449,7 +462,7 @@ void add_clump(Room& room,View clump,const std::map<std::string,unsigned>& ids,D
             }
             continue;
         }
-        valid((word(data, 0)==0x1000f || word(data,0)==0x1003f) && word(data,12)==1);
+        valid((word(data, 0)==0x1000f || word(data,0)==0x1003f || word(data,0)==0x1004f) && word(data,12)==1);
         size_t uv = 16 + 4ull * count, faces = uv + 8ull * count, positions = faces + 8ull * tri_count + 24;
         std::vector<Vertex> vertices;
         for (unsigned i = 0; i < count; ++i) {
@@ -489,6 +502,58 @@ void world(Room& room, View mdl, std::map<std::string,unsigned> shared={}) {
     ids.merge(shared);
     auto world = child(slice(mdl, 132ull + txd_size, word(mdl, 128)), 11);
     sectors(room, world, material_list(room,world, ids), 0);
+    // Marie's backdrop is only an arc. Continue its open edges beyond the
+    // retail camera framing using the same UVs, then fade into the clear color.
+    if(room.area==5 && ids.contains("t_m01013")) {
+        unsigned sky=ids.at("t_m01013");
+        std::vector<Vertex> rim;
+        float top=-1e6f,bottom=1e6f;
+        for(auto& t:room.triangles) if(t.texture==sky)
+            for(auto v:{t.a,t.b,t.c}) {
+                top=std::max(top,v.p.y);
+                bottom=std::min(bottom,v.p.y);
+            }
+        for(auto& t:room.triangles) if(t.texture==sky)
+            for(auto v:{t.a,t.b,t.c}) if(std::abs(v.p.y-top)<.01f) rim.push_back(v);
+        std::sort(rim.begin(),rim.end(),[](auto a,auto b){return a.p.x<b.p.x;});
+        auto quad=[&](Vertex a,Vertex b,Vertex c,Vertex d,unsigned texture) {
+            room.triangles.push_back({a,b,c,texture});
+            room.triangles.push_back({c,b,d,texture});
+        };
+        if(rim.size()>=2 && top>bottom) {
+            auto side=[&](Vertex start,float du) {
+                auto end=start;
+                end.p.z+=60;
+                end.u+=du;
+                auto a=start,b=end;
+                a.p.y=b.p.y=bottom;
+                a.v=b.v=.998f;
+                quad(start,end,a,b,sky);
+                return end;
+            };
+            auto left=side(rim.front(),-1),right=side(rim.back(),1);
+            rim.insert(rim.begin(),left);
+            rim.push_back(right);
+            // Fade the vertex-lit rim to the background without stretching clouds.
+            auto white=unsigned(room.textures.size());
+            room.textures.push_back({1,1,{255,255,255,255}});
+            for(auto& v:rim) {
+                v.r=uint8_t(room.background[0]*v.r/255);
+                v.g=uint8_t(room.background[1]*v.g/255);
+                v.b=uint8_t(room.background[2]*v.b/255);
+            }
+            for(size_t i=1;i<rim.size();++i) {
+                auto a=rim[i-1],b=rim[i];
+                if(a.p.x==b.p.x && a.p.z==b.p.z) continue;
+                auto c=a,d=b;
+                for(auto v:{&c,&d}) {
+                    v->p.y+=18;
+                    v->r=room.background[0]; v->g=room.background[1]; v->b=room.background[2];
+                }
+                quad(a,b,c,d,white);
+            }
+        }
+    }
 }
 } // namespace
 
@@ -794,6 +859,22 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
     valid(word(map, 0) == 0x50414d && word(map, 12) == map.size() && map.size() >= 172);
     valid(word(map, 160) == 0x10001 && get<uint16_t>(map, 164) + 0x43cbu == index + 1);
     read_camera(room,desc.bytes);
+    // BMAP func_00532750 and the camera update. The lookup uses the first
+    // matching map number, not the file number or the table's row index.
+    auto overlay=load_asset(archive,mods,2);
+    constexpr size_t files=0x59ef98-0x516a80, fogTable=0x588228-0x516a80;
+    unsigned number=0;
+    while(number<657 && get<uint16_t>(overlay.bytes,files+2*number)!=index) ++number;
+    if(number<657) for(unsigned row=0;row<=756;++row) {
+        auto rec=slice(overlay.bytes,fogTable+22*row,22);
+        auto id=get<uint16_t>(rec,0);
+        if(id!=number && id!=0xffff) continue;
+        auto start=get<uint16_t>(rec,12);
+        if(start && rec[10]==0 && room.camera.farPlane>1)
+            room.fog={std::min(float(start),room.camera.farPlane-1),room.camera.farPlane,{rec[14],rec[15],rec[16]}};
+        break;
+    }
+    if(room.fog.enabled()) room.background=room.fog.color;
     // These three MAPs have a single grid cell. The object table starts at 172.
     bool found = false;
     for (unsigned i = 0; i < map[152]; ++i) {
@@ -855,7 +936,8 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
     if(room.area==17991 || room.area==17997) importMine(17982);
     if(room.area==17991) importMine(17990);
     world(room, mdl,std::move(shared));
-    if(miningBase(room.area) || taiga(room.area) || dn10(room.area) || dn23(room.area) || dn24(room.area)) for(unsigned j=11;j<count && word(member(j),0)==0x4c444d;++j) {
+    const bool hasDungeonProps=miningBase(room.area) || taiga(room.area) || dn10(room.area) || dn23(room.area) || dn24(room.area);
+    if(hasDungeonProps) for(unsigned j=11;j<count && word(member(j),0)==0x4c444d;++j) {
         auto prop=member(j);
         unsigned id=get<uint16_t>(prop,32);
         if(id==0xffff) continue; // A04 PrtStd emitter clump
@@ -870,6 +952,17 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
             add_clump(room,child(body,16),ids,DirectX::XMMatrixIdentity());
         }
     }
+    // FMAP updates separate water, sky and environmental models after
+    // the BSP. Their clump roots already contain the authored transforms.
+    if(!hasDungeonProps)
+        for(unsigned j=scenery+1;j<count && word(member(j),0)==0x4c444d;++j) {
+            auto prop=member(j);
+            unsigned id=get<uint16_t>(prop,32);
+            if(id<0x3000 || id>=0x3100 || !word(prop,124) || !word(prop,128)) continue;
+            size_t t=132ull+word(prop,120),size=word(prop,124);
+            auto ids=load_textures(room,child(slice(prop,t,size),22));
+            add_clump(room,child(slice(prop,t+size,word(prop,128)),16),ids,DirectX::XMMatrixIdentity());
+        }
     if (room.area==2 || room.area==3) add_door(room, member(11));
     for (unsigned j = town?9:moonArk(room.area)?10:11; j < (room.area>=5?count:count-2); ++j) {
         auto hit = member(j);
@@ -893,6 +986,7 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
             else room.triggers.push_back({face, get<uint16_t>(record, 2), type});
         }
     }
+    Point dock{}; float dockYaw=0; bool parked=false;
     if(town) {
         // CmmvTalkEvent rows in msg_td0/msg_tm0. Only permanent residents
         // use the default line here. Guest appearances require story flags.
@@ -916,6 +1010,14 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
                 auto n=slice(npc,52+172ull*k,172);
                 FieldObject obj{};
                 obj.id=get<uint16_t>(n,2);
+                // FMAP map E3 updates the eye light of 0x401, unit slot zero.
+                // Its second NPC group has no dialogue or interaction radius.
+                if(index==17937 && obj.id==0x401) {
+                    dock={real(n,24),real(n,28),real(n,32)};
+                    dockYaw=real(n,40);
+                    parked=true;
+                    continue;
+                }
                 if(index==17793 && (stage==105 || stage==118) && obj.id==11) {
                     obj.pos={real(n,24),real(n,28),real(n,32)};
                     obj.yaw=real(n,40);
@@ -970,19 +1072,21 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
             }
         }
     }
-    if(index==17599 && stage==144) {
+    if(parked || (index==17599 && stage==144)) {
         // Scripttc 996-1008 selects the hangar display. Use the disc's c005
         // Gundam parts and bake the first idle sample into the town geometry.
         using namespace DirectX;
         constexpr unsigned parts[]{1920,1959,2037,1998,2115,2076};
         auto bay=std::find_if(room.markers.begin(),room.markers.end(),[](auto& m){return m.id==4753;});
-        valid(bay!=room.markers.end() && room.rig.empty() && room.suit.empty());
-        load_suit(room,archive,mods,false,parts);
+        valid((parked || bay!=room.markers.end()) && room.rig.empty() && room.suit.empty());
+        if(parked) load_suit(room,archive,mods);
+        else load_suit(room,archive,mods,false,parts);
         auto motion=load_asset(archive,mods,15959);
         auto start=word(motion.bytes,12);
         auto idle=animation(slice(motion.bytes,start,12ull+word(motion.bytes,start+4)));
-        auto root=XMMatrixScaling(.45f,.45f,.45f)*XMMatrixRotationY(bay->yaw)*
-                  XMMatrixTranslation(bay->pos.x,bay->pos.y,bay->pos.z);
+        auto pos=parked?dock:bay->pos;
+        auto root=XMMatrixScaling(.45f,.45f,.45f)*XMMatrixRotationY(parked?dockYaw:bay->yaw)*
+                  XMMatrixTranslation(pos.x,pos.y,pos.z);
         std::vector<XMMATRIX> matrices;
         for(auto& bone:room.rig) {
             auto local=XMMatrixIdentity();

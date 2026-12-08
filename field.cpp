@@ -1,6 +1,7 @@
 #include "sound.h"
 #include "developer.h"
 #include <fstream>
+#include <cstdio>
 #include "preferences.h"
 #include "field.h"
 #include <bit>
@@ -763,7 +764,7 @@ struct Viewport {
         std::cout << "Field raster: " << frame->w << " x " << frame->h << "\n";
     }
 
-    void triangle(Screen a, Screen b, Screen c, const Atlas& tex, float farClip, MaterialPass pass) {
+    void triangle(Screen a, Screen b, Screen c, const Atlas& tex, float farClip, MaterialPass pass,const FieldFog& fog) {
         float bx = b.x - a.x, by = b.y - a.y, cx = c.x - a.x, cy = c.y - a.y;
         float area = bx * cy - by * cx;
         if (std::abs(area) < .01f)
@@ -799,6 +800,13 @@ struct Viewport {
                 auto pixel = 0xff000000u | channel(rgba[0], wa * a.r + wb * b.r + wc * c.r) |
                             (channel(rgba[1], wa * a.g + wb * b.g + wc * c.g) << 8) |
                             (channel(rgba[2], wa * a.b + wb * b.b + wc * c.b) << 16);
+                if(fog.enabled() && scale>fog.start) {
+                    float amount=std::min(1.f,(scale-fog.start)/(fog.end-fog.start));
+                    unsigned rgb=0xff000000u;
+                    for(int k=0;k<3;++k)
+                        rgb|=unsigned(std::lerp(float((pixel>>(8*k))&255),float(fog.color[k]),amount)+.5f)<<(8*k);
+                    pixel=rgb;
+                }
                 if (pass.alpha) {
                     float alpha=rgba[3]*(wa*a.alpha+wb*b.alpha+wc*c.alpha)*scale/65025.f;
                     if (alpha<.001f) continue;
@@ -1141,7 +1149,8 @@ struct Viewport {
             }
         }
         if (!gpu) {
-            std::fill(pixels.begin(), pixels.end(), 0xff151010u);
+            auto rgb=room.background;
+            std::fill(pixels.begin(), pixels.end(), 0xff000000u|rgb[0]|(rgb[1]<<8)|(rgb[2]<<16));
             std::fill(depth.begin(), depth.end(), 0.f);
             float c = std::cos(poseCamera.angle), s = std::sin(poseCamera.angle),
                   cp = std::cos(poseCamera.pitch), sp = std::sin(poseCamera.pitch);
@@ -1172,7 +1181,7 @@ struct Viewport {
                 }
                 for (int i = 2; i < count; ++i)
                     triangle(project(poly[0], poseCamera.focal), project(poly[i - 1], poseCamera.focal),
-                             project(poly[i], poseCamera.focal), room.textures[t.texture],poseCamera.farClip,pass);
+                             project(poly[i], poseCamera.focal), room.textures[t.texture],poseCamera.farClip,pass,room.fog);
             };
             for (const auto& t : room.triangles) {
                 if(!staged || !t.a.joint) { draw_triangle(t); continue; }
@@ -1437,7 +1446,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     using namespace field;
     if (smoke && !resume) audit_cameras(archive,mods);
     if(dev::request.probe && dev::request.mode==dev::Map && SDL_getenv("MSSAGA_DEV_MAP_AUDIT")) {
-        int failures=0;
+        int failures=0, fogMaps=0, skyMaps=0;
         auto targets=dev::choices(dev::Map,archive);
         std::cout<<"Map targets "<<targets.size()<<std::endl;
         for(auto& dest:targets) {
@@ -1445,6 +1454,12 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             try {
                 unsigned id=dest.id;
                 auto world=load_room(archive,mods,{id,0},contactCleared(id,6),0,0,6);
+                fogMaps+=world.fog.enabled();
+                skyMaps+=isTown(id) && world.background!=std::array<uint8_t,3>{16,16,21} && !world.fog.enabled();
+                if(id==1 && (world.fog.start!=200 || world.fog.end!=500 ||
+                   world.fog.color!=std::array<uint8_t,3>{25,35,45})) throw std::runtime_error("G System 01 fog");
+                if(id==5 && (world.fog.enabled() || world.background[2]<100))
+                    throw std::runtime_error("Workshop sky");
                 Player visitor(world);
                 if(isTown(id)) {
                     Cinema cast(archive,mods,world,0);
@@ -1456,6 +1471,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 ++failures;
             }
         }
+        std::cout<<"Maps with fog "<<fogMaps<<", sky edge extensions "<<skyMaps<<std::endl;
         if(failures) throw std::runtime_error("Invalid developer map entries");
     }
     const auto& tool=dev::request;
@@ -7323,6 +7339,16 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 roaming.tick(.4f);
             } else view.collision=true;
             view.fly=true;
+            if(SDL_getenv("MSSAGA_DEV_CAPTURE")) {
+                view.fly=false;
+                view.collision=false;
+                if(auto camera=SDL_getenv("MSSAGA_DEV_VIEW")) {
+                    auto& c=view.inspection;
+                    view.fly=std::sscanf(camera,"%f,%f,%f,%f,%f,%f",&c.eye.x,&c.eye.y,&c.eye.z,&c.angle,&c.pitch,&c.focal)==6;
+                }
+                view.capture="developer-frame.bmp";
+                std::cout<<"Fog "<<room.fog.start<<".."<<room.fog.end<<" triangles "<<room.triangles.size()<<std::endl;
+            }
             view.render(r,room,player,pilot,frame,nullptr,script.pages.empty()?nullptr:&script.pages.front());
             std::cout<<"Test rendered area "<<room.area<<" stage "<<script.story.stage<<" actors "<<room.objects.size()<<std::endl;
             return FieldExit::Quit;
