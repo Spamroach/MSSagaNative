@@ -19,6 +19,7 @@ struct TurnHit {
     int delta{}, hp{};
     bool counter{};
     bool closeAttack{};
+    bool selfAction() const { return item==0xffff && (code==4 || code==5); }
     bool healing() const { return item==852 || item==858; }
     bool melee() const { return closeAttack || counter; }
     float contact() const { return counter?.50777775f:melee()?.84f:1.0f; }
@@ -100,6 +101,9 @@ struct BattleMenu {
     bool defeated() const { return turn.player.hp<=0 && (!setup.paired() || turn.partner.hp<=0) && (!setup.recruited() || turn.third.hp<=0); }
     enum Step { Commands, Attack, Target, Playback, Pending, Items, Recipient } step{Commands};
     SntCmdWork wheel;
+    std::array<int,3> lastCommand{},lastWeapon{};
+    void resetWheel();
+    bool canSwitch=false;
     BattleSetup setup;
     Turn turn;
     size_t action{};

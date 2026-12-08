@@ -30,6 +30,12 @@ To produce a portable ZIP, run `.\package.ps1` in PowerShell. This builds the pr
 
 ## Playing
 
+Press **M** in the field and select **Config**. Up and Down select a row. Left and Right preview a value. Confirm applies it, and the underline marks the saved value. Select OK or press Z to return. Reset Settings restores the original game defaults. Normal play keeps these options in game.cfg beside launcher.cfg. Developer tests use temporary settings.
+
+Message Speed affects interactive text. Confirm once to finish a line and again to continue. Guide Map controls the minimap separately from the encounter radar. Sound switches the native mixer between stereo and mono.
+
+In ordinary encounters, assign Defend, Charge and Switch to the keys shown in Config (Tab, Q and E by default). Assigning an occupied key swaps the two choices. Switch is available before the first command of a battle when the party can be rearranged. Tutorial battles keep their scripted commands. Cursor Memory remembers each pilot's previous battle command and weapon within an encounter.
+
 Set display, input and mod options in the launcher. Start with mods disabled. Use the arrow keys to move and Enter to confirm. Z backs out of menus. F5 writes a single checkpoint in supported field areas.
 
 The current build includes title and name entry, opening scenes, G System 01, the tutorial fight, early world travel and random encounters. Choose Fight, pick a weapon, switch targets with Left or Right and confirm. Up to five opponents can act. Confirm victory to keep HP, EXP and credit changes. Confirm defeat to retry or press Z to return to the field.

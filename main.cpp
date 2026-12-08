@@ -4,6 +4,7 @@
 #include "title.h"
 #include "developer.h"
 #include "portable.h"
+#include "game_config.h"
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL.h>
@@ -66,6 +67,12 @@ int wmain(int argc, wchar_t** argv) {
             prefs::current.packs.clear();
             dev::validate(disc/"AFSLIST0.AFS");
         }
+        gamecfg::load(load_asset(disc/"AFSLIST0.AFS",mods,5).bytes,
+            smoke || dev::request.mode || fonts_only ? fs::path{} :
+            (config.empty()?prefs::file():config).parent_path()/"game.cfg");
+        // The recorded smoke inputs navigate from Fight on every round.
+        // Interactive runs and the shortcut probes use the disc default.
+        if(smoke) gamecfg::values[4]=0;
         const int aspectX = fonts_only ? 4 : 16, aspectY = fonts_only ? 3 : 9;
         int units = fonts_only ? 240 : prefs::current.height / 9;
         SDL_Rect desktop{};

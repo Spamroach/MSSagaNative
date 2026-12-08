@@ -1,5 +1,6 @@
 #include "sound.h"
 #include "developer.h"
+#include "game_config.h"
 #include <fstream>
 #include <cstdio>
 #include "preferences.h"
@@ -731,6 +732,17 @@ struct Viewport {
     std::unique_ptr<Vanguard> hud;
     std::filesystem::path archive, mods;
     const char* capture = nullptr;
+    bool instantText=false;
+    const Page* currentText=nullptr;
+    std::vector<std::string> displayedLines;
+    Uint64 startedText=0;
+    bool textPending=false;
+    bool finishText(const Page& page) {
+        if(!textPending || currentText!=&page || displayedLines!=page.lines) return false;
+        startedText=0;
+        textPending=false;
+        return true;
+    }
     std::vector<uint32_t> pixels;
     std::vector<float> depth;
     std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> frame;
@@ -836,7 +848,8 @@ struct Viewport {
     void render(SDL_Renderer* r, const Room& fieldRoom, const Player& player, const std::string& pilot,
                 float dt, const char* notice = nullptr, const Page* page = nullptr, Uint8 shade = 0, const Cinema* film = nullptr, bool offscreen = false) {
         using namespace DirectX;
-        if(camp && camp->mode!=Camp::Closed && !page && !film) {
+        if(!page || page->menu || film) { currentText=nullptr; textPending=false; }
+        if(camp && camp->mode!=Camp::Closed && !film) {
             camp->draw(fieldRoom.area);
             present(r);
             return;
@@ -1029,7 +1042,7 @@ struct Viewport {
                 float facing=wild?std::atan2(foe.x-pos.x,foe.z-pos.z):enemy?0.f:XM_PI;
                 activeClip=&baseClip;
                 time=battleTime;
-                if (hit && active) {
+                if (hit && active && !hit->selfAction()) {
                     bool attacking=enemy==(hit->actor>=6);
                     if(closeRange) facing=std::atan2(foe.x-gm.x,foe.z-gm.z)+(enemy?XM_PI:0.f)-(enemy==hit->enemyRush()?1.f/30:0.f);
                     if(retreat>=0 && enemy==hit->enemyRush()) {
@@ -1393,6 +1406,16 @@ struct Viewport {
             hud->commands(font,pilot,*page->menu,poseCamera,gm,foe);
             page->menu->tick(dt);
         } else if (page) {
+            if(currentText!=page || displayedLines!=page->lines) {
+                currentText=page;
+                displayedLines=page->lines;
+                startedText=SDL_GetTicks();
+            }
+            // Choices and timed cinematic subtitles stay fully readable.
+            size_t budget=SIZE_MAX;
+            if(startedText && !instantText && page->choices.empty() && gamecfg::values[0]<2)
+                budget=1+(SDL_GetTicks()-startedText)/(gamecfg::values[0]?16:33);
+            textPending=false;
             bool tutorial = page->messageId == 20 || page->messageId == 21;
             float w = page->inBattle ? 504.f : page->messageId == 24 ? 505.f : page->actor == 1 ? 324.f : 460.f;
             float left = inset + (page->inBattle ? 68.f : page->actor == 1 ? 630.f - w : 10.f);
@@ -1413,7 +1436,10 @@ struct Viewport {
             for (size_t i = 0; i < page->lines.size(); ++i) {
                 const auto& line = page->lines[i];
                 float cell = std::min(11.25f,(w-38.f)/std::max(1.f,float(line.size())));
-                for (size_t j = 0; j < line.size(); ++j) {
+                if(line.size()>budget) textPending=true;
+                size_t shown=std::min(budget,line.size());
+                budget-=shown;
+                for (size_t j = 0; j < shown; ++j) {
                     bool color = (!page->choices.empty() && i==page->choices.at(page->selection)) ||
                                  (i < page->yellow.size() && page->yellow[i][j]);
                     if(lift && std::find(page->choices.begin(),page->choices.end(),i)==page->choices.end())
@@ -1518,6 +1544,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                                     resume && resume->fullStock);
     auto& camp=*view.camp;
     camp.story=&script.story;
+    view.instantText=smoke || dev::request.probe;
     TownVisit visit;
     std::optional<Page> prompt;
     bool confirmSave=false;
@@ -2235,7 +2262,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                             }
                         }
                         if(e.type==SDL_EVENT_KEY_DOWN && !e.key.repeat &&
-                           (e.key.key==SDLK_RETURN || e.key.key==SDLK_SPACE || e.key.key==SDLK_X)) advance=true;
+                           (e.key.key==SDLK_RETURN || e.key.key==SDLK_SPACE || e.key.key==SDLK_X)) advance=!view.finishText(page);
                     }
                     if(!advance) SDL_Delay(16);
                 } while(!advance);
@@ -2263,11 +2290,15 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     unsigned fixedContact=0,defenderId=0;
     BattleMenu roaming;
     BattleSetup initialTeam;
+    std::array<unsigned,5> battleRoster{};
+    bool switching=false;
     uint32_t encounterSeed{};
     auto restartBattle=[&] {
         roaming={};
         roaming.setup=initialTeam;
         roaming.actor=initialTeam.nextActor(0);
+        roaming.canSwitch=camp.joined() && !script.story.fritzAway();
+        roaming.resetWheel();
         roaming.seed=encounterSeed;
         roaming.target=4;
         roaming.cycle(1);
@@ -2277,6 +2308,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         constexpr unsigned terrain[]{0,1,2,3,4,5,6,7,1,2,5,6};
         std::array<unsigned,5> roster;
         std::copy(roll.members.begin(),roll.members.end(),roster.begin());
+        battleRoster=roster;
         initialTeam=firstBattle(script.gameData(),{},roster,script.durability,directArena?attr:attr==41?41:attr>=12?attr-4:terrain[attr],&script.story);
         initialTeam.player.hp=std::min(int(script.story.hp),initialTeam.playerMax);
         initialTeam.balance=script.story.credits;
@@ -4086,6 +4118,28 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         startVerdeBoss();
     }
     auto field_key = [&](SDL_Keycode key) {
+        if(switching) {
+            auto oldReserve=script.story.reserve,oldThird=script.story.thirdSlot;
+            camp.input(key);
+            if(camp.mode!=Camp::Switch) {
+                switching=false;
+                camp.mode=Camp::Closed;
+                if(oldReserve!=script.story.reserve || oldThird!=script.story.thirdSlot) {
+                    auto team=firstBattle(script.gameData(),{},battleRoster,script.durability,initialTeam.terrain,&script.story);
+                    team.player.hp=initialTeam.player.hp;
+                    team.balance=initialTeam.balance;
+                    team.stock=initialTeam.stock;
+                    initialTeam=std::move(team);
+                    restartBattle();
+                    view.arena.reset();
+                } else roaming.resetWheel();
+            }
+            return false;
+        }
+        if(key==SDLK_RETURN || key==SDLK_SPACE || key==SDLK_X) {
+            if(!script.pages.empty() && view.finishText(script.pages.front())) return false;
+            if(prompt && view.finishText(*prompt)) return false;
+        }
         if (smoke && !script.pages.empty() && script.pages.front().menu!=&roaming) {
             const auto& p=script.pages.front();
             std::cout<<"INPUT "<<SDL_GetKeyName(key)<<" "<<p.messageId<<" "
@@ -4097,6 +4151,11 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 u16 pad = confirm ? 0x40 : key == SDLK_Z ? 0x20 :
                     key == SDLK_UP || key == SDLK_W ? 0x1000 : key == SDLK_DOWN || key == SDLK_S ? 0x4000 :
                     key == SDLK_LEFT || key == SDLK_A ? 0x8000 : key == SDLK_RIGHT || key == SDLK_D ? 0x2000 : 0;
+                if(menu==&roaming && menu->step==BattleMenu::Commands) {
+                    if(key==SDLK_TAB) pad=0x80;
+                    if(key==SDLK_Q) pad=4;
+                    if(key==SDLK_E) pad=8;
+                }
                 if (pad && menu->input(pad)) {
                     if(tool.mode==dev::Battle) return true;
                     if(menu==&roaming) {
@@ -4265,6 +4324,13 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                         notice=nullptr;
                         sound::music(22);
                     } else script.advance(pilot);
+                } else if(menu==&roaming && menu->step==BattleMenu::Commands &&
+                          menu->wheel.result==1 && menu->wheel.unk4==6) {
+                    camp.load(archive,mods);
+                    camp.mode=Camp::Switch;
+                    camp.who=script.story.reserve;
+                    camp.feedback.clear();
+                    switching=true;
                 }
             } else if (confirm) {
                 bool arkLine=script.pages.front().dialogueArena==&roaming;
@@ -7330,6 +7396,66 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     if(tool.mode) {
         view.render(r,room,player,pilot,frame,nullptr,script.pages.empty()?nullptr:&script.pages.front());
         if(tool.probe) {
+            if(tool.mode==dev::Map && SDL_getenv("MSSAGA_CONFIG_TEST")) {
+                field_key(SDLK_M); field_key(SDLK_UP); field_key(SDLK_RETURN);
+                if(camp.mode!=Camp::Config || camp.cmd!=5 || !gamecfg::path.empty())
+                    throw std::runtime_error("Config entry");
+                view.capture="config.bmp";
+                view.render(r,room,player,pilot,frame);
+                field_key(SDLK_RIGHT); field_key(SDLK_DOWN);
+                if(gamecfg::values[0]!=1) throw std::runtime_error("Config unconfirmed edit");
+                field_key(SDLK_LEFT); field_key(SDLK_RETURN);
+                if(gamecfg::values[1]!=3 || gamecfg::values[3]!=0) throw std::runtime_error("Shortcut swap");
+                for(int i=0;i<4;++i) field_key(SDLK_DOWN);
+                field_key(SDLK_LEFT); field_key(SDLK_RETURN);
+                field_key(SDLK_DOWN); field_key(SDLK_RIGHT); field_key(SDLK_RETURN);
+                field_key(SDLK_Z);
+                if(camp.mode!=Camp::Commands || gamecfg::values[5] || !gamecfg::mono)
+                    throw std::runtime_error("Config commit");
+                field_key(SDLK_RETURN); field_key(SDLK_UP); field_key(SDLK_UP);
+                field_key(SDLK_RETURN); field_key(SDLK_DOWN); field_key(SDLK_RETURN);
+                if(camp.mode!=Camp::Commands || gamecfg::values!=gamecfg::defaults || gamecfg::mono)
+                    throw std::runtime_error("Config reset");
+                field_key(SDLK_M);
+                std::cout<<"Config menu passed"<<std::endl;
+                return FieldExit::Quit;
+            }
+            if(tool.mode==dev::Battle && SDL_getenv("MSSAGA_CONFIG_TEST")) {
+                if(roaming.canSwitch) {
+                    field_key(SDLK_E);
+                    if(!switching) throw std::runtime_error("Switch shortcut");
+                    field_key(SDLK_Z);
+                    if(switching) throw std::runtime_error("Switch cancellation");
+                    field_key(SDLK_E); field_key(SDLK_DOWN); field_key(SDLK_RETURN);
+                    if(switching || roaming.setup.paired()) throw std::runtime_error("Switch to reserve");
+                    field_key(SDLK_E); field_key(SDLK_UP); field_key(SDLK_RETURN);
+                    if(switching || !roaming.setup.paired()) throw std::runtime_error("Switch to active");
+                }
+                for(int i=1;i<=2;++i) {
+                    restartBattle();
+                    gamecfg::values[i]=1;
+                    for(int actor=0;actor<=tool.party;++actor) field_key(SDLK_TAB);
+                    if(roaming.step!=BattleMenu::Playback || roaming.turn.hits.empty() ||
+                       (roaming.turn.hits.front().code!=i+3 && i==1))
+                        throw std::runtime_error("Battle shortcut");
+                    for(int n=0;n<1000 && roaming.step==BattleMenu::Playback;++n) roaming.tick(.1f);
+                    std::cout<<"Command "<<i<<" defeat "<<roaming.defeated()<<" victory "<<roaming.won()<<std::endl;
+                    if(roaming.defeated() || roaming.won()) {
+                        if(roaming.step!=BattleMenu::Pending || !roaming.input(0x40))
+                            throw std::runtime_error("Terminal command");
+                    } else {
+                        roaming.input(0x40);
+                        if(roaming.step!=BattleMenu::Commands || roaming.wheel.unk4!=i+3)
+                            throw std::runtime_error("Cursor memory");
+                        gamecfg::values[4]=0;
+                        roaming.resetWheel();
+                        if(roaming.wheel.unk4) throw std::runtime_error("Cursor reset");
+                    }
+                    gamecfg::values=gamecfg::defaults;
+                }
+                std::cout<<"Battle shortcuts passed"<<std::endl;
+                return FieldExit::Quit;
+            }
             if(tool.mode==dev::Battle) {
                 for(int actor=0;actor<=tool.party;++actor) {
                     roaming.tick(.2f);

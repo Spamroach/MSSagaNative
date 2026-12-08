@@ -1,4 +1,5 @@
 #include "sound.h"
+#include "game_config.h"
 #include "assets.h"
 #include "opening.h"
 #include "preferences.h"
@@ -139,6 +140,7 @@ struct Mixer {
                 }
             }
             if(mono!=0) playedEffect=true;
+            if(gamecfg::mono.load(std::memory_order_relaxed)) l=r=(l+r)*.5f;
             *out++=std::clamp(l+mono,-1.f,1.f);
             *out++=std::clamp(r+mono,-1.f,1.f);
         }

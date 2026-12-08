@@ -1,7 +1,7 @@
 // US sub_dll. SNR data addresses are relative to the loaded data section.
 // The active roster in the opening dungeon is one pilot and one mobile suit.
 struct Camp {
-    enum Mode { Closed, Commands, Items, Sort, Target, Status, Receipt, Equip, Switch } mode=Closed;
+    enum Mode { Closed, Commands, Items, Sort, Target, Status, Receipt, Equip, Switch, Config } mode=Closed;
     SDL_Renderer* r;
     SDL_Texture* font;
     const Bytes& global;
@@ -44,7 +44,7 @@ struct Camp {
         return id==852 && health(n)>0 && health(n)<maxFor(n);
     }
     std::string ownerName(int n) const { return n?pilotName(n-1):"Bag"; }
-    bool enabled(int i) const { return i==0 || i==3 || (joined() && (i==2 || i==4)); }
+    bool enabled(int i) const { return i==5 || i==0 || i==3 || (joined() && (i==2 || i==4)); }
     Bytes sub;
     std::vector<HudTexture> art;
     std::vector<unsigned> order;
@@ -147,12 +147,45 @@ struct Camp {
         });
         cursor=int(std::find(order.begin(),order.end(),selected)-order.begin());
     }
+    int configRow=0, candidate=0;
+    void configInput(int dx,int dy,bool ok,bool exit,bool closeCamp) {
+        if(dy) {
+            configRow=(configRow+dy+9)%9;
+            candidate=configRow<7?gamecfg::values[configRow]:0;
+            sound::play(0xfc);
+        } else if(dx && configRow<7) {
+            int n=gamecfg::counts[configRow];
+            candidate=(candidate+dx+n)%n;
+            sound::play(0xfc);
+        } else if(exit || (ok && configRow==8)) {
+            mode=closeCamp?Closed:Commands;
+            sound::play(exit?0xfe:0xfd);
+        } else if(ok) {
+            auto next=gamecfg::values;
+            if(configRow==7) next=gamecfg::defaults;
+            else {
+                if(next[configRow]==candidate) { sound::play(0xff); return; }
+                // Nonzero actions are exclusive. SUB swaps conflicting assignments.
+                if(configRow>=1 && configRow<=3 && candidate)
+                    for(int i=1;i<=3;++i) if(next[i]==candidate) next[i]=next[configRow];
+                next[configRow]=uint8_t(candidate);
+            }
+            if(!gamecfg::apply(next)) {
+                feedback="Could not save game settings.";
+                sound::play(0xff);
+            } else sound::play(0xfd);
+        }
+    }
     void input(SDL_Keycode key) {
         bool back=key==SDLK_ESCAPE || key==SDLK_Z;
         bool ok=key==SDLK_RETURN || key==SDLK_SPACE || key==SDLK_X;
         int dy=int(key==SDLK_DOWN || key==SDLK_S)-int(key==SDLK_UP || key==SDLK_W);
         int dx=int(key==SDLK_RIGHT || key==SDLK_D)-int(key==SDLK_LEFT || key==SDLK_A);
         feedback.clear();
+        if(mode==Config) {
+            configInput(dx,dy,ok,back || key==SDLK_C || key==SDLK_M,key==SDLK_M);
+            return;
+        }
         if(key==SDLK_M) { sound::play(mode==Closed?0x132:0xfe); refresh(); mode=mode==Closed?Commands:Closed; return; }
         if(back) {
             sound::play(0xfe);
@@ -165,6 +198,7 @@ struct Camp {
         case Commands:
             cmd=(cmd+dy+6)%6;
             if(ok && cmd==0 && !order.empty()) mode=Items;
+            if(ok && cmd==5) { mode=Config; configRow=0; candidate=gamecfg::values[0]; }
             if(ok && cmd==3) { who=0; statusPage=0; mode=Status; }
             if(ok && joined() && cmd==2) {
                 slotIndex=0; destination=story->owner[0]; mode=Equip;
@@ -329,7 +363,40 @@ struct Camp {
         check(SDL_RenderTexture(r,art[9].get(),&src,&dst));
         check(SDL_SetTextureAlphaMod(font,255));
         std::string help;
-        if(mode==Commands) {
+        if(mode==Config) {
+            // ConfigWindowOpen, original nine rows and five-column label table.
+            panel(8,72,496,349);
+            text(22,85,"Config",gold,11,24);
+            text(286,88,"Left / Right    Confirm to set",sky,6.7f,17);
+            auto label=[&](int row,int col) {
+                if(col && row>=1 && row<=3 && col>1) {
+                    // Show the mapped PC key in place of the PS2 pad glyph.
+                    auto original=col==2?SDL_SCANCODE_TAB:col==3?SDL_SCANCODE_Q:SDL_SCANCODE_E;
+                    for(size_t k=0;k<std::size(prefs::actions);++k)
+                        if(prefs::actions[k].original==original)
+                            return std::string(SDL_GetScancodeName(prefs::current.keys[k]));
+                }
+                return stringAt(sub,data+wordAt(sub,0x2ea50+4*(row*5+col)),28);
+            };
+            for(int row=0;row<9;++row) {
+                float y=125+30.f*row;
+                bool active=configRow==row;
+                fill(15,y,row<7?154:482,27,active?red:SDL_Color{30,51,83,240});
+                text(22,y+3,label(row,0),active?gold:white,9,20);
+                if(row>=7) continue;
+                for(int j=0;j<gamecfg::counts[row];++j) {
+                    auto value=label(row,j+1);
+                    float x=172+j*82.f;
+                    bool highlight=active && j==candidate, saved=gamecfg::values[row]==j;
+                    fill(x,y,79,27,highlight?red:SDL_Color{18,35,64,244});
+                    float w=std::min(8.5f,74.f/std::max(1.f,float(value.size())));
+                    text(x+(79-w*value.size())*.5f,y+3,value,highlight?gold:saved?white:dim,w,20);
+                    if(saved) fill(x+9,y+24,61,2,sky);
+                }
+            }
+            text(20,397,"Underline shows current setting",sky,7,16);
+            help=feedback.empty()?"Up / Down   Select row     Confirm   Apply     Back   Return":feedback;
+        } else if(mode==Commands) {
             constexpr int hints[]{0x4a4c8,0x4a4b8,0x4a488,0x4a348,0x4a1b0,0x4a110};
             help=stringAt(sub,hints[cmd]);
             for(int i=0;i<6;++i) {

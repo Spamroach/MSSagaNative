@@ -1,5 +1,6 @@
 // Exercise the real dialog and runtime settings without touching the player's profile.
 #include "launcher.cpp"
+#include "game_config.h"
 #include <fstream>
 #include <iostream>
 
@@ -57,6 +58,21 @@ int wmain(int argc,wchar_t** argv) try {
         fs::create_directories(dir);
         std::ofstream(dir/"00001.bin")<<"test";
     }
+    // Exercise the on-disk config independently of the player profile.
+    Bytes sub(0x35f97);
+    gamecfg::Values counts{3,4,4,4,2,2,2}, defaults{1,0,0,3,1,1,0};
+    std::copy(counts.begin(),counts.end(),sub.begin()+0x35f80);
+    std::copy(defaults.begin(),defaults.end(),sub.begin()+0x35f90);
+    auto file=test.config.parent_path()/"game.cfg";
+    gamecfg::load(sub,file);
+    gamecfg::Values custom{2,1,2,3,0,0,1};
+    require(gamecfg::apply(custom),"Config save");
+    gamecfg::load(sub,file);
+    require(gamecfg::values==custom && gamecfg::mono,"Config reload");
+    require(gamecfg::apply(defaults),"Config replace");
+    std::ofstream(file)<<"MSCONFIG1 2113000";
+    gamecfg::load(sub,file);
+    require(gamecfg::values==defaults && !gamecfg::mono,"Invalid config fallback");
     SetProcessDPIAware();
     INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_LISTVIEW_CLASSES|ICC_TAB_CLASSES};
     InitCommonControlsEx(&controls);

@@ -183,6 +183,20 @@ struct FirstTurn {
     // Single valid target, no cover, status, evade parts or multi-hit effects.
     // Retain the random target shuffle even with one eligible target.
     void func_00557128(SentoComd* c,SentoActResult* act,u8 counter,u8 confused) {
+        // SENTO func_00557128 cases 5 and 6. The recovered turn order
+        // prioritizes Defend and func_00562538 applies its damage reduction.
+        if(c->unkD==5 || c->unkD==6) {
+            u8 who=c->unk0;
+            auto& ally=unit(who);
+            std::memset(act->chara,255,sizeof act->chara);
+            act->chara[0]=who;
+            act->hit[who][0]=c->unkD-1;
+            if(c->unkD==5) D_005EC4C0[who]=1;
+            else ally.charge=u8(std::min(SentoNaibu_GetMaxCharge(who),ally.charge+1));
+            out.hits.push_back({who,who,u8(c->unkD-1),ally.charge,0xffff,0,ally.hp,false,false,
+                                c->unkD==5?"Defend":"Charge"});
+            return;
+        }
         if(c->unkD==4) {
             u8 user=c->unk0,target=c->unk1[0];
             int n=c->unkE==858;
@@ -239,6 +253,11 @@ struct FirstTurn {
         for(auto* order:{&player,&queued,&second}) {
             if(order->actor==255) continue;
             int who=order->actor;
+            if(order->kind==5 || order->kind==6) {
+                require(setup.terrain && who<3 && Naibu_GetNowHp(who)>0 && order->targets[0]==who);
+                cmd[who]=std::bit_cast<SentoComd>(*order);
+                continue;
+            }
             if(order->kind==4) {
                 require(who<3 && Naibu_GetNowHp(who)>0 && order->targets[0]<3 &&
                         TekiMikataHantei(order->targets[0])==1);
@@ -286,7 +305,7 @@ struct FirstTurn {
         if(setup.recruited()) out.third=chara[1];
         if(setup.paired()) out.partner=chara[2];
         out.enemies=teki;
-        out.enemy=teki[player.kind==4?2:player.targets[0]-6];
+        out.enemy=teki[player.kind==1?player.targets[0]-6:2];
         require(!out.hits.empty());
         return std::move(out);
     }

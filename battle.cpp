@@ -1,4 +1,5 @@
 #include "sound.h"
+#include "game_config.h"
 #include "battle.h"
 #include <cstring>
 #include <algorithm>
@@ -114,7 +115,7 @@ void BattleMenu::tick(float dt) {
         const auto& hit=turn.hits.at(action);
         bool melee=hit.melee();
         auto crosses=[&](float t){ return actionTime<t && actionTime+dt>=t; };
-        if(crosses(melee?.33f:20.f/30)) sound::play(hit.healing()?0xfd:melee?0x125:0x10e);
+        if(!hit.selfAction() && crosses(melee?.33f:20.f/30)) sound::play(hit.healing()?0xfd:melee?0x125:0x10e);
         if(hit.delta<0 && crosses(hit.contact())) sound::play(melee?0x11e:0x11a);
         if(!hit.hp && crosses(hit.contact()+.3f)) sound::play(0x11f);
         actionTime+=dt;
@@ -144,7 +145,7 @@ void BattleMenu::cycle(int direction) {
 int BattleMenu::focus() const {
     if(step!=Playback) return target;
     auto& hit=turn.hits.at(action);
-    if(hit.healing()) return target;
+    if(hit.healing() || hit.selfAction()) return target;
     return (hit.actor>=6?hit.actor:hit.target)-6;
 }
 Combatant BattleMenu::allyShown(int who) const {
@@ -166,10 +167,25 @@ int BattleMenu::shownHp(int i) const {
     }
     return hp;
 }
+void BattleMenu::resetWheel() {
+    wheel={}; elapsed=0; selected=0;
+    if(setup.terrain) {
+        wheel.cmdOk[4]=wheel.cmdOk[5]=0;
+        wheel.cmdOk[6]=canSwitch && !rounds && queued.actor==255?0:-1;
+        if(gamecfg::values[4] && actor>=0 && actor<3) {
+            int saved=lastCommand[actor];
+            wheel.unk2=u8(saved/4); wheel.unk5=wheel.unk2*7; wheel.unk3=u8(saved%4); wheel.unk4=u8(saved);
+        }
+    }
+}
 void BattleMenu::submit() {
+    if(setup.terrain) {
+        lastCommand[actor]=command.kind-1;
+        if(command.kind==1) lastWeapon[actor]=selected;
+    }
     if(int next=setup.nextActor(actor+1);next>=0) {
         (queued.actor==255?queued:second)=command;
-        command={}; actor=next; selected=0; step=Commands; wheel={}; elapsed=0;
+        command={}; actor=next; step=Commands; resetWheel();
         return;
     }
     auto calc=std::make_unique<FirstTurn>(setup);
@@ -182,7 +198,7 @@ bool BattleMenu::input(uint16_t pad) {
     if(step==Items || step==Recipient) {
         if(pad==0x20) {
             if(step==Recipient) step=Items;
-            else { step=Commands; wheel={}; selected=0; elapsed=0; }
+            else { step=Commands; resetWheel(); }
             sound::play(0xfe);
         } else if(pad&0xf000) {
             if(step==Items) selected^=1;
@@ -235,7 +251,7 @@ bool BattleMenu::input(uint16_t pad) {
         setup.enemyIntent=choice.waza==550?1:0;
         }
         ++rounds;
-        wheel={}; command={}; selected=0; elapsed=0;
+        command={}; resetWheel();
         step=Commands;
         return false;
     }
@@ -244,17 +260,34 @@ bool BattleMenu::input(uint16_t pad) {
             if(queued.actor!=255) {
                 actor=second.actor!=255?second.actor:queued.actor; command={};
                 if(second.actor!=255) second={}; else queued={};
-                wheel={}; selected=0; elapsed=0;
+                resetWheel();
                 return false;
             }
             return !rounds;
         }
         if(setup.terrain && (available(0)>0 || available(1)>0)) wheel.cmdOk[3]=0;
-        commandPad(&wheel,pad);
+        if(setup.terrain) {
+            wheel.cmdOk[4]=wheel.cmdOk[5]=0;
+            wheel.cmdOk[6]=canSwitch && !rounds && queued.actor==255?0:-1;
+            if(int action=gamecfg::shortcut(pad)) {
+                if(wheel.cmdOk[3+action]) { sound::play(0xff); return false; }
+                wheel.unk4=u8(3+action);
+                wheel.result=1;
+                sound::play(0xfd);
+            } else commandPad(&wheel,pad);
+        } else commandPad(&wheel,pad);
+        if(wheel.result!=1) wheel.unk4=u8(wheel.unk2*4+wheel.unk3);
+        if(wheel.result==1 && (wheel.unk4==4 || wheel.unk4==5)) {
+            command={}; command.actor=u8(actor); command.kind=u8(wheel.unk4+1);
+            command.targets[0]=u8(actor); command.targets[1]=255;
+            submit();
+            return false;
+        }
         if(wheel.result==1 && wheel.unk4==3) {
             selected=0; step=Items; wheel.suspend=1;
         }
         if (wheel.result == 1 && wheel.unk4 == 0) {
+            if(setup.terrain && gamecfg::values[4]) selected=std::min(lastWeapon[actor],setup.count[actor]-1);
             step = Attack;
             wheel.suspend = 1;
         }

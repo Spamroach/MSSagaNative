@@ -60,6 +60,7 @@ struct FieldHud {
 
     void draw(const Room& room,const Player& player,float dt) {
         encounter(dt,room.area==4?player.risk:0);
+        if(!gamecfg::values[5]) return;
         auto& map=room.minimap;
         SDL_FRect box{fieldWidth-(512-327)*hudX,295*hudY,161*hudX,129*hudY};
         check(SDL_SetRenderDrawColor(r,2,47,57,135));

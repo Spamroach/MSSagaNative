@@ -206,8 +206,8 @@
             float t=menu.actionTime-hit.damageTime();
             bool miss=hit.code==12;
             auto digits=std::to_string(std::abs(hit.delta));
-            banner(t<0?hit.name:hit.healing()?"HP restored  "+digits:miss?"Miss":label(0x5cdef0)+digits+label(0x5cdf08));
-            if(t>=0 && t<1) {
+            banner(hit.selfAction() || t<0?hit.name:hit.healing()?"HP restored  "+digits:miss?"Miss":label(0x5cdef0)+digits+label(0x5cdf08));
+            if(!hit.selfAction() && t>=0 && t<1) {
                 auto p=projectHud(hit.target>=6?foe:gm,11);
                 float x=p.x-(miss?28.5f:7.f*digits.size()+2);
                 for(char digit:digits) {
