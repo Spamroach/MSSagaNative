@@ -1,5 +1,3 @@
-#line 2 "field_scene.cpp"
-#include <fstream>
 #include "field_scene.h"
 #include "battle.h"
 #include "cinema.h"
@@ -317,6 +315,22 @@ void load_suit(Room& room, const std::filesystem::path& archive, const std::file
     }
 }
 
+// D_00286080 indexes the body, legs, right/left arms and right/left armor.
+void loadBuild(Room& room,const std::filesystem::path& archive,const std::filesystem::path& mods,
+               const uint16_t* parts,bool ally=false) {
+    if(!parts) { load_suit(room,archive,mods,ally); return; }
+    constexpr unsigned files[]={
+#include "battle_parts.inl"
+    };
+    std::vector<unsigned> models;
+    for(int slot:{0,5,3,4,1,2}) if(parts[slot]!=0xffff) {
+        valid(parts[slot]<268 && parts[slot]<std::size(files));
+        models.push_back(files[parts[slot]]);
+    }
+    valid(!models.empty());
+    load_suit(room,archive,mods,ally,models);
+}
+
 #include "encounter_model.inl"
 
 // GM_SetDGMap / func_00545EC0. G System 01 has three room transforms,
@@ -620,38 +634,28 @@ Room load_first_arena(const std::filesystem::path& archive, const std::filesyste
         auto brighten = [](uint8_t c) { return uint8_t(std::min(255,2*int(c))); };
         v->r = brighten(v->r); v->g = brighten(v->g); v->b = brighten(v->b);
     }
-    load_suit(room,archive,mods);
+    loadBuild(room,archive,mods,encounter?encounter->leadParts.data():nullptr);
     if(encounter && encounter->paired()) {
         room.stage.partnerRig=room.rig.size();
-        load_suit(room,archive,mods,true);
-    }
-    std::array<std::array<uint16_t,2>,412> files{};
-    if(encounter) {
-        // Read D_00286080 from the player's US disc executable.
-        std::ifstream executable(archive.parent_path() / "SLUS_212.70",std::ios::binary);
-        executable.seekg(0x286080-0xff000);
-        if(!executable.read(reinterpret_cast<char*>(files.data()),sizeof files))
-            throw std::runtime_error("Missing US model directory in SLUS_212.70");
+        loadBuild(room,archive,mods,encounter->partnerParts.data(),true);
     }
     if(encounter && encounter->recruited()) {
         room.stage.thirdRig=room.rig.size();
-        std::vector<unsigned> models;
-        for(auto part:encounter->thirdParts) {
-            valid(part<std::size(files));
-            models.push_back(files[part][0]);
-        }
-        load_suit(room,archive,mods,true,models);
+        loadBuild(room,archive,mods,encounter->thirdParts.data(),true);
     }
     room.stage.secondRig = room.rig.size();
     if(!encounter) load_suit(room,archive,mods,true);
     else {
+        constexpr unsigned files[]={
+#include "battle_parts.inl"
+        };
         for(int i=0;i<5;++i) {
             if(encounter->opponents[i].id==0xffff) continue;
             auto& parts=encounter->units[i].parts;
             std::vector<unsigned> models;
             for(auto part:parts) if(part!=0xffff) {
                 valid(part<std::size(files));
-                models.push_back(files[part][0]);
+                models.push_back(files[part]);
             }
             valid(!models.empty());
             room.stage.roots[i]=room.rig.size();
@@ -753,7 +757,7 @@ void read_camera(Room& room, const Bytes& data) {
     valid((((room.camera.type==2 || room.camera.type==1) && room.camera.mode==1) || (room.area==4 && !room.camera.type && !room.camera.mode)) && room.fov>1 && room.fov<179);
 }
 
-Room load_overworld(const std::filesystem::path& archive,const std::filesystem::path& mods,int cell,unsigned marker) {
+Room load_overworld(const std::filesystem::path& archive,const std::filesystem::path& mods,int cell,unsigned marker,const SuitBuild* lead) {
     Room room;
     room.area=4;
     auto desc=load_asset(archive,mods,17355);
@@ -798,7 +802,7 @@ Room load_overworld(const std::filesystem::path& archive,const std::filesystem::
     room.encounters.assign(enc.begin(),enc.end());
     auto dict=member(common.bytes,9);
     auto ids=load_textures(room,child(slice(dict,132,word(dict,124)),22));
-    load_suit(room,archive,mods);
+    loadBuild(room,archive,mods,lead?lead->parts.data():nullptr);
     auto moves=load_asset(archive,mods,18412);
     for(int k=0;k<3;++k) room.clips[k]=animation(member(moves.bytes,2+k));
     for(int z=std::max(0,cell/14-1);z<=std::min(7,cell/14+1);++z)
@@ -848,7 +852,7 @@ Room farewell_room(const std::filesystem::path& archive,const std::filesystem::p
     return room;
 }
 
-Room load_room(const std::filesystem::path& archive, const std::filesystem::path& mods, Arrival arrival,bool cleared,unsigned verdeWins,unsigned defeated,unsigned stage,bool siegeCutaway) {
+Room load_room(const std::filesystem::path& archive, const std::filesystem::path& mods, Arrival arrival,bool cleared,unsigned verdeWins,unsigned defeated,unsigned stage,bool siegeCutaway,const SuitBuild* lead) {
     valid((arrival.area >= 1 && arrival.area <= 7 && arrival.area!=4) || isTown(arrival.area) || storyDungeon(arrival.area));
     Room room;
     room.area = arrival.area;
@@ -911,7 +915,7 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
         return slice(data, a, b - a);
     };
     bool town=isTown(room.area);
-    if(!town) load_suit(room, archive, mods);
+    if(!town) loadBuild(room,archive,mods,lead?lead->parts.data():nullptr);
     for (int i = 0; i < 3; ++i)
         room.clips[i]=town?animation(member(i==0?6:3+i),true):animation(member(2+i));
     if(!town) load_minimap(room,member(8));
@@ -1043,7 +1047,11 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
                 if(mapId==113 && obj.id==186) { obj.shop=9; obj.message=4431; }
                 if(mapId==104 && obj.id==212) { obj.shop=10; obj.message=4455; }
                 if(mapId==24 && obj.id==76) { obj.shop=0; obj.message=4335; }
-                if((!obj.message || obj.message==65535) && !inn) continue;
+                // SLUS glb_garage + 10/+12, actor and map. Marie shares the inn.
+                constexpr unsigned garageNpc[][2]={{100,32},{150,65},{187,115},{209,131},{220,151},{223,170}};
+                for(int g=0;g<6;++g)
+                    if(obj.id==garageNpc[g][0] && number==garageNpc[g][1]) obj.garage=g;
+                if((!obj.message || obj.message==65535) && !inn && obj.garage<0) continue;
                 obj.pos={real(n,24),real(n,28),real(n,32)};
                 obj.center={obj.pos.x+real(n,48),obj.pos.y+real(n,52),obj.pos.z+real(n,56)};
                 obj.yaw=real(n,40);
@@ -1080,7 +1088,7 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
         constexpr unsigned parts[]{1920,1959,2037,1998,2115,2076};
         auto bay=std::find_if(room.markers.begin(),room.markers.end(),[](auto& m){return m.id==4753;});
         valid((parked || bay!=room.markers.end()) && room.rig.empty() && room.suit.empty());
-        if(parked) load_suit(room,archive,mods);
+        if(parked) loadBuild(room,archive,mods,lead?lead->parts.data():nullptr);
         else load_suit(room,archive,mods,false,parts);
         auto motion=load_asset(archive,mods,15959);
         auto start=word(motion.bytes,12);

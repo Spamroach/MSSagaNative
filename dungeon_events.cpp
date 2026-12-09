@@ -3,6 +3,8 @@
 #include <span>
 #include <bit>
 #include <cmath>
+#include <fstream>
+#include <algorithm>
 
 namespace field {
 namespace {
@@ -25,6 +27,8 @@ View section(View v, unsigned index) {
 }
 }
 
+#include "progression.inl"
+
 DungeonEvents::DungeonEvents(const std::filesystem::path& archive, const std::filesystem::path& mods,
                              const std::string& pilot, bool resume)
     : program(load_asset(archive, mods, 17152).bytes), messages(load_asset(archive, mods, 25543).bytes) {
@@ -38,6 +42,16 @@ DungeonEvents::DungeonEvents(const std::filesystem::path& archive, const std::fi
     common = load_asset(archive,mods,25470).bytes;
     sento = load_asset(archive,mods,4).bytes;
     global = load_asset(archive, mods, 14).bytes;
+    auto pilots=section(global,0);
+    require(pilots.size()>=11*120);
+    basePilots.assign(pilots.begin(),pilots.begin()+11*120);
+    // US ELF PT_LOAD maps file 0x1000 to virtual address 0x100000.
+    std::ifstream elf(archive.parent_path()/"SLUS_212.70",std::ios::binary);
+    elf.seekg(0x3b6ff8-0x100000+0x1000);
+    growthTables.resize(0x3b7f10-0x3b6ff8+66);
+    if(!elf.read(reinterpret_cast<char*>(growthTables.data()),growthTables.size()))
+        throw std::runtime_error("Cannot read pilot progression tables from SLUS_212.70");
+    require(u32(growthTables,0x438+50*4)==5000000);
     battleScript = load_asset(archive, mods, 0x4382).bytes;
     battleMessages = load_asset(archive, mods, 0x637d).bytes;
     if (resume) vars[6] = 1;
@@ -93,7 +107,7 @@ void DungeonEvents::victory(const std::string& pilot,FieldInventory& inventory) 
     require(menu.won() && vars[6]==3 && story.stage==1);
     story.hp=uint16_t(menu.turn.player.hp);
     story.addCredits(menu.setup.credits);
-    story.experience+=menu.setup.experience;
+    awardExperience(menu.setup.experience,menu.turn.rng);
     for(int i:{2,3}) {
         auto& count=inventory.items.at(menu.setup.gear[i].item);
         if(count<99) ++count;

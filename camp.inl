@@ -1,7 +1,7 @@
 // US sub_dll. SNR data addresses are relative to the loaded data section.
 // The active roster in the opening dungeon is one pilot and one mobile suit.
 struct Camp {
-    enum Mode { Closed, Commands, Items, Sort, Target, Status, Receipt, Equip, Switch, Config } mode=Closed;
+    enum Mode { Closed, Commands, Items, Sort, Target, Status, Receipt, Equip, Switch, Config, TechList, TechPick, GarageMenu, EquipmentBoard, ReplaceEquipment } mode=Closed;
     SDL_Renderer* r;
     SDL_Texture* font;
     const Bytes& global;
@@ -37,18 +37,25 @@ struct Camp {
         do n=(n+partySize()+step)%partySize(); while(n==1 && story->fritzAway());
         return n;
     }
+    unsigned pilotId(int n) const { return n==2?story->thirdId():n?2:0; }
+    int tuning(unsigned item,int n) const {
+        if(item==889) return story->attackLevel[pilotId(n)];
+        if(item==890) return story->mobilityLevel[pilotId(n)];
+        return levelFor(n);
+    }
     bool canUse(unsigned id,int n) const {
         if(n==1 && story->fritzAway()) return false;
-        if(id==888) return levelFor(n)<8;
+        if(id>=888 && id<=890) return story && tuning(id,n)<8;
         if(id==858) return health(n)==0;
         return id==852 && health(n)>0 && health(n)<maxFor(n);
     }
-    std::string ownerName(int n) const { return n?pilotName(n-1):"Bag"; }
-    bool enabled(int i) const { return i==5 || i==0 || i==3 || (joined() && (i==2 || i==4)); }
+    std::string ownerName(int n) const { return n?pilotLabel(Story::ownerPilot(n)):"Bag"; }
+    bool enabled(int i) const { return (i==1 && joined()) || i==5 || i==0 || i==3 || (joined() && (i==2 || i==4)); }
     Bytes sub;
     std::vector<HudTexture> art;
     std::vector<unsigned> order;
     Story* story=nullptr;
+    const DungeonEvents* events=nullptr;
     bool repair=false;
     int beforeRepair=0;
     static constexpr int credits=200; // Initial GLB_DATA balance, US opening field
@@ -102,7 +109,7 @@ struct Camp {
     }
     void load(const std::filesystem::path& archive,const std::filesystem::path& mods) {
         if(!art.empty()) return;
-        sub=load_asset(archive,mods,5).bytes;
+        if(sub.empty()) sub=load_asset(archive,mods,5).bytes;
         auto pack=load_asset(archive,mods,449);
         for(unsigned i=0;i<33;++i) art.push_back(hud_texture(r,read_merged_picture(pack.bytes,i)));
         art.push_back(hud_texture(r,read_picture(load_asset(archive,mods,490).bytes,true)));
@@ -176,12 +183,24 @@ struct Camp {
             } else sound::play(0xfd);
         }
     }
+    #include "camp_recovery.inl"
+    #include "equipment_board.inl"
+    #include "garage.inl"
+    #include "equipment_query.inl"
     void input(SDL_Keycode key) {
         bool back=key==SDLK_ESCAPE || key==SDLK_Z;
         bool ok=key==SDLK_RETURN || key==SDLK_SPACE || key==SDLK_X;
         int dy=int(key==SDLK_DOWN || key==SDLK_S)-int(key==SDLK_UP || key==SDLK_W);
         int dx=int(key==SDLK_RIGHT || key==SDLK_D)-int(key==SDLK_LEFT || key==SDLK_A);
         feedback.clear();
+        if(mode==ReplaceEquipment) { replaceInput(dy?dy:dx,ok,back || key==SDLK_M); return; }
+        if(mode==EquipmentBoard) { boardInput(key,dx,dy,ok,back); return; }
+        if(mode==Equip && key==SDLK_TAB) {
+            if(setupBoard(0)) mode=EquipmentBoard;
+            else feedback="Invalid equipment layout.";
+            return;
+        }
+        if(mode==GarageMenu) { garageInput(dy?dy:dx,ok,back || key==SDLK_M); return; }
         if(mode==Config) {
             configInput(dx,dy,ok,back || key==SDLK_C || key==SDLK_M,key==SDLK_M);
             return;
@@ -189,7 +208,7 @@ struct Camp {
         if(key==SDLK_M) { sound::play(mode==Closed?0x132:0xfe); refresh(); mode=mode==Closed?Commands:Closed; return; }
         if(back) {
             sound::play(0xfe);
-            mode=mode==Commands?Closed:mode==Status || mode==Items || mode==Equip || mode==Switch?Commands:Items;
+            mode=mode==TechPick?TechList:mode==TechList?Commands:mode==Commands?Closed:mode==Status || mode==Items || mode==Equip || mode==Switch?Commands:Items;
             return;
         }
         auto oldMode=mode;
@@ -198,6 +217,11 @@ struct Camp {
         case Commands:
             cmd=(cmd+dy+6)%6;
             if(ok && cmd==0 && !order.empty()) mode=Items;
+            if(ok && cmd==1 && joined()) {
+                caster=technique=0;
+                for(int n=0;n<partySize();++n) if(!recoveries(n).empty()) { caster=n; break; }
+                mode=TechList;
+            }
             if(ok && cmd==5) { mode=Config; configRow=0; candidate=gamecfg::values[0]; }
             if(ok && cmd==3) { who=0; statusPage=0; mode=Status; }
             if(ok && joined() && cmd==2) {
@@ -205,13 +229,51 @@ struct Camp {
             }
             if(ok && joined() && cmd==4) { who=story->fritzAway()?2:story->reserve; mode=Switch; }
             break;
+        case TechList:
+        case TechPick: {
+            if(dx && mode==TechList) { caster=nextPilot(caster,dx); technique=0; }
+            auto list=recoveries(caster);
+            if(list.empty()) break;
+            int count=int(list.size());
+            if(mode==TechList) technique=(technique+count+dy)%count;
+            else if(dx || dy) recipient=nextPilot(recipient,dy?dy:dx);
+            auto id=list.at(technique);
+            if(ok) {
+                if(!canCast(id)) feedback="Not enough TP or no eligible target.";
+                else if(mode==TechPick || groupHeal(id)) applyRecovery(id);
+                else {
+                    recipient=0;
+                    while(!canHeal(id,recipient)) ++recipient;
+                    mode=TechPick;
+                }
+            }
+            break;
+        }
         case Equip:
             if(dy) { slotIndex^=1; destination=story->owner[slotIndex]; }
-            if(dx) destination=(destination+3+dx)%3;
+            if(dx) {
+                std::vector<int> owners{0,1,2};
+                for(int id:{1,3,4,6,7,8}) if(companionAvailable(id))
+                    owners.push_back(Story::ownerCode(id));
+                int i=int(std::find(owners.begin(),owners.end(),destination)-owners.begin());
+                destination=owners[(i+int(owners.size())+dx)%int(owners.size())];
+            }
             if(ok) {
                 if(story->fritzAway() && (destination==2 || story->owner[slotIndex]==2)) feedback="Fritz is away.";
-                else if(!bag.items[Story::weapon[slotIndex]]) feedback="Not in inventory.";
-                else story->owner[slotIndex]=uint16_t(destination);
+                else if(!story->owner[slotIndex] && bag.items[Story::weapon[slotIndex]]<=story->reservedGear(Story::weapon[slotIndex]))
+                    feedback="Not in inventory.";
+                else if(auto warning=equipmentWarning(destination,slotIndex); !warning.empty()) {
+                    feedback=warning;
+                } else if(mode==Equip) {
+                    if(destination>2) {
+                        int id=Story::ownerPilot(destination);
+                        if(!suit(id).present()) {
+                            auto b=pilotBuild(id);
+                            commitTemplate(id,b,starter(global,id,&b,&story->added[id],&exclusions));
+                        }
+                    }
+                    setOwner(slotIndex,destination);
+                }
             }
             break;
         case Switch:
@@ -224,7 +286,7 @@ struct Camp {
                     if(!story->hp && (story->reserve || !story->fritzHp) &&
                        !(who==6?story->reznerHp:who==5?(story->halRejoined()?story->halHp:story->liFangJoined()?story->liFangHp:story->reznerHp):who==4?story->gavengerHp:who==3?story->tremmieHp:story->aeonHp)) feedback="Keep a functioning Mobile Suit active.";
                     else { story->thirdSlot=uint16_t(switchSlot(who)); mode=Commands; }
-                } else if(who && !story->hp) feedback="Repair the GM before moving Fritz to reserve.";
+                } else if(who && !story->hp) feedback="Repair the Mobile Suit before moving Fritz to reserve.";
                 else { story->reserve=uint16_t(who); mode=Commands; }
             }
             break;
@@ -254,7 +316,7 @@ struct Camp {
             else if(id==852) feedback="HP is already full.";
             else if(id==858) feedback="No immobilized Mobile Suit.";
             else if(id==877) feedback="No pilot is Hurt.";
-            else if(id==888) feedback="Durability is already at maximum.";
+            else if(id>=888 && id<=890) feedback="Tuning is already at maximum.";
             else feedback=desc(id);
             break;
         }
@@ -269,13 +331,18 @@ struct Camp {
                 if(repair) {
                     auto& value=who==2?story->thirdHp():who?story->fritzHp:story->hp;
                     value=uint16_t(std::min(maxFor(who),beforeRepair+(useItem==858?50:150)));
-                } else if(who==2) {
-                    story->thirdHp()=uint16_t(health(2));
-                    ++story->thirdUpgrade();
-                } else if(who) {
-                    story->fritzHp=uint16_t(health(1));
-                    ++story->fritzUpgrade;
-                } else ++durability;
+                } else if(useItem==889) ++story->attackLevel[pilotId(who)];
+                else if(useItem==890) ++story->mobilityLevel[pilotId(who)];
+                else {
+                    int current=health(who), maximum=maxFor(who);
+                    if(who==2) ++story->thirdUpgrade();
+                    else if(who) ++story->fritzUpgrade;
+                    else ++durability;
+                    if(joined()) {
+                        auto& value=who==2?story->thirdHp():who?story->fritzHp:story->hp;
+                        value=uint16_t(current+(maxFor(who)-maximum)*(current*10000/maximum)/10000);
+                    }
+                }
                 --bag.items[useItem];
                 refresh();
                 mode=Receipt;
@@ -346,9 +413,17 @@ struct Camp {
         auto number=[&](int first,int value) {
             do {sprite(first++,value%10); value/=10;} while(value);
         };
-        for(int i:{0,2,7,12,16,27,28}) sprite(i);
-        number(1,1); number(3,health(0));number(8,hp());number(13,story->currentTp(0,unit.tp));number(17,unit.tp);
-        number(29,std::max(0,int(half(global,table(0)+14))-(story?story->experience:0)));
+        // SUB zeneiPrim has ten preceding primitives. Level occupies two
+        // digits at 0x27, remaining EXP six at 0x1F and the slot stays 1.
+        for(int i:{0,2,7,12,16,20,27,28}) sprite(i);
+        number(1,1);
+        number(3,health(0));
+        number(8,hp());
+        int maxTp=half(global,table(0)+20);
+        number(13,story->currentTp(0,maxTp));
+        number(17,maxTp);
+        number(21,events?int(events->nextExp()):0);
+        number(29,global.at(table(0)+14));
         text(208,59,name(unit.parts[0]),white,8,16);
         if(mode==Commands && cmd==3) icon(7,94,73,32,24);
         text(208,87,pilot,white,9,22);
@@ -363,7 +438,11 @@ struct Camp {
         check(SDL_RenderTexture(r,art[9].get(),&src,&dst));
         check(SDL_SetTextureAlphaMod(font,255));
         std::string help;
-        if(mode==Config) {
+        if(mode==ReplaceEquipment) drawReplacement(help);
+        else if(mode==EquipmentBoard) drawBoard(help);
+        else if(mode==GarageMenu) drawGarage(help);
+        else if(mode==TechList || mode==TechPick) drawRecovery(help);
+        else if(mode==Config) {
             // ConfigWindowOpen, original nine rows and five-column label table.
             panel(8,72,496,349);
             text(22,85,"Config",gold,11,24);
@@ -412,7 +491,7 @@ struct Camp {
             if(story && story->companion==2 && !story->fritzAway()) {
                 panel(118,158,385,65);
                 text(297,168,"HP "+std::to_string(health(1))+"/"+std::to_string(maxFor(1)),white,8,16);
-                text(297,190,"TP "+std::to_string(story->currentTp(2,fritz.tp))+"   "+(story->reserve?"Reserve":"Active"),gold,8,16);
+                text(297,190,"TP "+std::to_string(story->currentTp(2,half(global,table(0)+260)))+"   "+(story->reserve?"Reserve":"Active"),gold,8,16);
                 icon(40,123,158,64,64);
                 text(197,167,stringAt(global,table(1)+124*story->companion,18),sky,8,16);
                 text(197,189,stringAt(global,table(0)+120*story->companion,14),white,9,22);
@@ -423,7 +502,7 @@ struct Camp {
                 text(197,241,stringAt(global,table(1)+124*story->thirdId(),18),sky,8,16);
                 text(197,263,pilotName(2),white,9,22);
                 text(297,242,"HP "+std::to_string(health(2))+"/"+std::to_string(maxFor(2)),white,8,16);
-                text(297,264,"TP "+std::to_string(story->currentTp(story->thirdId(),third().tp))+"   Active",gold,8,16);
+                text(297,264,"TP "+std::to_string(story->currentTp(story->thirdId(),half(global,table(0)+120*story->thirdId()+20)))+"   Active",gold,8,16);
             }
             panel(8,377,152,52);
             icon(10,17,385,64,16);
@@ -433,6 +512,7 @@ struct Camp {
             help=feedback.empty()?"Up/Down: equipment    Left/Right: owner    Confirm: apply":feedback;
             panel(8,57,496,312);
             text(24,72,"Equipment",gold,10,22);
+            text(348,74,"Tab: setup grid",sky,8,18);
             text(24,112,"Salvage",sky,9,18);
             text(235,112,"Current",sky,9,18);
             text(371,112,"Assign to",sky,9,18);
@@ -448,12 +528,17 @@ struct Camp {
             unsigned off=table(4)+32*half(global,item(id)+32);
             text(24,218,"Power "+std::to_string(half(global,off+2))+"    Accuracy "+std::to_string(global.at(off+4))+"%    EN "+std::to_string(global.at(off)),sky,9,18);
             text(24,259,"Built-in equipment",gold,9,20);
-            text(25,291,"GM",sky,9,18); text(156,291,name(unit.mounts[0])+" / "+name(unit.mounts[1]),white,8,18);
-            text(25,321,"Zaku I",sky,9,18); text(156,321,name(fritz.mounts[0]),white,8,18);
+            auto showMounts=[&](const Starter& ms,float y) {
+                std::string list;
+                for(auto id:ms.mounts) if(id!=vacant) list+=(list.empty()?"":" / ")+name(id);
+                text(25,y,name(ms.parts[0]),sky,9,18);
+                text(156,y,list,white,std::min(8.f,338.f/std::max(1.f,float(list.size()))),18);
+            };
+            showMounts(unit,291); showMounts(fritz,321);
         } else if(mode==Switch) {
             help=feedback.empty()?(story->fritzAway()?"Choose the third pilot.":story->tremmieJoined()?"Choose Fritz's position or the third pilot.":"Choose Fritz's position and confirm."):feedback;
             panel(85,128,342,switchRows()==7?296:(story->halRejoined() || story->reznerJoined() || story->vargasJoined())?264:story->gavengerJoined()?242:story->tremmieJoined()?217:147);
-            text(106,145,story->fritzAway()?"Fritz is away":"Fritz   /   Zaku I",gold,10,22);
+            text(106,145,story->fritzAway()?"Fritz is away":"Fritz   /   "+name(fritz.parts[0]),gold,10,22);
             for(int i=0;i<2 && !story->fritzAway();++i) {
                 if(who==i) fill(100,184+32*i,312,26,red);
                 text(110,187+32*i,i?"Reserve":"Active",white,9,20);
@@ -461,11 +546,13 @@ struct Camp {
             }
             if(story->tremmieJoined()) for(int i=0;i<switchRows()-2;++i) {
                 if(who==2+i) fill(100,252+32*i,312,26,red);
-                text(110,255+32*i,i==4?"Rezner / Gyan":i==3?(story->halRejoined()?"Hal / Gelgoog":story->liFangJoined()?"Li Fang / Guncannon":"Rezner / Gyan"):i==2?"Gavenger / Dom":i?"Tremmie / GM Command":"Aeon / Zaku II",white,9,20);
+                constexpr int pilots[]={1,3,4,7,6,8};
+                int id=pilots[switchSlot(i+2)];
+                text(110,255+32*i,pilotLabel(id)+" / "+name(profile(id).parts[0]),white,9,20);
                 if(story->thirdSlot==switchSlot(i+2)) text(328,255+32*i,"Current",gold,8,17);
             }
-            if(story->gundamStored()) text(110,211,"Garage / "+stringAt(global,table(2)+40*4,18),sky,9,20);
-            if(story->sniperStored()) text(110,184,"Garage / "+stringAt(global,table(1)+124*10,18),sky,9,20);
+            if(story->gundamStored()) text(110,211,"Garage / "+name(story->garage.gundamSlot?suit(-story->garage.gundamSlot).parts[0]:4),sky,9,20);
+            if(story->sniperStored()) text(110,184,"Garage / "+name(story->garage.sniperSlot?suit(-story->garage.sniperSlot).parts[0]:2),sky,9,20);
             if(story->vargasJoined()) text(110,story->liFangJoined()?184:351,"Vargas",sky,9,20);
         } else if(mode==Items || mode==Sort) {
             int start=std::max(0,cursor/2-12)*2;
@@ -509,7 +596,7 @@ struct Camp {
             icon(portrait,28,103,128,128);
             icon(portrait+1,28,231,128,128);
             icon(portrait+2,28,359,128,63);
-            if(who) text(199,403,"EXP "+std::to_string(who==2?story->thirdExp():story->fritzExp),sky,8,16);
+            text(199,403,"EXP "+std::to_string(wordAt(global,pilotBase+16)),sky,8,16);
             if(joined()) text(356,69,"Up/Down: pilot",sky,8,16);
             auto stat=[&](float y,std::string_view label,int value) {
                 text(199,y,label,sky,9,20);
@@ -518,18 +605,18 @@ struct Camp {
             };
             if(!statusPage) {
                 stat(116,"Level",global.at(pilotBase+14));
-                stat(145,"TP",story->currentTp(who==2?story->thirdId():who?2:0,selectedUnit.tp));
+                stat(145,"TP",story->currentTp(who==2?story->thirdId():who?2:0,half(global,pilotBase+20)));
                 constexpr const char* labels[]{"Melee","Ranged","Reflexes","Skill","Mind"};
                 for(int i=0;i<5;++i) stat(174.f+29*i,labels[i],half(global,pilotBase+22+2*i));
                 bool extra=selectedUnit.mounts[4]!=0xffff;
                 text(199,extra?317:336,"Mounted equipment",gold,9,20);
                 int row=0;
                 for(auto id:selectedUnit.mounts) if(id!=0xffff) text(199+143*(row%2),(extra?339.f:363.f)+(extra?20:23)*(row/2),name(id),white,8,16),++row;
-                for(int i=0;i<2;++i) if(story && story->owner[i]==who+1)
+                for(int i=0;i<2;++i) if(story && story->owner[i]==Story::ownerCode(pilotId(who)))
                     text(199+143*(row%2),363.f+23*(row/2),name(Story::weapon[i]),white,8,16),++row;
             } else {
                 constexpr const char* labels[]{"HP","Melee","Ranged","Armor","Speed"};
-                for(int i=0;i<5;++i) stat(111.f+23*i,labels[i],i?selectedUnit.stats[i]:maxFor(who));
+                for(int i=0;i<5;++i) stat(111.f+23*i,labels[i],i==0?maxFor(who):i==3?selectedUnit.stats[i]:selectedUnit.tuned(i,tuning(i==4?890:889,who)));
                 stat(226,"Durability level",levelFor(who));
                 text(199,257,"MS Parts",gold,9,20);
                 for(int i=0;i<6;++i) if(selectedUnit.parts[i]!=0xffff) text(199,282.f+20*i,name(selectedUnit.parts[i]));
@@ -537,18 +624,22 @@ struct Camp {
         } else {
             member();
             help=repair?(mode==Target?"Select the Mobile Suit to repair":"HP restored."):
-                (mode==Target?"Select the Mobile Suit to upgrade":"Durability increased.");
+                (mode==Target?"Select the Mobile Suit to upgrade":useItem==889?"Attack increased.":useItem==890?"Mobility increased.":"Durability increased.");
             panel(118,151,385,80);
             text(137,164,name(useItem),gold,9,20);
             if(joined()) text(330,164,pilotName(who),sky,9,20);
             if(!feedback.empty()) help=feedback;
             else if(mode==Target && joined()) help="Up/Down: choose suit    Confirm: use item";
-            int before=levelFor(who)-(mode==Target?0:1);
+            int before=tuning(useItem,who)-(mode==Target?0:1);
             auto& chosen=who==2?third():who?fritz:unit;
             int from=repair?beforeRepair:chosen.maxHp(before);
             int to=repair?std::min(maxFor(who),beforeRepair+(useItem==858?50:150)):chosen.maxHp(before+1);
             if(mode==Target && !canUse(useItem,who)) to=from;
-            text(137,194,"HP     "+std::to_string(from)+"  >  "+std::to_string(to),white,9,21);
+            if(useItem==889 || useItem==890) {
+                from=before;
+                to=before+(mode==Receipt || canUse(useItem,who));
+            }
+            text(137,194,(useItem==889?"Attack Lv ":useItem==890?"Mobility Lv ":"HP     ")+std::to_string(from)+"  >  "+std::to_string(to),white,9,21);
             if(mode==Target) icon(7,94,who?173:73,32,24);
         }
         fill(-inset/hudX,9,fieldWidth/hudX,33,{3,9,20,195});

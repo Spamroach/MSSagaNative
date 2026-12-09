@@ -49,6 +49,55 @@ using LdmsUnitModel = GlbCharaUnit;
 using f32 = float;
 #include "command_recovered.inl"
 #include "turn.inl"
+// Thin views of the GLB fields consumed by the matched common equipment routines.
+#include "equipment_records.inl"
+struct GarageRecords {
+    struct Pair { u16 type=0xffff,part=0xffff; };
+    struct GlbRec1DA8 { Pair unk22[6],unk3A[6]; u16 unk52[10]; } unk1DA8[1];
+    struct GlbRecBFA8 { u8 unkE,unkF; u32 unk10; u8 unk4; } unkBFA8[440];
+    struct { u16 unk20; } unk22FC[983];
+    struct { u16 unkE; u32 unk10; } unkF6A8[412];
+#define GLB_DATA this
+#include "garage_recovered.inl"
+    int commands(const GlbCharaUnit& ms,u16* bukiList,u16* posList) {
+        auto& unit=unk1DA8[0];
+        for(int j=0;j<6;++j) {
+            unit.unk22[j]={ms.sobi[j].ichi,ms.sobi[j].itemNo};
+            unit.unk52[j]=ms.parts[j];
+        }
+        auto* parts=unit.unk22;
+        u16 msNo=0,sobi0=ms.parts[0],sobi3=ms.parts[3],sobi4=ms.parts[4],buki;
+        s32 i,count,side=1;
+#include "party_commands.inl"
+    }
+#undef GLB_DATA
+    void load(View items,View parts,View equip) {
+        for(int i=0;i<983;++i) unk22FC[i].unk20=get<u16>(items,40*i+32);
+        for(int i=0;i<412;++i) unkF6A8[i]={get<u16>(parts,20*i+14),get<u32>(parts,20*i+16)};
+        for(int i=0;i<440;++i) unkBFA8[i]={equip[32*i+14],equip[32*i+15],get<u32>(equip,32*i+16),equip[32*i+4]};
+    }
+    void rebuild(GlbCharaUnit& ms,View items,View parts,View equip,Starter::MountKeys* keys,int pos=-1,unsigned defer=0) {
+        load(items,parts,equip);
+        auto& unit=unk1DA8[0];
+        for(int i=0;i<6;++i) {
+            unit.unk22[i]={ms.sobi[i].ichi,ms.sobi[i].itemNo};
+            // The recovered compactor shifts the matching coordinate pair
+            // (unk3A) with each mount. Carry its board key through that move.
+            if(keys) unit.unk3A[i]={(*keys)[i],ms.sobi[i].itemNo};
+            unit.unk52[i]=ms.parts[i];
+        }
+        std::copy_n(ms.weapons,4,unit.unk52+6);
+        // BMAP applies the new arm after deleting conflicting equipment.
+        // Hold its built-in item until the surviving mounts are in place.
+        for(int side:{3,4}) if(defer&(1u<<side))
+            unkF6A8[unk22FC[ms.parts[side]].unk20].unkE=0xffff;
+        ComonNaibu_PutOnNaizoParts(0,pos);
+        for(int i=0;i<6;++i) {
+            ms.sobi[i]={unit.unk22[i].type,unit.unk22[i].part};
+            if(keys) (*keys)[i]=unit.unk3A[i].part==unit.unk22[i].part?unit.unk3A[i].type:0xffff;
+        }
+    }
+};
 struct Records {
     std::array<Item,983> items;
     std::array<Part,412> parts;
@@ -155,7 +204,7 @@ Combatant BattleMenu::allyShown(int who) const {
         auto& h=turn.hits[j];
         if(h.actor==who) {
             shown.charge=h.charge;
-            if(h.item==18 || h.item==19) shown.tp=(who==2?turn.third:who?turn.partner:turn.player).tp;
+            if(h.item>=18 && h.item<=20) shown.tp=(who==2?turn.third:who?turn.partner:turn.player).tp;
         }
         if(h.target==who && (j<action || actionTime>=h.damageTime())) shown.hp=h.hp;
     }
@@ -197,6 +246,31 @@ void BattleMenu::submit() {
     for(int i=0;i<2;++i) setup.stock[i]-=turn.used[i];
     action=0; actionTime=0;
     step=Playback;
+}
+void BattleMenu::advanceRound() {
+    setup.partner=turn.partner;
+    setup.third=turn.third;
+    actor=turn.player.hp?0:turn.partner.hp?1:2;
+    queued={}; second={};
+    setup.player=turn.player;
+    if(setup.terrain) {
+        setup.opponents=turn.enemies;
+        if(!setup.opponents[target].hp) cycle(1);
+        seed=turn.rng;
+    } else {
+        setup.opponents[2]=turn.enemy;
+        // Calibrated presentation draws to the next enemy intent. The two
+        // captured exchanges have 26 and 24 draws to the next menu, with
+        // the decision starting eight draws before the sampled menu state.
+        seed=turn.rng;
+        for(int n=turn.hits.size()==4?16:18;n;--n) seed=seed*0x10dcdu+1;
+        auto preview=std::make_unique<FirstTurn>(setup);
+        auto choice=preview->choose(seed,turn.enemy.charge);
+        setup.enemyIntent=choice.waza==550?1:0;
+    }
+    ++rounds;
+    command={}; resetWheel();
+    step=Commands;
 }
 bool BattleMenu::input(uint16_t pad) {
     if(step==Techniques || step==TechTarget) {
@@ -259,29 +333,7 @@ bool BattleMenu::input(uint16_t pad) {
     if (step == Pending) {
         if(pad!=0x40 && pad!=0x20) return false;
         if(won() || defeated()) return true;
-        setup.partner=turn.partner;
-        setup.third=turn.third;
-        actor=turn.player.hp?0:turn.partner.hp?1:2;
-        queued={}; second={};
-        setup.player=turn.player;
-        if(setup.terrain) {
-            setup.opponents=turn.enemies;
-            if(!setup.opponents[target].hp) cycle(1);
-            seed=turn.rng;
-        } else {
-        setup.opponents[2]=turn.enemy;
-        // Calibrated presentation draws to the next enemy intent. The two
-        // captured exchanges have 26 and 24 draws to the next menu, with
-        // the decision starting eight draws before the sampled menu state.
-        seed=turn.rng;
-        for(int n=turn.hits.size()==4?16:18;n;--n) seed=seed*0x10dcdu+1;
-        auto preview=std::make_unique<FirstTurn>(setup);
-        auto choice=preview->choose(seed,turn.enemy.charge);
-        setup.enemyIntent=choice.waza==550?1:0;
-        }
-        ++rounds;
-        command={}; resetWheel();
-        step=Commands;
+        advanceRound();
         return false;
     }
     if (step == Commands) {
@@ -362,7 +414,7 @@ bool BattleMenu::input(uint16_t pad) {
     return false;
 }
 
-static GlbCharaUnit loadStarter(const Bytes& global,Records& db,unsigned pilot=0) {
+static GlbCharaUnit loadStarter(const Bytes& global,Records& db,unsigned pilot=0,const SuitBuild* build=nullptr,const Story::Loadout* added=nullptr,const EquipmentRules* rules=nullptr,Starter::MountKeys* keys=nullptr,const Story* quick=nullptr) {
     require(get<uint32_t>(global,0)==0x47524d && get<uint32_t>(global,4)==global.size()
             && get<uint32_t>(global,8)==12);
     auto items = table(global,2,983*40);
@@ -371,36 +423,169 @@ static GlbCharaUnit loadStarter(const Bytes& global,Records& db,unsigned pilot=0
     for (size_t i=0; i<db.items.size(); ++i) db.items[i] = get<Item>(items,i*40+32);
     for (size_t i=0; i<db.parts.size(); ++i) db.parts[i] = get<Part>(parts,i*20+2);
     for (size_t i=0; i<db.equipment.size(); ++i) db.equipment[i] = get<GlbEquipInfo>(equip,i*32+8);
-    auto gm = get<GlbCharaUnit>(table(global,1,124*(pilot+1)),124*pilot);
+    unsigned source=build && build->present()?build->templateId():pilot;
+    bool stored=source==SuitBuild::fromStock;
+    if(stored) source=0;
+    auto gm = get<GlbCharaUnit>(table(global,1,124*(source+1)),124*source);
+    unsigned defer=0;
+    if(build && build->present() && !stored)
+        for(int side:{3,4}) if(build->parts[side]!=gm.parts[side]) defer|=1u<<side;
+    if(build && build->present() && build->leftFirst) defer|=(1u<<3)|(1u<<4);
+    if(stored) for(auto& mount:gm.sobi) mount={0xffff,0xffff};
+    if(build && build->present()) {
+        require(build->complete());
+        // For migrated builds the three tracks include the original unit's levels.
+        gm.unk12=gm.unk13=gm.unk14=0;
+        std::copy_n(build->parts.begin(),6,gm.parts);
+        std::copy_n(build->parts.begin()+6,4,gm.weapons);
+    }
     // Title setup runs func_0051B9D0 before func_0051BD78.
     for (int i=0; i<6; ++i) {
         if (gm.sobi[i].itemNo != 0xffff)
             require(db.equipment.at(db.GLB_ITEM(gm.sobi[i].itemNo)->infoNo).unkE <= 5);
         db.GLB_SetCharaUnitSobiIchi(&gm,i);
+        if(keys) (*keys)[i]=i<4 && gm.sobi[i].itemNo!=0xffff?u16(i):0xffff;
     }
-    db.GLB_SetCharaUnitExSobi(&gm);
+    if(build && build->present()) {
+        // Remove in descending TITLE slot order so later indices cannot
+        // move underneath us. SUB replaces a deleted melee item in place.
+        GarageRecords garage{};
+        for(int i=3;i>=0;--i) if(build->detached()&(1u<<i))
+            garage.rebuild(gm,items,parts,equip,keys,i,defer);
+        garage.rebuild(gm,items,parts,equip,keys,-1,defer);
+    } else db.GLB_SetCharaUnitExSobi(&gm);
+    bool assigned=quick && (quick->owner[0]==Story::ownerCode(pilot) || quick->owner[1]==Story::ownerCode(pilot));
+    if(assigned || (added && *added!=Story::Loadout{})) {
+        // Replay accepted placements in insertion order. SUB chooses the
+        // empty or integrated slot, then refreshes built-ins after each add.
+        if(!rules) throw std::runtime_error("Missing SUB equipment restrictions");
+        EquipmentQuery query{};
+        query.glb_sobiJoken=*rules;
+        for(unsigned i=0;i<983;++i)
+            query.unk22FC[i]={items[40*i+31],get<u16>(items,40*i+32)};
+        for(unsigned i=0;i<440;++i)
+            query.unkBFA8[i]={equip[32*i+14],equip[32*i+15],get<u32>(equip,32*i+16)};
+        for(unsigned i=0;i<412;++i) query.unkF6A8[i]={parts[20*i]};
+        auto& unit=query.unk1DA8[0];
+        std::copy_n(gm.parts,6,unit.unk52);
+        std::copy_n(gm.weapons,4,unit.unk52+6);
+        GarageRecords garage{};
+        auto install=[&](u16 item,int position,u16 key) {
+            for(int i=0;i<6;++i) unit.unk22[i]={gm.sobi[i].ichi,gm.sobi[i].itemNo};
+            int hand=position==3?0:position==4?1:-1;
+            // SUB queries every item before placement. The setter alone accepts
+            // excluded arms and can duplicate an occupied template mount.
+            if(query.query(item).code!=-1 || !query.project(item,hand) ||
+               (position>=0 && query.proposed.type!=position))
+                throw std::runtime_error("Cannot restore equipment "+std::to_string(item)+
+                    " on body "+std::to_string(gm.parts[0])+" at position "+std::to_string(position));
+            gm.sobi[query.proposed.slot]={query.proposed.type,item};
+            if(keys) (*keys)[query.proposed.slot]=key;
+            garage.rebuild(gm,items,parts,equip,keys,-1,defer);
+        };
+        if(added) for(int i=0;i<6;++i) {
+            auto& mount=(*added)[i];
+            if(!mount.item) continue;
+            if(!mount.valid()) throw std::runtime_error("Invalid saved equipment record");
+            install(mount.item,mount.position,u16(6+i));
+        }
+        // SUB replaces the built-in fist for 550 and moves the body mount
+        // behind 478. Do this before stat calculation and SENTO enumeration.
+        if(assigned) for(int i=0;i<2;++i) if(quick->owner[i]==Story::ownerCode(pilot))
+            install(u16(Story::weapon[i]),-1,u16(4+i));
+    }
+    if(defer) {
+        GarageRecords garage{};
+        // Let the surviving left mount occupy its slot before the right
+        // replacement. Each SUB rebuild removes and reappends the body.
+        if(build->leftFirst) garage.rebuild(gm,items,parts,equip,keys,-1,1u<<3);
+        garage.rebuild(gm,items,parts,equip,keys);
+    }
     db.GLB_SetCharaUnitStatus(&gm);
     return gm;
 }
 static Starter describe(const Bytes& global,const GlbCharaUnit& gm,const Records& db,unsigned pilot=0) {
     Starter result;
     std::copy_n(gm.parts,6,result.parts.begin());
-    for(int i=0;i<6;++i) result.mounts[i]=gm.sobi[i].itemNo;
+    for(int i=0;i<6;++i) {
+        result.mounts[i]=gm.sobi[i].itemNo;
+        result.positions[i]=gm.sobi[i].ichi;
+    }
     result.stats={gm.unk16,gm.unk18,gm.unk1A,gm.unk1C,gm.unk1E};
     result.tp=get<u16>(table(global,0,120*(pilot+1)),120*pilot+20);
     result.cost=gm.unk15;
-    result.bodyHp=db.GLB_PARTS(db.GLB_ITEM(gm.parts[0])->infoNo).unk2;
+    auto body=db.GLB_PARTS(db.GLB_ITEM(gm.parts[0])->infoNo);
+    result.bodyHp=body.unk2;
+    result.bodyMelee=body.unk6;
+    result.bodyRanged=body.unk8;
+    result.bodySpeed=body.unkC;
     return result;
 }
-Starter starter(const Bytes& global,unsigned pilot) {
+// Replay quick gear exactly as battle setup will, including reserve pilots.
+// Keep the camp profiles unmodified so the editor can project each copy once.
+void validateAssignedGear(const Bytes& global,const Story& story,const EquipmentRules& rules) {
     Records db{};
-    auto gm=loadStarter(global,db,pilot);
-    return describe(global,gm,db,pilot);
+    for(int slot=0;slot<2;++slot) {
+        auto owner=story.owner[slot];
+        if(!owner || (slot && owner==story.owner[0])) continue;
+        auto id=Story::ownerPilot(owner);
+        loadStarter(global,db,id,&story.garage.pilot.at(id),&story.added.at(id),&rules,nullptr,&story);
+    }
 }
-BattleSetup firstBattle(const Bytes& global,const Bytes& sento,const std::array<unsigned,5>& enemies,unsigned durability,unsigned terrain,const Story* story) {
+
+// Mirror verify_sento_mounts.py's US overlay probes, including non-legal
+// combinations to distinguish command enumeration from equip eligibility.
+void verifyPartyCommands(const Bytes& global) {
+    GarageRecords listing{};
+    listing.load(table(global,2,983*40),table(global,5,412*20),table(global,4,440*32));
     Records db{};
-    auto gm=loadStarter(global,db);
+    unsigned digest=2166136261u,cases=0;
+    auto mix=[&](unsigned value){digest=(digest^value)*16777619u;};
+    auto check=[&](const GlbCharaUnit& unit){
+        u16 ids[8]{},positions[8]{};
+        int n=listing.commands(unit,ids,positions);
+        require(n>=0 && n<=7 && (n==7 || ids[n]==0xffff));
+        mix(n);
+        for(int i=0;i<n;++i){mix(ids[i]);mix(positions[i]);}
+        ++cases;
+        return n;
+    };
+    for(unsigned pilot=0;pilot<11;++pilot) check(loadStarter(global,db,pilot));
+    auto gm=loadStarter(global,db,0);
+    for(int side:{3,4}) for(int arm=side==3?78:127;arm<(side==3?127:174);++arm)
+        for(int item=412;item<446;++item){
+            auto unit=gm;
+            unit.parts[side]=u16(arm);
+            unit.sobi[1]={u16(side),u16(item)};
+            check(unit);
+        }
+    gm.sobi[0]={0,531}; gm.sobi[1]={1,478}; gm.sobi[2]={1,480};
+    gm.sobi[3]={2,457}; gm.sobi[4]={3,447}; gm.sobi[5]={4,448};
+    if(check(gm)!=7 || cases!=3276 || digest!=0x90e05983u)
+        throw std::runtime_error("Unexpected SENTO command digest "+std::to_string(digest));
+}
+Starter starter(const Bytes& global,unsigned pilot,const SuitBuild* build,const Story::Loadout* added,const EquipmentRules* rules,const Story* quick) {
+    Records db{};
+    Starter::MountKeys keys;
+    auto gm=loadStarter(global,db,pilot,build,added,rules,&keys,quick);
+    auto result=describe(global,gm,db,pilot);
+    result.mountKeys=keys;
+    return result;
+}
+BattleSetup firstBattle(const Bytes& global,const Bytes& sento,const std::array<unsigned,5>& enemies,unsigned durability,unsigned terrain,const Story* story,const EquipmentRules* rules) {
+    Records db{};
+    auto buildFor=[&](unsigned id)->const SuitBuild* {
+        return terrain && story ? &story->garage.pilot.at(id) : nullptr;
+    };
+    auto gm=loadStarter(global,db,0,buildFor(0),terrain && story?&story->added[0]:nullptr,rules,nullptr,terrain?story:nullptr);
     auto party=describe(global,gm,db);
+    auto tune=[&](GlbCharaUnit& ms,const Starter& unit,int id) {
+        if(!story) return;
+        ms.unk18=s16(unit.tuned(1,story->attackLevel[id]));
+        ms.unk1A=s16(unit.tuned(2,story->attackLevel[id]));
+        ms.unk1E=s16(unit.tuned(4,story->mobilityLevel[id]));
+    };
+    tune(gm,party,0);
     gm.unk16=s16(party.maxHp(durability));
     auto items=table(global,2,983*40);
     auto equip=table(global,4,440*32);
@@ -433,6 +618,7 @@ BattleSetup firstBattle(const Bytes& global,const Bytes& sento,const std::array<
     if(!result.switchIndex) for(unsigned k:{6,5,7,4,3,2,1})
         if(kinds&(1u<<k)) { result.switchIndex=k; break; }
     result.starterBody=gm.parts[0];
+    result.leadParts=party.parts;
     result.terrain=terrain;
     if(!terrain) {
     require(enemies[2]<270);
@@ -446,6 +632,7 @@ BattleSetup firstBattle(const Bytes& global,const Bytes& sento,const std::array<
     };
     // The preview exposes the first two mounts in retail order.
     for (int i=0; i<2; ++i) {
+        if(terrain && gm.sobi[i].itemNo==0xffff) { result.count[0]=i; break; }
         auto item = gm.sobi[i].itemNo;
         require(item < 983 && gm.sobi[i].ichi != 0xffff);
         result.attacks[i] = {gm.sobi[i].ichi,item,label(items.subspan(item*40,30))};
@@ -460,7 +647,19 @@ BattleSetup firstBattle(const Bytes& global,const Bytes& sento,const std::array<
         return BattleSetup::Attack{item,record[0],record[4],record[5],record[15],get<s16>(record,2),
                         label(items.subspan(item*40,30))};
     };
-    for(int i=0;i<2;i++) result.gear[i]=weapon(result.attacks[i].item);
+    for(int i=0;i<result.count[0];i++) result.gear[i]=weapon(result.attacks[i].item);
+    GarageRecords listing{};
+    if(terrain && story) listing.load(items,table(global,5,412*20),equip);
+    auto mounts=[&](int who,const GlbCharaUnit& ms,int first) {
+        u16 ids[7]{};
+        result.count[who]=listing.commands(ms,ids,result.positions[who].data());
+        require(result.count[who]>0 && result.count[who]<=7);
+        for(int i=0;i<result.count[who];++i) {
+            result.gear[first+i]=weapon(ids[i]);
+            result.equipped[who][i]=first+i;
+        }
+    };
+    if(terrain && story) mounts(0,gm,21);
     if(!terrain) {
     require(enemies[2] < 270);
     result.enemyName = label(units.subspan(db.unk12FB0[enemies[2]].unk2*100,18));
@@ -502,20 +701,23 @@ BattleSetup firstBattle(const Bytes& global,const Bytes& sento,const std::array<
     result.playerMax=result.player.hp; result.enemyMax=result.opponents[2].hp;
     if(terrain && story) {
         if(story->companion==2 && !story->reserve) {
-            auto ms=loadStarter(global,db,2);
+            auto ms=loadStarter(global,db,2,buildFor(2),&story->added[2],rules,nullptr,story);
             auto companion=describe(global,ms,db,2);
+            tune(ms,companion,2);
             auto pilot=table(global,0,360).subspan(240,120);
             result.partnerMax=companion.maxHp(story->fritzUpgrade);
             result.partner={2,u16(companion.tp),std::min(int(story->fritzHp),result.partnerMax),ms.unk15};
             if(!result.partner.hp) result.partner.flags=0x40;
             result.partnerStats={ms.unk18,ms.unk1A,ms.unk1C,ms.unk1E,get<s16>(pilot,22),
                 get<s16>(pilot,24),get<s16>(pilot,26)};
-            require(ms.sobi[0].itemNo==result.gear[0].item);
+            result.partnerParts=companion.parts;
+            mounts(1,ms,28);
         }
         if(story->thirdActive()) {
             auto id=story->thirdId();
-            auto ms=loadStarter(global,db,id);
+            auto ms=loadStarter(global,db,id,buildFor(id),&story->added[id],rules,nullptr,story);
             auto third=describe(global,ms,db,id);
+            tune(ms,third,id);
             auto pilot=table(global,0,9*120).subspan(id*120,120);
             result.thirdParts=third.parts;
             result.thirdMax=third.maxHp(story->thirdUpgrade());
@@ -523,20 +725,7 @@ BattleSetup firstBattle(const Bytes& global,const Bytes& sento,const std::array<
             if(!result.third.hp) result.third.flags=0x40;
             result.thirdStats={ms.unk18,ms.unk1A,ms.unk1C,ms.unk1E,get<s16>(pilot,22),
                 get<s16>(pilot,24),get<s16>(pilot,26)};
-            // SentoNaibu_GetSobiBuki walks the contiguous mounts, including both arms.
-            result.count[2]=0;
-            for(int i=0;i<6 && third.mounts[i]!=0xffff;++i) {
-                result.gear[14+i]=weapon(third.mounts[i]);
-                result.thirdPositions[i]=ms.sobi[i].ichi;
-                ++result.count[2];
-            }
-            require(result.count[2]>0);
-        }
-        for(int i=0;i<2;++i) if(story->owner[i]) {
-            int who=story->owner[i]-1;
-            if(who && !result.paired()) continue;
-            result.gear[12+i]=weapon(u16(Story::weapon[i]));
-            result.equipped[who][result.count[who]++]=12+i;
+            mounts(2,ms,14);
         }
     }
     if(terrain) {
@@ -549,12 +738,18 @@ BattleSetup firstBattle(const Bytes& global,const Bytes& sento,const std::array<
             if(story) ally.tp=u16(story->currentTp(id,ally.tp));
             auto p=table(global,0,11*120).subspan(id*120,120);
             result.intelligence[i]=get<s16>(p,28);
-            result.suitFlags[i]=get<uint32_t>(table(global,1,11*124),id*124+116);
+            auto build=buildFor(id);
+            if(build && build->present()) {
+                // ComonNaibu_GetMsTokushu folds all ten part flags, including options.
+                auto parts=table(global,5,412*20);
+                for(auto item:build->parts) if(item!=0xffff)
+                    result.suitFlags[i]|=get<u32>(parts,20*db.GLB_ITEM(item)->infoNo+16);
+            } else result.suitFlags[i]=get<uint32_t>(table(global,1,11*124),id*124+116);
             for(int j=0;j<28;++j) {
                 auto n=get<u16>(p,32+j*2);
-                if(n!=18 && n!=19) continue;
+                if(n<18 || n>20) continue;
                 auto rec=tech.subspan(n*34,34);
-                require(rec[26]==8 && rec[27]==3 && rec[33]==(n==18?14:12));
+                require(rec[26]==8 && rec[27]==3 && rec[33]==(n==18?14:n==19?12:11));
                 result.repairs[i].push_back({n,rec[24],label(rec.first(24))});
             }
         }

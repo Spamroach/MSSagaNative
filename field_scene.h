@@ -113,6 +113,8 @@ struct FieldObject {
     unsigned item{}, quantity{}, message{};
     std::string name;
     unsigned modelFile{}, idleFile{}, shop=0xffff, key{};
+    int garage=-1;
+    bool fullSuit=false;
     bool chest() const { return id>=2000 && id<2690; }
 };
 struct EncounterModel {
@@ -181,7 +183,7 @@ BattleShot test_camera(const std::filesystem::path& archive,const Bytes& module,
 Arrival opening_transfer(const std::filesystem::path& archive, const std::filesystem::path& mods);
 struct BattleSetup;
 Room load_first_arena(const std::filesystem::path& archive, const std::filesystem::path& mods,const BattleSetup* encounter=nullptr);
-Room load_overworld(const std::filesystem::path&,const std::filesystem::path&,int cell=14,unsigned marker=3523);
+Room load_overworld(const std::filesystem::path&,const std::filesystem::path&,int cell=14,unsigned marker=3523,const SuitBuild* lead=nullptr);
 Room farewell_room(const std::filesystem::path& archive,const std::filesystem::path& mods);
-Room load_room(const std::filesystem::path& archive, const std::filesystem::path& mods, Arrival arrival,bool cleared=false,unsigned verdeWins=0,unsigned defeated=0,unsigned stage=0,bool siegeCutaway=false);
+Room load_room(const std::filesystem::path& archive, const std::filesystem::path& mods, Arrival arrival,bool cleared=false,unsigned verdeWins=0,unsigned defeated=0,unsigned stage=0,bool siegeCutaway=false,const SuitBuild* lead=nullptr);
 } // namespace field

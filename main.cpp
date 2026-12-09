@@ -79,7 +79,7 @@ int wmain(int argc, wchar_t** argv) {
         if (!smoke && SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &desktop))
             units = std::max(1, std::min({units, (desktop.w - 48) / aspectX, (desktop.h - 80) / aspectY}));
         std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
-            SDL_CreateWindow(fonts_only ? "MS Saga | Native font preview" : "MS Saga: A New Dawn", units * aspectX, units * aspectY, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY), SDL_DestroyWindow);
+            SDL_CreateWindow(fonts_only ? "MS Saga | Native font preview" : "MS Saga: A New Dawn", units * aspectX, units * aspectY, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (smoke ? SDL_WINDOW_HIDDEN : 0)), SDL_DestroyWindow);
         check(bool(window));
         if (!smoke && prefs::current.fullscreen) check(SDL_SetWindowFullscreen(window.get(),true));
         if (auto hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(window.get()),

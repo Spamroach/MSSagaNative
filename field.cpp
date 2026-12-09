@@ -1,4 +1,5 @@
 #include "sound.h"
+#include "equipment/grid.h"
 #include "save_menu.h"
 #include "developer.h"
 #include "game_config.h"
@@ -582,6 +583,7 @@ struct FieldCamera {
 
 // SNTZENEIW_Open, WIN_Draw and func_005893F8, first active vanguard slot.
 #include "field_hud.inl"
+#include "equipment_records.inl"
 #include "camp.inl"
 #include "town.inl"
 
@@ -1432,6 +1434,7 @@ struct Viewport {
             float top = page->inBattle ? 17.f : tutorial ? 176.f : 327.f;
             bool itemText=page->messageId>=4719 && page->messageId<=4726;
             float panelHeight = tutorial ? 126.f : (itemText?24.f:50.f) + 25.f * float(page->lines.size());
+            if(page->choices.size()>4) top=std::min(top,475.f-panelHeight);
             bool lift=page->messageId==3400;
             if(lift) { left=inset+100; top=100; w=116; panelHeight=156; }
             SDL_FRect panel{left, top, w, panelHeight};
@@ -1516,6 +1519,16 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     auto cellAt=[](float x,float z) {
         return std::clamp(int(x/600),0,13)+14*std::clamp(int(z/600),0,7);
     };
+    const Story* activeStory=resume?&resume->story:nullptr;
+    auto leadBuild=[&]()->const SuitBuild* {
+        return activeStory && activeStory->garage.pilot[0].present()?&activeStory->garage.pilot[0]:nullptr;
+    };
+    auto load_room=[&](const auto& a,const auto& m,Arrival arrival,bool clear=false,unsigned wins=0,unsigned defeated=0,unsigned stageNo=0,bool cut=false) {
+        return field::load_room(a,m,arrival,clear,wins,defeated,stageNo,cut,leadBuild());
+    };
+    auto load_overworld=[&](const auto& a,const auto& m,int cell=14,unsigned marker=3523) {
+        return field::load_overworld(a,m,cell,marker,leadBuild());
+    };
     Room room = tool.mode ? (entry.area==4 ? load_overworld(archive,mods,-1,3523) :
         load_room(archive,mods,entry,contactCleared(entry.area,stage),0,0,stage)) : entry.area==4?load_overworld(archive,mods,cellAt(resume->x,resume->z)):load_room(archive, mods, entry,resume && contactCleared(entry.area,resume->story.stage),resume?resume->story.verdeWins:0,resume && dn13(entry.area)?resume->story.siegeWins:resume && pirateBase(entry.area) && resume->story.stage>=52?128u:0u,resume?resume->story.stage:0);
     if(resume && dn23(room.area)) room.system02Flags=resume->story.system02;
@@ -1554,6 +1567,956 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                                     resume && resume->fullStock);
     auto& camp=*view.camp;
     camp.story=&script.story;
+    activeStory=camp.story;
+    camp.readRecipes(load_asset(archive,mods,2).bytes);
+    camp.readExclusions(archive);
+    if(resume) {
+        if(!camp.restoreSavedBuilds(archive,mods)) return FieldExit::InvalidSave;
+    } else camp.restoreBuilds();
+    camp.loadEquipmentQuery();
+    camp.events=&script;
+    if(smoke && !resume) {
+        auto before=script.story;
+        auto& data=script.gameData();
+        auto p=hud_value<uint32_t>(data,12);
+        // FNV-1a over all eleven pilot records after running US SENTO 0x519BD8.
+        auto verifyPilots=[&](uint32_t expected) {
+            uint32_t hash=2166136261u;
+            for(unsigned i=0;i<11*120;++i) hash=(hash^data.at(p+i))*16777619u;
+            if(hash!=expected) throw std::runtime_error("SENTO pilot mismatch "+std::to_string(hash));
+        };
+        script.awardExperience(29,1);
+        verifyPilots(0x1447e1dd);
+        if(script.nextExp()!=1 || data[p+14]!=1) throw std::runtime_error("EXP threshold");
+        script.awardExperience(1,1);
+        verifyPilots(0xd3e37b5a);
+        if(data[p+14]!=2 || script.nextExp()!=90 || hud_value<uint16_t>(data,p+88)!=0 ||
+           script.story.growth[0].gains!=std::array<uint16_t,6>{2,4,4,2,3,6})
+            throw std::runtime_error("Level two growth and skill");
+        script.story.companion=2;
+        script.story.reserve=1;
+        script.awardExperience(770,17,1);
+        verifyPilots(0xb0bc8b3b);
+        if(script.story.experience!=30 || script.story.fritzExp!=770 || script.story.aeonExp)
+            throw std::runtime_error("Reserve and KO EXP");
+        script.awardExperience(770,17,4);
+        verifyPilots(0xeee5e233);
+        if(data[p+14]!=5 || hud_value<uint16_t>(data,p+32)!=54 || hud_value<uint16_t>(data,p+34)!=18)
+            throw std::runtime_error("Multi-level technique learning");
+        auto bagBefore=view.inventory;
+        script.story.hp=1;
+        script.story.fritzHp=1;
+        camp.mode=Camp::Commands;
+        camp.cmd=1;
+        camp.input(SDLK_RETURN);
+        camp.input(SDLK_RETURN);
+        if(camp.mode!=Camp::TechPick || script.story.hp!=1) throw std::runtime_error("Repair target");
+        camp.input(SDLK_RETURN);
+        if(script.story.hp<=1 || script.story.spentTp[0]!=2 || script.story.fritzHp!=1)
+            throw std::runtime_error("Field Repair");
+        for(unsigned item:{889u,890u}) {
+            view.inventory.items[item]=1;
+            camp.refresh();
+            camp.cursor=int(std::find(camp.order.begin(),camp.order.end(),item)-camp.order.begin());
+            camp.mode=Camp::Items;
+            camp.input(SDLK_RETURN); camp.input(SDLK_RETURN);
+            if(camp.mode!=Camp::Receipt || view.inventory.items[item]) throw std::runtime_error("Tuning item");
+        }
+        if(script.story.attackLevel[0]!=1 || script.story.mobilityLevel[0]!=1)
+            throw std::runtime_error("Tuning levels");
+        view.inventory=bagBefore;
+        camp.refresh();
+        camp.mode=Camp::Closed;
+        camp.cmd=camp.cursor=camp.who=0;
+        script.awardExperience(6000000,23);
+        verifyPilots(0x459ffacf);
+        auto capped=script.story;
+        auto records=data;
+        script.awardExperience(1,45);
+        script.restoreStory(capped);
+        if(data[p+14]!=50 || hud_value<uint32_t>(data,p+16)!=5000000 || script.nextExp() ||
+           data!=records || script.story!=capped) throw std::runtime_error("EXP cap and restore");
+        // Carry the earned EXP across the old 16-bit boundary with the
+        // Kowloon roster, reload, then switch to the Falldust roster.
+        script.story.stage=132;
+        script.awardExperience(65535,42);
+        verifyPilots(0xde0741c1);
+        script.awardExperience(1,81);
+        verifyPilots(0xd2c70d32);
+        if(script.story.aeonExp || script.story.growth[1].high!=1)
+            throw std::runtime_error("Reserve EXP carry");
+        script.restoreStory(script.story);
+        script.story.stage=151;
+        script.awardExperience(5000000,112);
+        verifyPilots(0x4d784f3f);
+        script.restoreStory(before);
+        if(data[p+14]!=1 || hud_value<uint16_t>(data,p+88)!=0xffff) throw std::runtime_error("Pilot reset");
+        std::cout<<"Pilot growth 1-50, learned slots, KO, reserve and restore passed"<<std::endl;
+    }
+    if(smoke && !resume) {
+        verifyPartyCommands(script.gameData());
+        std::cout<<"SENTO party commands 3276 cases 90e05983"<<std::endl;
+        // Isolated retail-data garage transactions. Never touch live inventory or saves.
+        FieldInventory testBag{};
+        uint8_t testLevel=0;
+        Camp test(r,font,script.gameData(),testBag,testLevel,pilot,false);
+        Story state{4,75,10,0,2};
+        state.fritzHp=45;
+        test.story=&state;
+        test.recipes=camp.recipes; test.steps=camp.steps; test.exclusions=camp.exclusions;
+        test.loadEquipmentQuery();
+        // Compare every item and both replacement slots against the US SUB
+        // vectors generated by verify_equipment.py using TITLE initialization.
+        uint32_t queryHash=2166136261u;
+        auto mixQuery=[&](uint32_t v){ queryHash=(queryHash^v)*16777619u; };
+        for(int id=0;id<11;++id) {
+            auto ms=starter(script.gameData(),id);
+            SuitBuild original{}; original.source=uint8_t(id);
+            for(int j=0;j<10;++j)
+                original.parts[j]=test.half(test.global,test.table(1)+124*id+82+2*j);
+            test.equipment.select(ms,&original);
+            for(int gear=412;gear<=572;++gear) {
+                auto answer=test.equipment.query(gear);
+                mixQuery(answer.code);
+                for(auto value:answer.items) mixQuery(value);
+                for(auto value:answer.slots) mixQuery(value);
+            }
+        }
+        if(queryHash!=0x88a99214u) throw std::runtime_error("SUB equipment query mismatch "+std::to_string(queryHash));
+        std::cout<<"SUB template query digest "<<std::hex<<queryHash<<std::dec<<std::endl;
+        // Same vectors as verify_garage.py, which executes the relocated US BMAP code.
+        uint32_t garageHash=2166136261u;
+        auto mixGarage=[&](uint32_t v){ garageHash=(garageHash^v)*16777619u; };
+        for(int n:{2,-45}) {
+            for(auto b:test.recipes) for(int level=0;level<=8;++level) {
+                b.hp=b.attack=b.mobility=uint8_t(level);
+                test.assign(n,b);
+                for(int track=0;track<3;++track) mixGarage(test.price(n,track));
+            }
+            for(int slotNo=0;slotNo<9;++slotNo) for(int id:{65535,411}) {
+                auto b=test.recipes[0];
+                b.parts={0,174,221,78,127,39,380,381,382,383};
+                test.writePart(b,slotNo,id);
+                for(auto part:b.parts) mixGarage(part);
+            }
+        }
+        for(auto ids:{std::array{0,2},std::array{1,2},std::array{3,8}}) {
+            state=Story{}; state.stage=151; state.companion=2;
+            testBag=FieldInventory{}; test.openGarage();
+            for(int i=0;i<2;++i) {
+                int id=ids[i];
+                if(!test.suit(id).present()) {
+                    auto& b=test.suit(id);
+                    b.source=uint8_t(id);
+                    for(int j=0;j<10;++j) b.parts[j]=test.half(test.global,test.table(1)+124*id+82+2*j);
+                }
+                test.hitPoints(id)=uint16_t(50+i);
+                state.spentTp[id]=uint16_t(10+i);
+            }
+            if(!test.exchange(ids[0],ids[1])) throw std::runtime_error("Garage differential swap");
+            for(auto id:ids) {
+                for(auto item:test.suit(id).parts) mixGarage(item);
+                mixGarage(state.spentTp[id]); mixGarage(test.hitPoints(id));
+            }
+        }
+        for(int i=0;i<45;++i) {
+            state=Story{};
+            auto incoming=test.recipes[i%39];
+            incoming.attack=3; incoming.mobility=2;
+            test.assign(0,test.recipes[(i+1)%39]);
+            test.assign(~i,incoming);
+            state.hp=50; state.spentTp[0]=10;
+            if(!test.exchange(0,~i)) throw std::runtime_error("Garage stock differential swap");
+            for(int n:{0,~i}) {
+                auto b=test.snapshot(n);
+                for(auto part:b.parts) mixGarage(part);
+                mixGarage(b.hp); mixGarage(b.attack); mixGarage(b.mobility);
+            }
+            mixGarage(state.spentTp[0]); mixGarage(state.hp);
+        }
+        if(garageHash!=0x5ea47a7eu) throw std::runtime_error("BMAP garage mismatch "+std::to_string(garageHash));
+        std::cout<<"BMAP garage digest "<<std::hex<<garageHash<<std::dec<<std::endl;
+        state=Story{4,75,10,0,2}; state.fritzHp=45;
+        testBag=FieldInventory{}; testLevel=0;
+        test.restoreBuilds();
+        for(auto id:test.unit.parts) if(id!=Camp::vacant) ++testBag.items.at(id);
+        test.openGarage();
+        auto initial=testBag;
+        test.openGarage();
+        if(initial!=testBag || test.price(0,0)!=40 || test.fits(0,6,0xffff) ||
+           test.fits(0,4,221) || test.fits(2,4,174)) throw std::runtime_error("Garage stock rules");
+        if(!test.changePart(0,4,0xffff) || !test.changePart(2,4,174) ||
+           test.fits(0,4,174) || test.fitted(174)!=1) throw std::runtime_error("Garage armor exchange");
+        auto hp=state.hp;
+        state.spentTp[0]=1;
+        if(!test.improve(0,1) || state.credits!=160 || test.price(0,1)!=60 ||
+           !test.exchange(0,2) || state.fritzHp!=hp || state.attackLevel[2]!=1 ||
+           state.experience!=10 || state.spentTp[0]!=1 || test.unit.parts[0]!=6 || test.fritz.parts[0]!=0)
+            throw std::runtime_error("Garage pilot exchange");
+        Checkpoint cp{"Garage",1,2,3,4,5};
+        cp.fullStock=true; cp.inventory=testBag; cp.story=state; cp.durability=testLevel;
+        auto tempSlot=slot.entry(1,14);
+        std::string status;
+        for(bool camera:{false,true}) {
+            cp.mapCamera=camera;
+            if(!tempSlot.write(cp) || tempSlot.read(status)!=cp) throw std::runtime_error("Garage build save");
+            auto corrupt=cp; corrupt.story.garage.pilot[0].parts[3]=0xffff;
+            if(tempSlot.write(corrupt) || tempSlot.read(status)!=cp) throw std::runtime_error("Invalid build accepted");
+        }
+        auto party=firstBattle(script.gameData(),{},{0xffff,0xffff,2,0xffff,0xffff},0,1,&state,&camp.exclusions);
+        if(party.leadParts!=test.unit.parts || party.partnerParts!=test.fritz.parts ||
+           party.count[0]!=1 || party.count[1]!=2) throw std::runtime_error("Garage battle loadout");
+        state.stage=146;
+        test.openGarage();
+        if(!test.changePart(-1,8,0xffff) || test.exchange(0,-1) ||
+           !test.changePart(-1,8,41) || !test.exchange(0,-1) || test.unit.parts[0]!=2 ||
+           state.hp!=test.hp() || test.suit(-1).parts[0]!=6) throw std::runtime_error("Garage stock exchange");
+        state.credits=0;
+        if(test.improve(-1,1)) throw std::runtime_error("Free garage upgrade");
+        state.credits=50000;
+        for(int k=test.suit(-1).attack;k<8;++k) if(!test.improve(-1,1)) throw std::runtime_error("Garage upgrade steps");
+        if(test.improve(-1,1) || test.price(-1,1)!=-1 || !test.exchange(0,-1) ||
+           state.attackLevel[0]!=8) throw std::runtime_error("Garage upgrade cap");
+        if(!test.exchange(0,-2) || test.unit.parts[0]!=4) throw std::runtime_error("Garage Gundam");
+        testBag.items[902]=49; testBag.items[892]=1;
+        if(test.assemble(902)) throw std::runtime_error("G System data minimum");
+        testBag.items[902]=99;
+        test.openSystem();
+        auto rows=test.garageRows();
+        auto dataRow=std::find_if(rows.begin(),rows.end(),[](auto& row){return row.first==902;});
+        if(dataRow==rows.end()) throw std::runtime_error("G System list");
+        test.bayCursor=int(dataRow-rows.begin());
+        test.input(SDLK_RETURN); test.input(SDLK_Z);
+        if(testBag.items[902]!=99 || !testBag.items[892]) throw std::runtime_error("G System cancel");
+        test.input(SDLK_RETURN); test.input(SDLK_DOWN); test.input(SDLK_RETURN);
+        if(testBag.items[902] || testBag.items[892] || test.suit(-3).parts[0]!=9 ||
+           test.suit(-3).hp!=5 || test.suit(-3).attack!=5 || test.suit(-3).mobility!=5)
+            throw std::runtime_error("G System Gouf creation");
+        for(int i=0;i<39;++i) {
+            auto b=test.recipes[i];
+            if(!b.complete() || b.parts[0]!=i || starter(script.gameData(),0,&b).parts[0]!=i)
+                throw std::runtime_error("Invalid G System recipe "+std::to_string(i));
+        }
+        if(!test.exchange(0,-3) || test.unit.mounts[0]!=608 || !test.exchange(0,-3))
+            throw std::runtime_error("Stored Gouf integrated arm");
+        if(!test.changePart(-3,8,Camp::vacant)) throw std::runtime_error("Stored leg removal");
+        cp.story.garage.stock[2]=test.suit(-3);
+        cp.inventory=testBag;
+        // The early checkpoint still owns its original parts after the fixture's later swaps.
+        if(!tempSlot.write(cp) || tempSlot.read(status)!=cp) throw std::runtime_error("Incomplete build save");
+        for(auto& stock:state.garage.stock) if(!stock.present()) stock=test.recipes[0];
+        testBag.items[902]=50; testBag.items[892]=1;
+        if(test.assemble(902) || !testBag.items[892] || testBag.items[902]!=50)
+            throw std::runtime_error("Full garage payment");
+        for(auto gear:Story::weapon) for(unsigned arm=78;arm<174;++arm)
+            if(test.armConflict(gear,arm)!=(arm>=117 && arm<=126))
+                throw std::runtime_error("SUB arm exclusion mismatch");
+        for(auto dismiss:{SDLK_RETURN,SDLK_Z}) {
+            state=Story{4,75,10,0,2}; testBag={}; testLevel=0;
+            test.restoreBuilds(); test.openGarage();
+            testBag.items[117]=1;
+            for(auto gear:Story::weapon) testBag.items[gear]=1;
+            state.owner={1,1}; test.refresh();
+            test.bay=Camp::Bay::Parts; test.baySlot=6;
+            auto options=test.garageRows();
+            auto pick=std::find_if(options.begin(),options.end(),[](auto& p){return p.first==117;});
+            if(pick==options.end()) throw std::runtime_error("Missing conflict fixture");
+            test.bayCursor=int(pick-options.begin());
+            auto before=state; auto inventory=testBag;
+            test.input(SDLK_RETURN);
+            if(test.bay!=Camp::Bay::Conflict || test.garageRows().size()!=2 || state!=before ||
+               test.changePart(0,6,117)) throw std::runtime_error("Premature equipment change");
+            test.input(dismiss);
+            if(test.unit.parts[3]!=117 || state.owner[0] || state.owner[1] || inventory!=testBag)
+                throw std::runtime_error("Garage equipment removal");
+            test.mode=Camp::Equip; test.destination=1; test.slotIndex=0;
+            test.input(SDLK_RETURN);
+            if(state.owner[0]) throw std::runtime_error("Incompatible re-equip");
+        }
+        // GM Command: replace the original right 447 with a board copy
+        // and add quick 478. Compare removal order with BMAP 0056E1C8.
+        {
+            state=Story{4,75,10,0,2}; state.fritzHp=45;
+            testBag={}; testLevel=0; test.restoreBuilds(); test.openGarage();
+            auto command=test.pilotBuild(3);
+            auto original=starter(test.global,3);
+            int right=original.positions[2]==3?2:3;
+            command.detach(1u<<right);
+            state.added[0][0]={447,3,1};
+            state.owner[0]=1;
+            testBag.items[447]=testBag.items[478]=testBag.items[118]=1;
+            test.assign(0,command);
+            test.bay=Camp::Bay::Conflict; test.bayUnit=0; test.bayPending=118;
+            auto rows=test.garageRows();
+            if(rows.size()!=4 || rows[0].first!=2 || rows[1].first!=3 ||
+               rows[2].first!=6 || rows[3].first!=0)
+                throw std::runtime_error("BMAP mixed removal order");
+            auto plan=test.planPart(0,6,118);
+            Starter editable{},mounted{};
+            if(plan.detach!=(1|4|8|64) || !test.previewPart(0,plan,editable,mounted))
+                throw std::runtime_error("BMAP mixed removal preview");
+            // Mirror verify_garage.py: TITLE base status, no tuning, 75 HP.
+            // Each transaction begins with the same mixed GM Command.
+            auto initial=state; auto inventory=testBag;
+            uint32_t forced=2166136261u;
+            auto mix=[&](unsigned v){forced=(forced^v)*16777619u;};
+            for(int arm:{117,118,168,78}) {
+                state=initial; testBag=inventory; testBag.items[arm]=1;
+                testLevel=0; state.attackLevel[0]=state.mobilityLevel[0]=0;
+                test.restoreBuilds();
+                int slot=arm==168?7:6;
+                auto swap=test.planPart(0,slot,arm);
+                Starter base{},expected{};
+                if(!test.previewPart(0,swap,base,expected) || !test.changePart(0,slot,arm,true))
+                    throw std::runtime_error("BMAP forced transaction "+std::to_string(arm));
+                auto actual=starter(test.global,0,&test.suit(0),&state.added[0],&test.exclusions,&state);
+                if(actual.positions!=expected.positions || actual.mounts!=expected.mounts ||
+                   actual.stats!=expected.stats || actual.cost!=expected.cost)
+                    throw std::runtime_error("BMAP forced preview mismatch");
+                mix(actual.parts[slot==7?4:3]); mix(state.hp); mix(actual.cost);
+                for(int v:actual.stats) mix(uint16_t(v));
+                for(int j=0;j<6;++j){mix(actual.positions[j]);mix(actual.mounts[j]);}
+                std::cout<<"BMAP swap "<<arm<<" "<<state.hp<<" "<<actual.cost;
+                for(int v:actual.stats) std::cout<<" "<<v;
+                for(int j=0;j<6;++j) std::cout<<" "<<actual.positions[j]<<"/"<<actual.mounts[j];
+                std::cout<<std::endl;
+            }
+            if(forced!=0xafbe0b36u) throw std::runtime_error("BMAP forced swap digest "+std::to_string(forced));
+            std::cout<<"BMAP forced swap digest afbe0b36"<<std::endl;
+            // US BMAP keeps the first integrated arm ahead of the second.
+            // Reconstruct every intermediate build from a disposable save.
+            test.boardSizes=camp.boardSizes;
+            if(test.sub.empty()) test.sub=load_asset(archive,mods,5).bytes;
+            uint32_t sequence=2166136261u, transfer=2166136261u;
+            auto feed=[&](unsigned v){sequence=(sequence^v)*16777619u;};
+            for(auto order:std::array<std::array<int,4>,8>{{
+                    {118,168},{168,118},{117,168},{168,117},{78,168},{168,78},
+                    {118,168,79,118},{168,118,128,168}}}) {
+                state=initial; testBag=inventory; testLevel=0;
+                state.attackLevel[0]=state.mobilityLevel[0]=0;
+                auto origin=test.table(1)+124*3+58+4*right;
+                state.added[0][0].origin=uint8_t(Camp::packedCell(test.half(test.global,origin),
+                                                                 test.half(test.global,origin+2)));
+                for(auto part:command.parts) if(part!=Camp::vacant) ++testBag.items[part];
+                for(int arm:{118,168,117,78}) testBag.items[arm]=1;
+                test.restoreBuilds();
+                for(int arm:order) {
+                    if(!arm) break;
+                    if(!test.changePart(0,arm<127?6:7,arm,true))
+                        throw std::runtime_error("Consecutive arm change "+std::to_string(arm));
+                    cp.story=state; cp.inventory=testBag; cp.durability=testLevel;
+                    if(!tempSlot.write(cp)) throw std::runtime_error("Consecutive arm save "+std::to_string(arm));
+                    auto loaded=tempSlot.read(status);
+                    if(loaded!=cp) throw std::runtime_error("Consecutive arm read");
+                    state=loaded->story; testBag=loaded->inventory; testLevel=loaded->durability;
+                    if(!test.restoreSavedBuilds(archive,mods))
+                        throw std::runtime_error("Consecutive arm restore "+std::to_string(arm));
+                    auto ms=starter(test.global,0,&test.suit(0),&state.added[0],&test.exclusions,&state);
+                    feed(ms.parts[3]); feed(ms.parts[4]); feed(state.hp); feed(ms.cost);
+                    for(int value:ms.stats) feed(uint16_t(value));
+                    for(int j=0;j<6;++j){feed(ms.positions[j]);feed(ms.mounts[j]);}
+                }
+                if((order==std::array<int,4>{118,168} || order==std::array<int,4>{168,118})) {
+                    auto verifyTransfer=[&] {
+                        cp.story=state; cp.inventory=testBag; cp.durability=testLevel;
+                        if(!tempSlot.write(cp) || tempSlot.read(status)!=cp)
+                            throw std::runtime_error("Garage transfer save");
+                        state=tempSlot.read(status)->story;
+                        if(!test.restoreSavedBuilds(archive,mods))
+                            throw std::runtime_error("Garage transfer restore");
+                        auto ms=starter(test.global,2,&test.suit(2),&state.added[2],&test.exclusions,&state);
+                        for(int j=0;j<6;++j) for(auto v:{ms.positions[j],ms.mounts[j]})
+                            transfer=(transfer^v)*16777619u;
+                    };
+                    if(!test.exchange(0,2)) throw std::runtime_error("Garage order pilot transfer");
+                    verifyTransfer();
+                    auto stock=test.freeStock();
+                    if(!stock || !test.storeBuild(test.recipes[0]) ||
+                       !test.exchange(2,stock) || !test.exchange(2,stock))
+                        throw std::runtime_error("Garage order storage transfer");
+                    verifyTransfer();
+                }
+            }
+            if(transfer!=0xd3532835u) throw std::runtime_error("Garage transfer mount order");
+            std::cout<<"Garage pilot and storage order d3532835"<<std::endl;
+            if(sequence!=0x7da22698u) throw std::runtime_error("Consecutive arm digest "+std::to_string(sequence));
+            std::cout<<"BMAP consecutive swaps and reloads 7da22698"<<std::endl;
+            state=initial; testBag=inventory; testLevel=command.hp; test.restoreBuilds();
+            // A failed retained mount must leave removals and coordinates untouched.
+            state.layout[0][4]=9;
+            state.added[0][1]={447,4,2};
+            auto before=state; auto counts=testBag;
+            if(test.changePart(0,6,118,true) || state!=before || testBag!=counts ||
+               test.unit.parts[3]!=command.parts[3])
+                throw std::runtime_error("BMAP mixed removal rollback");
+            state.added[0][1]={};
+            if(!test.changePart(0,6,118,true) || test.unit.mounts!=mounted.mounts ||
+               test.unit.stats!=mounted.stats || state.owner[0] || state.layout[0][4] ||
+               state.added[0]!=Story::Loadout{} || testBag.items[531]!=1 ||
+               testBag.items[480]!=1 || testBag.items[447]!=1 || testBag.items[478]!=1)
+                throw std::runtime_error("BMAP mixed removal commit");
+            std::cout<<"BMAP mixed removal order, rollback and commit passed"<<std::endl;
+        }
+        // GM Command starts with two copies of 447. Changing one arm must
+        // keep the other copy at its original position after a save and swap.
+        for(int arm:{168,118}) {
+            state=Story{4,75,10,0,2}; state.fritzHp=45;
+            testBag={}; testLevel=0; test.restoreBuilds(); test.openGarage();
+            SuitBuild command{}; command.source=3;
+            for(int j=0;j<10;++j) {
+                auto part=test.half(test.global,test.table(1)+124*3+82+2*j);
+                command.parts[j]=part;
+                if(part!=Camp::vacant) ++testBag.items[part];
+            }
+            test.assign(0,command);
+            int side=arm==168?7:6, keep=arm==168?3:4;
+            int previous=command.parts[Camp::slotMap[side]];
+            testBag.items[arm]=1;
+            testBag.items[447]=99;
+            auto before=state; auto inventory=testBag;
+            if(test.changePart(0,side,arm,true) || state!=before || testBag!=inventory)
+                throw std::runtime_error("Default equipment overflow");
+            testBag.items[447]=0;
+            auto plan=test.planPart(0,side,arm);
+            auto preview=starter(test.global,0,&plan.build,&plan.added,&test.exclusions);
+            if(state!=before || testBag.items[447]!=0 ||
+               std::count(preview.mounts.begin(),preview.mounts.end(),447)!=1)
+                throw std::runtime_error("Original mount preview");
+            if(!test.changePart(0,side,arm,true) || testBag.items[447]!=1 ||
+               test.unit.mounts!=preview.mounts || test.unit.positions!=preview.positions ||
+               test.unit.stats!=preview.stats ||
+               (arm==118 && (testBag.items[531]!=1 || testBag.items[480]!=1)) ||
+               !test.changePart(0,side,previous) || !test.exchange(0,2))
+                throw std::runtime_error("Default equipment detach");
+            cp.story=state; cp.inventory=testBag; cp.durability=testLevel;
+            if(!tempSlot.write(cp)) throw std::runtime_error("Default equipment save");
+            auto restored=tempSlot.read(status);
+            if(restored!=cp) throw std::runtime_error("Default equipment reload");
+            auto& saved=restored->story;
+            auto ms=starter(script.gameData(),2,&saved.garage.pilot[2]);
+            auto pos=std::find(ms.mounts.begin(),ms.mounts.end(),447);
+            if(pos==ms.mounts.end() || ms.positions[pos-ms.mounts.begin()]!=keep ||
+               std::count(ms.mounts.begin(),ms.mounts.end(),447)!=1)
+                throw std::runtime_error("Default equipment hand changed");
+            auto battle=firstBattle(script.gameData(),{},{0xffff,0xffff,2,0xffff,0xffff},0,1,&saved,&camp.exclusions);
+            int copies=0;
+            for(int i=0;i<battle.count[1];++i)
+                copies+=battle.gear[battle.equipped[1][i]].item==447;
+            if(copies!=1) throw std::runtime_error("Default equipment battle restore");
+        }
+        test.boardSizes=camp.boardSizes;
+        test.sub=load_asset(archive,mods,5).bytes;
+        // US SUB setter + removal vectors in verify_equipment.py.
+        for(int id:{0,2}) {
+            Story mixed{4,75,10,0,2}; mixed.fritzHp=45;
+            mixed.owner.fill(uint16_t(Story::ownerCode(id)));
+            auto fight=[&] { return firstBattle(script.gameData(),{},{0xffff,0xffff,2,0xffff,0xffff},0,1,&mixed,&camp.exclusions); };
+            auto base=fight();
+            mixed.added[id][0]={447,3,1};
+            auto equipped=fight();
+            int who=id?1:0;
+            auto stats=[&](const BattleSetup& b){return who?b.partnerStats:b.stats[0];};
+            auto a=stats(base),b=stats(equipped);
+            if(base.count[who]!=(id?2:3) || equipped.count[who]!=base.count[who]+1 ||
+               base.choice(who,0).item!=550 || base.choice(who,1).item!=478 ||
+               equipped.choice(who,0).item!=550 || equipped.choice(who,1).item!=447 ||
+               equipped.choice(who,2).item!=478 || (!id && (base.choice(0,2).item!=573 || equipped.choice(0,3).item!=573)) ||
+               b.armor!=a.armor+3 || b.melee!=a.melee || b.ranged!=a.ranged || b.speed!=a.speed)
+                throw std::runtime_error("Mixed battle mount order and stats");
+        }
+        std::cout<<"Mixed battle mounts and stat deltas passed"<<std::endl;
+        // SUB 0x681a98 permits Aeon 478, Tremmie 550 replaces slot 0,
+        // and both items are blocked by Li Fang's arm 126.
+        {
+            state=Story{60,75,10,0,2}; state.fritzHp=45; state.halHp=1;
+            state.verdeWins=31; state.aeonHp=100; state.tremmieHp=270;
+            testBag={}; testLevel=0; test.restoreBuilds();
+            for(auto part:test.unit.parts) if(part!=Camp::vacant) ++testBag.items[part];
+            testBag.items[478]=testBag.items[550]=1;
+            test.mode=Camp::Equip; test.destination=test.slotIndex=0;
+            auto prior=state; auto counts=testBag;
+            for(int i=0;i<3;++i) test.input(SDLK_RIGHT);
+            if(test.destination!=Story::ownerCode(1) || state!=prior || testBag!=counts)
+                throw std::runtime_error("Recruit selection");
+            test.input(SDLK_RETURN);
+            if(state.owner[0]!=3 || !test.suit(1).present() || test.suit(3).present() ||
+               state.aeonUpgrade!=3 || state.attackLevel[1]!=2 || state.mobilityLevel[1]!=2)
+                throw std::runtime_error("Recruit direct assignment "+test.feedback);
+            test.input(SDLK_DOWN); test.input(SDLK_LEFT);
+            prior=state; counts=testBag;
+            test.input(SDLK_RETURN);
+            if(test.destination!=Story::ownerCode(3) || test.mode!=Camp::ReplaceEquipment ||
+               test.replacements.size()!=1 || test.replacements[0].item!=531)
+                throw std::runtime_error("Recruit replacement selection "+test.feedback);
+            test.input(SDLK_ESCAPE);
+            if(state!=prior || counts!=testBag) throw std::runtime_error("Recruit cancel");
+            test.input(SDLK_RETURN); test.input(SDLK_DOWN); test.input(SDLK_RETURN);
+            if(state.owner[1]!=5 || test.suit(3).detached()!=1 || testBag.items[531]!=1)
+                throw std::runtime_error("Recruit replacement "+test.feedback);
+            cp.story=state; cp.inventory=testBag; cp.durability=testLevel;
+            if(!tempSlot.write(cp) || tempSlot.read(status)!=cp || !test.restoreSavedBuilds(archive,mods))
+                throw std::runtime_error("Recruit equipment reload");
+            // A structurally valid save can still have a conflict. Reattach
+            // Tremmie's slot 0 while leaving 550 assigned (US SUB query 2).
+            auto conflict=cp;
+            conflict.story.garage.pilot[3].source=3;
+            if(!tempSlot.write(conflict) || tempSlot.read(status)!=conflict)
+                throw std::runtime_error("Quick conflict did not reach disc validation");
+            state=tempSlot.read(status)->story;
+            if(test.restoreSavedBuilds(archive,mods) || state!=conflict.story)
+                throw std::runtime_error("Quick replacement conflict accepted");
+            state=cp.story;
+            if(!test.restoreSavedBuilds(archive,mods) || state!=cp.story)
+                throw std::runtime_error("Quick replacement recovery");
+            state.stage=132; prior=state; counts=testBag;
+            test.mode=Camp::Equip; test.destination=Story::ownerCode(6);
+            for(int slot:{0,1}) {
+                test.slotIndex=slot; test.input(SDLK_RETURN);
+                if(state!=prior || testBag!=counts || test.mode!=Camp::Equip ||
+                   test.equipment.query(Story::weapon[slot]).code!=21)
+                    throw std::runtime_error("Recruit exclusion");
+            }
+            std::cout<<"Pre-garage recruit assignments passed"<<std::endl;
+        }
+        // Open the board before the party has ever visited a garage.
+        {
+            state=Story{60,75,10,0,2}; state.fritzHp=45; state.halHp=1;
+            state.verdeWins=31; state.aeonHp=100; state.tremmieHp=270;
+            testBag={}; testLevel=0; test.restoreBuilds();
+            for(auto part:test.unit.parts) if(part!=Camp::vacant) ++testBag.items[part];
+            testBag.items[531]=1;
+            auto prior=state; auto counts=testBag;
+            test.mode=Camp::EquipmentBoard;
+            if(!test.setupBoard(3)) throw std::runtime_error("Pre-garage board");
+            auto pickOriginal=[&] {
+                test.input(SDLK_RIGHT); test.input(SDLK_RETURN);
+                if(test.targets.size()!=1 || test.targets[0].key!=0)
+                    throw std::runtime_error("Pre-garage replacement selection "+test.feedback);
+                test.input(SDLK_DOWN); test.input(SDLK_RETURN);
+            };
+            pickOriginal(); test.input(SDLK_ESCAPE);
+            if(state!=prior || counts!=testBag) throw std::runtime_error("Pre-garage replacement rollback");
+            pickOriginal(); test.input(SDLK_RETURN);
+            if(!test.suit(3).present() || test.suit(3).detached()!=1 || testBag.items[531]!=2 ||
+               state.reservedGear(531)!=1 || test.suit(1).present() || test.suit(0).present())
+                throw std::runtime_error("Pre-garage template commit "+test.feedback);
+            if(!test.setupBoard(1) || test.boardItems[test.piece]!=478)
+                throw std::runtime_error("Pre-garage Aeon board");
+            auto before=state;
+            testBag.items[478]=99; test.input(SDLK_R);
+            if(state!=before || testBag.items[478]!=99) throw std::runtime_error("Pre-garage overflow");
+            testBag.items[478]=0; test.input(SDLK_R);
+            if(state.aeonUpgrade!=3 || state.attackLevel[1]!=2 || state.mobilityLevel[1]!=2 ||
+               testBag.items[478]!=1 || test.suit(1).detached()!=2 || testBag.items[378]!=1)
+                throw std::runtime_error("Pre-garage original removal");
+            cp.story=state; cp.inventory=testBag; cp.durability=testLevel;
+            if(!tempSlot.write(cp) || tempSlot.read(status)!=cp || !test.restoreSavedBuilds(archive,mods))
+                throw std::runtime_error("Pre-garage save");
+            test.openGarage(); test.openGarage();
+            if(testBag.items[378]!=1 || testBag.items[531]!=2 || testBag.items[478]!=1 ||
+               state.aeonUpgrade!=3 || state.attackLevel[1]!=2 || state.mobilityLevel[1]!=2 ||
+               test.suit(3)!=cp.story.garage.pilot[3] || test.suit(1)!=cp.story.garage.pilot[1])
+                throw std::runtime_error("Repeated garage migration");
+            std::cout<<"Pre-garage equipment transactions passed"<<std::endl;
+        }
+        // Zero-origin saves predate the equipment grid. Exercise the same
+        // pair on a default suit and after moving that suit to Fritz.
+        {
+            state=Story{4,75,10,0,2}; state.fritzHp=45;
+            testBag={}; testLevel=0; test.restoreBuilds();
+            for(auto part:test.unit.parts) if(part!=Camp::vacant) ++testBag.items[part];
+            testBag.items[478]=testBag.items[550]=1;
+            state.owner={1,1};
+            auto reloadMounts=[&](bool valid) {
+                cp.story=state; cp.inventory=testBag; cp.durability=testLevel;
+                if(!tempSlot.write(cp) || tempSlot.read(status)!=cp)
+                    throw std::runtime_error("Mount structural save");
+                state=tempSlot.read(status)->story;
+                if(test.restoreSavedBuilds(archive,mods)!=valid || state!=cp.story || testBag!=cp.inventory)
+                    throw std::runtime_error("Mount compatibility validation");
+            };
+            reloadMounts(true);
+            test.openGarage();
+            if(!test.exchange(0,2) || state.owner!=std::array<uint16_t,2>{2,2})
+                throw std::runtime_error("Quick-only pilot transfer");
+            reloadMounts(true);
+            auto saved=state;
+            testBag.items[117]=1;
+            test.suit(2).parts[3]=117;
+            for(auto gear:{0,1}) {
+                state.owner={}; state.owner[gear]=2;
+                reloadMounts(false);
+            }
+            // Same inventory and origin in each pair. Only arm 117 changes
+            // the SUB result from -1 to 21, even though the setter accepts it.
+            for(int gear:{0,1}) {
+                state=saved; state.owner={};
+                state.added[2][0]={uint16_t(Story::weapon[gear]),uint8_t(1-gear),1};
+                reloadMounts(true);
+                test.suit(2).parts[3]=117;
+                reloadMounts(false);
+            }
+            std::cout<<"Positioned equipment exclusions passed"<<std::endl;
+            state=saved; testBag.items[117]=0;
+            reloadMounts(true);
+            std::cout<<"Quick-only saves, transfer and exclusions passed"<<std::endl;
+        }
+        // Quick and inventory copies of 478 share a mount type. Replacing
+        // the quick one must leave the other copy and its origin untouched.
+        for(int origin:{0,9}) {
+            state=Story{4,75,10,0,2}; state.fritzHp=45;
+            testBag={}; testLevel=0; test.restoreBuilds();
+            for(auto part:test.unit.parts) if(part!=Camp::vacant) ++testBag.items[part];
+            test.openGarage(); testBag.items[478]=2; testBag.items[480]=1;
+            state.added[0][0]={478,1,1};
+            state.owner[0]=1; state.layout[0][4]=uint8_t(origin);
+            test.restoreBuilds(); test.mode=Camp::EquipmentBoard;
+            if(!test.setupBoard(0) || test.piece!=4) throw std::runtime_error("Quick grid fixture");
+            auto prior=state; auto counts=testBag;
+            auto chooseQuick=[&] {
+                test.input(SDLK_RIGHT); test.input(SDLK_RETURN);
+                if(test.targets.size()!=2 || test.targets[1].key!=4)
+                    throw std::runtime_error("Missing quick replacement "+test.feedback);
+                test.input(SDLK_DOWN); test.input(SDLK_DOWN); test.input(SDLK_RETURN);
+            };
+            chooseQuick(); test.input(SDLK_ESCAPE);
+            if(state!=prior || testBag!=counts || test.boardItems[4]!=478)
+                throw std::runtime_error("Quick replacement rollback");
+            chooseQuick(); test.input(SDLK_DOWN); test.input(SDLK_RETURN);
+            if(state.owner[0] || state.layout[0][4] || state.added[0][0]!=prior.added[0][0] ||
+               state.added[0][1].item!=480 || state.added[0][1].origin!=9 ||
+               state.reservedGear(478)!=1 || state.reservedGear(480)!=1 || testBag!=counts)
+                throw std::runtime_error("Quick replacement commit "+test.feedback);
+            cp.story=state; cp.inventory=testBag; cp.durability=testLevel;
+            if(!tempSlot.write(cp) || tempSlot.read(status)!=cp || !test.restoreSavedBuilds(archive,mods))
+                throw std::runtime_error("Quick replacement save");
+            state=prior; test.restoreBuilds(); test.setupBoard(0); test.input(SDLK_R);
+            if(state.owner[0] || state.layout[0][4] || state.reservedGear(478)!=1 ||
+               state.added[0]!=prior.added[0] || testBag!=counts)
+                throw std::runtime_error("Quick assignment release");
+        }
+        std::cout<<"Quick assignment grid replacement and release passed"<<std::endl;
+        // Two copies share both item and mount type. Resolve the second
+        // physical slot even when the first is absent from the selection.
+        {
+            state=Story{4,75,10,0,2}; state.fritzHp=45;
+            testBag={}; testLevel=0; test.restoreBuilds();
+            for(auto part:test.unit.parts) if(part!=Camp::vacant) ++testBag.items[part];
+            test.openGarage(); testBag.items[478]=2; testBag.items[480]=1;
+            state.added[0][0]={478,1,1}; state.added[0][1]={478,1,9};
+            test.restoreBuilds();
+            if(!test.setupBoard(0) || !test.selectEquipment(0))
+                throw std::runtime_error("Duplicate position fixture");
+            auto answer=test.equipment.query(480);
+            if(answer.code!=3 || answer.slots[0]<0 || answer.slots[1]<0)
+                throw std::runtime_error("Duplicate position query "+std::to_string(answer.code));
+            auto secondOnly=answer; secondOnly.slots[0]=-1;
+            test.offerGridTargets(secondOnly);
+            if(test.targets.size()!=1 || test.targets[0].key!=7)
+                throw std::runtime_error("Second physical slot lost");
+            test.setupBoard(0); test.mode=Camp::EquipmentBoard;
+            test.input(SDLK_RIGHT); test.input(SDLK_RETURN);
+            test.input(SDLK_DOWN); test.input(SDLK_DOWN); test.input(SDLK_RETURN);
+            test.input(SDLK_DOWN); test.input(SDLK_RETURN);
+            if(state.added[0][0].item!=478 || state.added[0][0].origin!=1 ||
+               state.added[0][1].item!=480 || state.added[0][1].origin!=9 ||
+               state.reservedGear(478)!=1 || state.reservedGear(480)!=1)
+                throw std::runtime_error("Wrong same-position copy replaced "+test.feedback);
+            cp.story=state; cp.inventory=testBag; cp.durability=testLevel;
+            if(!tempSlot.write(cp) || tempSlot.read(status)!=cp || !test.restoreSavedBuilds(archive,mods) ||
+               test.unit.mountKeys[answer.slots[0]]!=6 || test.unit.mountKeys[answer.slots[1]]!=7)
+                throw std::runtime_error("Duplicate position save mapping");
+            std::cout<<"Duplicate equipment physical slots passed"<<std::endl;
+        }
+        // SUB states 4 and 9: a free hand passes the initial query, but
+        // choosing the occupied one after placement offers a replacement.
+        for(int hand:{0,1}) {
+            state=Story{4,75,10,0,2}; state.fritzHp=45;
+            testBag={}; testLevel=0; test.restoreBuilds();
+            for(auto part:test.unit.parts) if(part!=Camp::vacant) ++testBag.items[part];
+            test.openGarage(); testBag.items[447]=testBag.items[448]=1;
+            test.mode=Camp::EquipmentBoard;
+            if(!test.setupBoard(0)) throw std::runtime_error("Occupied hand board");
+            auto placeOnHand=[&](int id,int y) {
+                test.input(SDLK_RIGHT); test.input(SDLK_RETURN);
+                if(test.held<6 || test.boardItems[test.held]!=id)
+                    throw std::runtime_error("Occupied hand item "+std::to_string(id)+" "+test.feedback);
+                for(int i=0;i<y;++i) test.input(SDLK_DOWN);
+                test.input(SDLK_RETURN);
+                if(!test.choosingHand) throw std::runtime_error("Occupied hand placement");
+                if(hand) test.input(SDLK_RIGHT);
+                test.input(SDLK_RETURN);
+            };
+            placeOnHand(447,0);
+            auto prior=state; auto counts=testBag;
+            placeOnHand(448,1);
+            if(test.targets.size()!=1 || test.targets[0].key!=6 || test.targets[0].position!=hand+3)
+                throw std::runtime_error("Missing occupied hand replacement "+test.feedback);
+            test.input(SDLK_ESCAPE);
+            if(!test.choosingHand || !test.targets.empty() || state!=prior || testBag!=counts)
+                throw std::runtime_error("Occupied hand cancellation");
+            test.input(SDLK_RETURN); test.input(SDLK_DOWN); test.input(SDLK_RETURN);
+            auto mount=state.added[0][0];
+            if(mount.item!=448 || mount.position!=hand+3 || mount.origin!=9 || testBag!=counts ||
+               state.reservedGear(447) || state.reservedGear(448)!=1 || test.board.grid[0][2].item!=Camp::vacant)
+                throw std::runtime_error("Occupied hand replacement commit "+test.feedback);
+            cp.story=state; cp.inventory=testBag; cp.durability=testLevel;
+            if(!tempSlot.write(cp) || tempSlot.read(status)!=cp || !test.restoreSavedBuilds(archive,mods))
+                throw std::runtime_error("Occupied hand replacement save");
+            auto& ms=test.profile(0);
+            auto it=std::find(ms.mounts.begin(),ms.mounts.end(),448);
+            if(it==ms.mounts.end() || ms.positions[it-ms.mounts.begin()]!=hand+3 ||
+               std::count(ms.mounts.begin(),ms.mounts.end(),447))
+                throw std::runtime_error("Occupied hand replacement profile");
+        }
+        std::cout<<"Both occupied hand replacements passed"<<std::endl;
+        // Two identical inventory pieces, distinguished by hand and origin.
+        {
+            state=Story{4,75,10,0,2}; state.fritzHp=45;
+            testBag={}; testLevel=0; test.restoreBuilds();
+            for(auto part:test.unit.parts) if(part!=Camp::vacant) ++testBag.items[part];
+            test.openGarage(); testBag.items[447]=2;
+            if(!test.setupBoard(0) || test.availableGear!=std::vector<unsigned>{447})
+                throw std::runtime_error("Equipment inventory filter");
+            test.mode=Camp::EquipmentBoard;
+            auto place=[&](bool second) {
+                test.input(SDLK_RIGHT); test.input(SDLK_RETURN);
+                if(second) test.input(SDLK_DOWN);
+                test.input(SDLK_RETURN);
+                if(!test.choosingHand) throw std::runtime_error("Equipment hand prompt: "+test.feedback);
+                if(second) test.input(SDLK_RIGHT);
+            };
+            place(false); test.input(SDLK_ESCAPE);
+            if(state.reservedGear(447) || test.board.grid[0][2].item!=Camp::vacant)
+                throw std::runtime_error("Cancelled equipment placement");
+            place(false); test.input(SDLK_RETURN); test.input(SDLK_R);
+            if(state.reservedGear(447) || testBag.items[447]!=2)
+                throw std::runtime_error("Equipment removal");
+            place(false); test.input(SDLK_RETURN);
+            place(true); test.input(SDLK_RETURN);
+            if(!test.availableGear.empty() || state.added[0][0].position!=3 || state.added[0][1].position!=4)
+                throw std::runtime_error("Equipment inventory hands: "+test.feedback);
+            std::cout<<"Inventory equipment selection and hand placement passed"<<std::endl;
+            if(!test.setupBoard(0) || state.reservedGear(447)!=2 ||
+               test.board.grid[0][2].item!=447 || test.board.grid[1][2].item!=447)
+                throw std::runtime_error("Additional equipment board");
+            test.mode=Camp::EquipmentBoard;
+            test.input(SDLK_RETURN); test.input(SDLK_RIGHT); test.input(SDLK_RETURN);
+            if(state.added[0][0].origin!=2 || !test.exchange(0,2) ||
+               state.added[2][0].origin!=2 || state.added[0]!=Story::Loadout{})
+                throw std::runtime_error("Additional equipment pilot swap");
+            cp.story=state; cp.inventory=testBag; cp.durability=testLevel;
+            for(bool camera:{false,true}) {
+                cp.mapCamera=camera;
+                if(!tempSlot.write(cp) || tempSlot.read(status)!=cp)
+                    throw std::runtime_error("Additional equipment save");
+                auto bad=cp; bad.inventory.items[447]=1;
+                if(tempSlot.write(bad)) throw std::runtime_error("Unowned copy accepted");
+                bad=cp; bad.story.added[2][1].position=3;
+                if(tempSlot.write(bad)) throw std::runtime_error("Duplicate hand accepted");
+                bad=cp; bad.story.added[2][1].origin=2;
+                if(tempSlot.write(bad) || tempSlot.read(status)!=cp)
+                    throw std::runtime_error("Duplicate origin accepted");
+            }
+            // Distinct origins pass structural checks. Their full shapes
+            // can still collide or extend beyond the restored body's edge.
+            for(int origin:{1,64}) {
+                auto broken=cp;
+                broken.story.added[2][1].origin=uint8_t(origin);
+                if(!tempSlot.write(broken) || tempSlot.read(status)!=broken)
+                    throw std::runtime_error("Shape test did not reach disc validation");
+                state=tempSlot.read(status)->story;
+                if(test.restoreSavedBuilds(archive,mods) || state!=broken.story)
+                    throw std::runtime_error("Invalid equipment footprint accepted or changed");
+            }
+            auto reversed=cp;
+            std::swap(reversed.story.added[2][0],reversed.story.added[2][1]);
+            if(!tempSlot.write(reversed) || tempSlot.read(status)!=reversed)
+                throw std::runtime_error("Reverse hand save");
+            state=tempSlot.read(status)->story;
+            if(!test.restoreSavedBuilds(archive,mods) || state!=reversed.story)
+                throw std::runtime_error("Reverse hand restore");
+            if(!tempSlot.write(cp)) throw std::runtime_error("Restore equipment fixture");
+            auto saved=tempSlot.read(status)->story;
+            state=saved;
+            if(!test.restoreSavedBuilds(archive,mods) || state!=saved)
+                throw std::runtime_error("Valid saved equipment footprint rejected");
+            std::cout<<"Saved equipment footprint validation passed"<<std::endl;
+            auto ms=starter(script.gameData(),2,&saved.garage.pilot[2],&saved.added[2],&test.exclusions);
+            unsigned hands=0;
+            for(int i=0;i<6;++i) if(ms.mounts[i]==447) hands|=1u<<ms.positions[i];
+            if(hands!=24) throw std::runtime_error("Additional equipment hands");
+            auto battle=firstBattle(script.gameData(),{},{0xffff,0xffff,2,0xffff,0xffff},0,1,&saved,&camp.exclusions);
+            int count=0;
+            for(int i=0;i<battle.count[1];++i) count+=battle.gear[battle.equipped[1][i]].item==447;
+            if(count!=2) throw std::runtime_error("Additional equipment battle");
+            testBag.items[168]=1;
+            auto inventoryBefore=testBag;
+            auto armor=test.planPart(2,4,Camp::vacant);
+            auto arm=test.planPart(2,7,168);
+            auto preview=starter(test.global,2,&arm.build,&arm.added,&test.exclusions);
+            if(armor.added!=saved.added[2] || arm.added[0]!=saved.added[2][0] ||
+               arm.added[1].item || state!=saved || testBag!=inventoryBefore ||
+               std::count(preview.mounts.begin(),preview.mounts.end(),447)!=1)
+                throw std::runtime_error("Inventory mount preview");
+            if(test.changePart(2,7,168) || !test.changePart(2,7,168,true) ||
+               test.fritz.mounts!=preview.mounts || test.fritz.positions!=preview.positions ||
+               test.fritz.stats!=preview.stats ||
+               state.added[2][0].item!=447 || state.added[2][1].item || state.reservedGear(447)!=1 ||
+               !test.storeBuild(test.recipes[0]) || !test.exchange(2,-1) ||
+               state.reservedGear(447) || testBag.items[447]!=2)
+                throw std::runtime_error("Additional equipment release");
+            std::cout<<"Garage part preview retained compatible mounts"<<std::endl;
+            std::cout<<"Additional mount identity, grid, save and battle passed"<<std::endl;
+        }
+        // SUB query code 2. Move the assigned Iron Axe to GM Command,
+        // freeing only the displaced default, even across a save and reload.
+        {
+            state=Story{4,75,10,0,2}; state.fritzHp=45;
+            testBag={}; testLevel=0; test.restoreBuilds(); test.openGarage();
+            SuitBuild command{}; command.source=3;
+            for(int j=0;j<10;++j) {
+                auto part=test.half(test.global,test.table(1)+124*3+82+2*j);
+                command.parts[j]=part;
+                if(part!=Camp::vacant) ++testBag.items[part];
+            }
+            test.assign(0,command);
+            {
+                auto initialStory=state;
+                auto initialBag=testBag;
+                testBag.items[531]=1;
+                test.mode=Camp::EquipmentBoard;
+                if(!test.setupBoard(0)) throw std::runtime_error("Replacement layout");
+                auto selectTarget=[&](int key) {
+                    test.input(SDLK_RIGHT); test.input(SDLK_RETURN);
+                    if(test.targets.size()!=1 || test.targets[0].key!=key)
+                        throw std::runtime_error("Grid replacement target "+std::to_string(key)+" "+test.feedback);
+                    test.input(SDLK_DOWN); test.input(SDLK_RETURN);
+                };
+                selectTarget(0); test.input(SDLK_ESCAPE);
+                if(state!=initialStory || testBag.items[531]!=1 || test.boardItems[0]!=531)
+                    throw std::runtime_error("Grid replacement rollback");
+                selectTarget(0); test.input(SDLK_RETURN);
+                if(test.suit(0).detached()!=1 || testBag.items[531]!=2 ||
+                   state.added[0][0].item!=531 || state.added[0][0].origin!=1 ||
+                   state.layout[0][0] || state.reservedGear(531)!=1)
+                    throw std::runtime_error("Grid original replacement "+test.feedback);
+                auto once=state;
+                selectTarget(6); test.input(SDLK_RETURN);
+                if(state!=once || testBag.items[531]!=2 || test.held>=0 || test.pendingKey>=0)
+                    throw std::runtime_error("Grid inventory replacement");
+                cp.story=state; cp.inventory=testBag; cp.durability=testLevel;
+                if(!tempSlot.write(cp) || tempSlot.read(status)!=cp || !test.restoreSavedBuilds(archive,mods))
+                    throw std::runtime_error("Grid replacement save");
+                state=initialStory; testBag=initialBag; test.restoreBuilds(); test.refresh();
+                std::cout<<"Grid original and inventory replacement passed"<<std::endl;
+            }
+            testBag.items[550]=1; state.owner[1]=2;
+            state.layout[2][5]=1; state.layout[0]={1,25,33,2,0,0};
+            test.mode=Camp::Equip; test.slotIndex=1; test.destination=1;
+            auto before=state; auto inv=testBag;
+            test.input(SDLK_RETURN);
+            if(test.mode!=Camp::ReplaceEquipment || test.replacements.size()!=1 ||
+               test.replacements[0].item!=531 || state!=before || testBag!=inv)
+                throw std::runtime_error("Equipment replacement candidates");
+            test.input(SDLK_DOWN); test.input(SDLK_Z);
+            test.input(SDLK_RETURN); test.input(SDLK_RETURN);
+            if(test.mode!=Camp::Equip || state!=before || testBag!=inv)
+                throw std::runtime_error("Equipment replacement cancel");
+            testBag.items[531]=99;
+            test.input(SDLK_RETURN); test.input(SDLK_DOWN); test.input(SDLK_RETURN);
+            if(state!=before || testBag.items[531]!=99) throw std::runtime_error("Equipment replacement overflow");
+            testBag.items[531]=0;
+            test.input(SDLK_RETURN); test.input(SDLK_DOWN); test.input(SDLK_RETURN);
+            if(state.owner[1]!=1 || testBag.items[531]!=1 || testBag.items[550]!=1 ||
+               state.layout[2][5] || state.layout[0]!=Story::Layout{0,25,33,2,0,0} ||
+               test.suit(0).detached()!=1 || std::count(test.unit.mounts.begin(),test.unit.mounts.end(),447)!=2)
+                throw std::runtime_error("Equipment replacement commit");
+            test.input(SDLK_RETURN);
+            if(testBag.items[531]!=1) throw std::runtime_error("Repeated equipment return");
+            cp.story=state; cp.inventory=testBag; cp.durability=testLevel;
+            if(!tempSlot.write(cp) || tempSlot.read(status)!=cp) throw std::runtime_error("Equipment replacement save");
+            auto battle=firstBattle(script.gameData(),{},{0xffff,0xffff,2,0xffff,0xffff},0,1,&cp.story,&camp.exclusions);
+            int copies=0;
+            for(int i=0;i<battle.count[0];++i) {
+                auto id=battle.gear[battle.equipped[0][i]].item;
+                if(id==531) throw std::runtime_error("Displaced item in battle");
+                copies+=id==550;
+            }
+            if(copies!=1) throw std::runtime_error("Replacement missing in battle");
+            std::cout<<"SUB equipment replacement, cancellation, inventory and reload passed"<<std::endl;
+        }
+        // The bag counts assigned salvage once, and implicit defaults only
+        // when released. Stock can never resurrect an old template loadout.
+        for(int source=0;source<11;++source) {
+            state=Story{4,75,10,0,2}; state.fritzHp=45;
+            testBag={}; testLevel=0; test.restoreBuilds(); test.openGarage();
+            SuitBuild original{}; original.source=uint8_t(source);
+            for(int j=0;j<10;++j) {
+                auto part=test.half(test.global,test.table(1)+124*source+82+2*j);
+                original.parts[j]=part;
+                if(part!=Camp::vacant) ++testBag.items[part];
+            }
+            test.assign(0,original);
+            if(!test.storeBuild(test.recipes[0])) throw std::runtime_error("Storage fixture");
+            test.openGarage();
+            if(!test.setupBoard(0)) throw std::runtime_error("Invalid original equipment coordinates");
+            if(source==3) {
+                test.mode=Camp::EquipmentBoard;
+                test.input(SDLK_RETURN); test.input(SDLK_Z);
+                if(state.layout[0]!=Story::Layout{} || test.held!=-1)
+                    throw std::runtime_error("Equipment grid cancel");
+                test.input(SDLK_RETURN); test.input(SDLK_RETURN);
+                if(state.layout[0]!=Story::Layout{1,25,33,2,0,0})
+                    throw std::runtime_error("Duplicate equipment coordinates");
+                if(!test.exchange(0,2) || state.layout[2][2]!=33 || !test.exchange(0,2))
+                    throw std::runtime_error("Grid pilot exchange");
+                cp.story=state; cp.inventory=testBag; cp.durability=testLevel;
+                for(bool camera:{false,true}) {
+                    cp.mapCamera=camera;
+                    if(!tempSlot.write(cp) || tempSlot.read(status)!=cp)
+                        throw std::runtime_error("Equipment grid save");
+                    state=tempSlot.read(status)->story;
+                    if(!test.restoreSavedBuilds(archive,mods) || state!=cp.story)
+                        throw std::runtime_error("Template grid restoration");
+                    auto broken=cp; broken.story.layout[0][2]=65;
+                    if(tempSlot.write(broken) || tempSlot.read(status)!=cp)
+                        throw std::runtime_error("Invalid equipment grid accepted");
+                }
+                test.mode=Camp::GarageMenu;
+            }
+            bool prompt=source!=0 && source!=2 && source!=6;
+            if(test.storageWarning(0)!=prompt) throw std::runtime_error("Storage warning mismatch");
+            if(source==3) {
+                testBag.items[447]=98;
+                auto old=state; auto inv=testBag;
+                if(test.exchange(0,-1) || state!=old || testBag!=inv) throw std::runtime_error("Partial stock return");
+                testBag.items[447]=0;
+            }
+            if(source==1) { testBag.items[478]=1; state.owner[0]=1; }
+            auto expected=testBag;
+            for(int j=0;j<4;++j) {
+                auto gear=test.templateItem(original,j);
+                if(gear!=Camp::vacant && gear!=609 && gear!=614) ++expected.items[gear];
+            }
+            test.bay=Camp::Bay::Exchange; test.bayUnit=0;
+            test.bayCursor=int(test.garageRows().size())-1;
+            if(prompt) {
+                auto old=state; auto inv=testBag;
+                test.input(SDLK_RETURN);
+                if(test.bay!=Camp::Bay::Confirm) throw std::runtime_error("Missing stock warning");
+                test.input(SDLK_Z);
+                if(test.bay!=Camp::Bay::Exchange || state!=old || testBag!=inv)
+                    throw std::runtime_error("Stock cancel changed equipment");
+            }
+            test.input(SDLK_RETURN);
+            if(prompt) { test.input(SDLK_DOWN); test.input(SDLK_RETURN); }
+            if(state.layout[0]!=Story::Layout{} || test.bay!=Camp::Bay::Actions || testBag!=expected || state.owner[0] ||
+               test.suit(-1).parts!=original.parts || !test.exchange(0,-1) ||
+               !test.exchange(0,-1) || testBag!=expected) throw std::runtime_error("Stock equipment accounting");
+        }
+        std::cout<<"Garage stock, parts, pilots, upgrades, battle and save checks passed"<<std::endl;
+    }
     view.instantText=smoke || dev::request.probe;
     TownVisit visit;
     std::optional<Page> prompt;
@@ -2322,7 +3285,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         std::array<unsigned,5> roster;
         std::copy(roll.members.begin(),roll.members.end(),roster.begin());
         battleRoster=roster;
-        initialTeam=firstBattle(script.gameData(),{},roster,script.durability,directArena?attr:attr==41?41:attr>=12?attr-4:terrain[attr],&script.story);
+        initialTeam=firstBattle(script.gameData(),{},roster,script.durability,directArena?attr:attr==41?41:attr>=12?attr-4:terrain[attr],&script.story,&camp.exclusions);
         if(battleMap.empty()) battleMap=load_asset(archive,mods,2).bytes;
         // D_00595E60 pairs the switch effect with its sound_dll stream.
         size_t switchRow=0x595e60-0x516a80+4*initialTeam.switchIndex;
@@ -3487,6 +4450,10 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             enterWorld();
             return true;
         }
+        // BMAP D_00596210, HIT type 4. 1256 and 1260 are excluded by func_00553FF8.
+        if(room.area==18645 && id==1257 && script.story.stage>=57) {
+            sound::hover(false); camp.load(archive,mods); camp.openSystem(); return true;
+        }
         if(room.area<=3) script.enter(id, pilot);
         else if(std::none_of(room.routes.begin(),room.routes.end(),[&](auto route){return route.id==id && route.destination.area;})) {
             notice="Destination unavailable"; until=SDL_GetTicks()+2500;
@@ -4185,7 +5152,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 switching=false;
                 camp.mode=Camp::Closed;
                 if(oldReserve!=script.story.reserve || oldThird!=script.story.thirdSlot) {
-                    auto team=firstBattle(script.gameData(),{},battleRoster,script.durability,initialTeam.terrain,&script.story);
+                    auto team=firstBattle(script.gameData(),{},battleRoster,script.durability,initialTeam.terrain,&script.story,&camp.exclusions);
                     team.player.hp=initialTeam.player.hp;
                     team.balance=initialTeam.balance;
                     team.stock=initialTeam.stock;
@@ -4231,15 +5198,12 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                             state.hp=uint16_t(menu->turn.player.hp);
                             view.inventory.items[852]=uint8_t(menu->setup.stock[0]);
                             view.inventory.items[858]=uint8_t(menu->setup.stock[1]);
-                            if(menu->setup.paired()) {
-                                state.fritzHp=uint16_t(menu->turn.partner.hp);
-                                if(state.fritzHp) state.fritzExp=uint16_t(std::min(65535u,state.fritzExp+menu->setup.experience));
-                            }
-                            if(menu->setup.recruited()) {
-                                state.thirdHp()=uint16_t(menu->turn.third.hp);
-                                if(state.thirdHp()) state.thirdExp()=uint16_t(std::min(65535u,state.thirdExp()+menu->setup.experience));
-                            }
-                            if(state.hp) state.experience=uint16_t(std::min(65535u,state.experience+menu->setup.experience));
+                            if(menu->setup.paired()) state.fritzHp=uint16_t(menu->turn.partner.hp);
+                            if(menu->setup.recruited()) state.thirdHp()=uint16_t(menu->turn.third.hp);
+                            unsigned ko=state.hp?0:1;
+                            if(menu->setup.paired() && !state.fritzHp) ko|=1u<<2;
+                            if(menu->setup.recruited() && !state.thirdHp()) ko|=1u<<state.thirdId();
+                            script.awardExperience(menu->setup.experience,menu->turn.rng,ko);
                             state.addCredits(menu->setup.credits);
                             // US sento func_0051D7E0 state 0x29 awards EXP before raising KO suits to 1 HP.
                             if(!state.hp) state.hp=1;
@@ -4421,8 +5385,22 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         }
         bool accept=key==SDLK_RETURN || key==SDLK_SPACE || key==SDLK_X;
         if(prompt) {
+            if(room.area==18645 && prompt->speaker=="G System" && !prompt->choices.empty()) {
+                if(key==SDLK_UP || key==SDLK_DOWN) prompt->moveChoice(key==SDLK_UP?-1:1);
+                if(accept || key==SDLK_ESCAPE || key==SDLK_Z) {
+                    auto choice=prompt->selection;
+                    prompt.reset();
+                    if(accept && choice==0) { camp.load(archive,mods); camp.openGarage(true); }
+                    if(accept && choice==1) chooseFile();
+                }
+                return false;
+            }
             if(isTown(room.area)) {
                 if(visit.inn) {
+                    if(accept && visit.service[prompt->selection]==4) {
+                        visit={}; prompt.reset(); camp.load(archive,mods); camp.openGarage();
+                        return false;
+                    }
                     if(accept && visit.service[prompt->selection]==2) {
                         visit={};
                         prompt.reset();
@@ -4511,8 +5489,16 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             }
             auto& page=prompt.emplace();
             if(isTown(room.area)) {
+                if(obj->garage>=0) {
+                    visit={}; prompt.reset(); camp.load(archive,mods); camp.openGarage();
+                    return false;
+                }
                 bool marie=room.area==17939 && obj->id==12 && script.story.stage==20;
                 visit.open(archive,mods,*obj,room.area,camp,page,marie?202:0);
+                return false;
+            }
+            if(room.area==18645 && obj->id==2761) {
+                page.speaker="G System"; page.lines={"Garage","Save","Cancel"}; page.choices={0,1,2};
                 return false;
             }
             page.speaker=obj->chest()?"Treasure Chest":"Save Point";
@@ -4536,7 +5522,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     sound::play(0x10a);
                 }
             }
-            else if(view.inventory.collect(obj->id,obj->item,obj->quantity)) {
+            else if(camp.collectBox(*obj)) {
                 sound::play(0x10a);
                 view.opening=obj->id;
                 view.lidTime=0;
@@ -5001,7 +5987,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             }
             throw std::runtime_error("Gate transfer failed "+std::to_string(gate));
         };
-        int facilities=0,residents=0,merchants=0,rooms=0,transfers=0;
+        int facilities=0,residents=0,merchants=0,rooms=0,transfers=0,garages=0;
         for(unsigned file=17489;file<=17943;file+=2) {
             unsigned area=file==17669?6:file==17937?5:file;
             if(!isTown(area) || area==17515) continue;
@@ -5043,6 +6029,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                         reachable=guest.step(0,0) && guest.nearby(test)==&obj;
                     }
                 if(!reachable) throw std::runtime_error("No interaction point for "+std::to_string(obj.id));
+                if(obj.garage>=0) { ++garages; continue; }
                 TownVisit probe;
                 Page page;
                 probe.open(archive,mods,obj,area,camp,page);
@@ -5063,6 +6050,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             }
         }
 
+        if(garages!=6) throw std::runtime_error("Garage count "+std::to_string(garages));
         if(facilities!=9 || rooms!=160 || residents!=232 || merchants!=4 || transfers!=302) throw std::runtime_error("Town coverage "+std::to_string(rooms)+" "+std::to_string(residents)+" "+std::to_string(transfers));
         std::cout<<"Facility saves "<<facilities<<std::endl;
         std::cout<<"Town audit "<<rooms<<" "<<residents<<" "<<merchants<<" "<<transfers<<std::endl;
@@ -5202,6 +6190,22 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 crossGate(3011,17977); crossGate(3010,17975); crossGate(3009,17969);
                 crossGate(3008,17971);
                 auto arkKeys=[&](std::initializer_list<SDL_Keycode> seq) { for(auto k:seq) field_key(k); };
+                // These assisted replays selected 478 and 550 before the
+                // SUB setter corrected their menu order. Verify the item too.
+                auto issueSalvage=[&] {
+                    int actor=roaming.actor;
+                    field_key(SDLK_RETURN);
+                    if(actor==0) field_key(SDLK_DOWN);
+                    if(actor>1 || roaming.step!=BattleMenu::Attack ||
+                       roaming.setup.choice(actor,roaming.selected).item!=Story::weapon[actor])
+                        throw std::runtime_error("Replay equipment selection");
+                    arkKeys({SDLK_RETURN,SDLK_RETURN});
+                };
+                auto leadOrder=[](const BattleSetup& setup,int actor,int index) {
+                    if(actor==0 && setup.count[0]==3 && setup.choice(0,1).item==478 &&
+                       setup.choice(0,2).item==573 && (index==1 || index==2)) return 3-index;
+                    return index;
+                };
                 arkKeys({SDLK_M,SDLK_DOWN,SDLK_DOWN,SDLK_RETURN,SDLK_RIGHT,SDLK_RETURN,SDLK_DOWN,SDLK_LEFT,SDLK_RETURN,
                          SDLK_Z,SDLK_UP,SDLK_UP,SDLK_RETURN});
                 if(camp.mode!=Camp::Items) throw std::runtime_error("Ark inventory");
@@ -5244,7 +6248,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                             field_key(SDLK_RETURN);
                             if(roaming.recipient!=target) field_key(SDLK_RIGHT);
                             field_key(SDLK_RETURN);
-                        } else arkKeys({SDLK_RETURN,SDLK_UP,SDLK_RETURN,SDLK_RETURN});
+                        } else issueSalvage();
                     }
                     for(auto& hit:roaming.turn.hits) std::cout<<"Ark hit "<<int(hit.actor)<<" "<<int(hit.target)<<" "<<hit.delta<<" "<<hit.hp<<std::endl;
                     if(roaming.step!=BattleMenu::Playback) throw std::runtime_error("Ark commands");
@@ -5362,7 +6366,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                                 arkKeys({SDLK_UP,SDLK_RETURN,SDLK_RETURN});
                                 if(roaming.recipient!=target) field_key(SDLK_RIGHT);
                                 field_key(SDLK_RETURN);
-                            } else arkKeys({SDLK_RETURN,SDLK_UP,SDLK_RETURN,SDLK_RETURN});
+                            } else issueSalvage();
                         }
                         if(roaming.step!=BattleMenu::Playback) throw std::runtime_error("Defender orders");
                         for(int t=0;t<1800 && roaming.step==BattleMenu::Playback;++t) roaming.tick(.1f);
@@ -5441,7 +6445,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 }
                 if(script.story.verdeWins!=31 || !room.defenders.empty()) throw std::runtime_error("Verde clear");
                 std::cout<<"Verde kits "<<int(view.inventory.items[852])<<std::endl;
-                if(script.story.stage!=28 || camp.recruited() || script.story.hp!=1 || script.story.fritzHp!=1)
+                if(script.story.stage!=28 || camp.recruited() || script.story.hp!=std::max(1,int(roaming.turn.player.hp)) || script.story.fritzHp!=std::max(1,int(roaming.turn.partner.hp)))
                     throw std::runtime_error("Gouf field return");
                 std::cout<<"Gouf return "<<script.story.stage<<" "<<script.story.hp<<" "<<script.story.fritzHp<<std::endl;
                 // Isolated roster test. The actual post-battle script has already removed Hal.
@@ -5449,6 +6453,8 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 auto guest=afterGouf.story;
                 guest.stage=26;
                 guest.hp=guest.fritzHp=0;
+                guest.halHp=uint16_t(camp.hal.maxHp(guest.halUpgrade)-10);
+                view.inventory.items[852]=8;
                 script.restoreStory(guest);
                 arkKeys({SDLK_M});
                 if(shots) view.capture="hal-party.bmp";
@@ -5611,23 +6617,29 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 view.render(r,room,player,pilot,frame,nullptr,&script.pages.front());
                 // Smoke only. Preview legal orders on copies, then issue the best round through the UI.
                 using Orders=std::array<int,3>;
-                auto planOrders=[](const BattleMenu& start) {
-                    std::array<int,3> best{}, orders{};
-                    int high=-100000000;
+                auto visitOrders=[&](const BattleMenu& start,auto&& visit) {
+                    Orders orders{};
                     auto search=[&](auto&& self,const BattleMenu& m)->void {
                         if(m.step==BattleMenu::Playback) {
                             int score=0;
                             for(auto& e:m.turn.enemies) if(e.id!=0xffff && e.hp>0) score-=3*e.hp+550;
                             for(auto& a:{m.turn.player,m.turn.partner,m.turn.third}) if(a.hp>0) score+=a.hp+180;
-                            if(score>high) { high=score; best=orders; }
+                            visit(m,orders,score);
                             return;
                         }
                         int a=m.actor;
-                        for(int j=-3;j<m.setup.count[a];++j) {
+                        // Fritz no longer has the displaced zero-EN fist.
+                        // Include the legal Defend and Charge orders on these routes.
+                        bool deathArmy=dn24Fight(fixedContact) && fixedContact!=1768;
+                        int first=(fixedContact==1467 || fixedContact==1335 || deathArmy)?-5:-3;
+                        for(int index=first;index<m.setup.count[a];++index) {
+                            int j=leadOrder(m.setup,a,index);
                             auto trial=m;
                             auto& cmd=trial.command;
                             cmd={}; cmd.actor=uint8_t(a); cmd.targets[1]=255;
-                            if(j<0) {
+                            if(j<=-4) {
+                                cmd.kind=uint8_t(1-j); cmd.targets[0]=uint8_t(a);
+                            } else if(j<0) {
                                 int who=-1-j, kit=!m.setup.ally(who).hp;
                                 if(!m.eligible(kit,who) || m.available(kit)<=0) continue;
                                 cmd.kind=4; cmd.item=kit?858:852; cmd.targets[0]=uint8_t(who);
@@ -5654,40 +6666,106 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                         }
                     };
                     search(search,start);
+                };
+                auto planOrders=[&](const BattleMenu& start) {
+                    Orders best{};
+                    int high=-100000000;
+                    visitOrders(start,[&](const BattleMenu&,const Orders& orders,int score) {
+                        if(score>high) { high=score; best=orders; }
+                    });
                     return best;
+                };
+                // DN24 smoke only. A greedy round can leave the team unable to
+                // recover. Keep a bounded set of alternative legal order sequences.
+                // Never assign a preview back to the game. Replay through field_key.
+                auto planDeathArmy=[&](const BattleMenu& start) {
+                    struct Route { BattleMenu menu; std::vector<Orders> inputs; int score; };
+                    std::vector<Route> frontier{{start,{},0}};
+                    constexpr size_t width=24;
+                    for(int round=0;round<50 && !frontier.empty();++round) {
+                        std::vector<Route> next;
+                        for(const auto& path:frontier) {
+                            visitOrders(path.menu,[&](const BattleMenu& m,const Orders& orders,int score) {
+                                if(m.defeated()) return;
+                                bool clear=true;
+                                for(auto& e:m.turn.enemies) if(e.id!=0xffff && e.hp>0) clear=false;
+                                if(clear) score+=1000000;
+                                if(next.size()>=width && score<=next.back().score) return;
+                                // Skip equivalent outcomes reached by different
+                                // inputs. The preview consumes its own stock and EN.
+                                for(const auto& r:next) if(r.score==score &&
+                                    r.menu.turn.rng==m.turn.rng && r.menu.setup.stock==m.setup.stock &&
+                                    r.menu.turn.player.charge==m.turn.player.charge && r.menu.turn.partner.charge==m.turn.partner.charge &&
+                                    r.menu.turn.third.charge==m.turn.third.charge && r.menu.turn.player.hp==m.turn.player.hp &&
+                                    r.menu.turn.partner.hp==m.turn.partner.hp &&
+                                    r.menu.turn.third.hp==m.turn.third.hp) {
+                                    bool same=true;
+                                    for(int i=0;i<5;++i)
+                                        if(r.menu.turn.enemies[i].hp!=m.turn.enemies[i].hp) same=false;
+                                    if(same) return;
+                                }
+                                auto pos=std::find_if(next.begin(),next.end(),[&](auto& r){return r.score<score;});
+                                auto it=next.insert(pos,Route{m,path.inputs,score});
+                                it->inputs.push_back(orders);
+                                if(next.size()>width) next.pop_back();
+                            });
+                        }
+                        for(auto& route:next) {
+                            auto& m=route.menu;
+                            m.step=BattleMenu::Pending;
+                            if(m.won()) {
+                                std::cout<<"DN24 planned "<<fixedContact<<" rounds "<<route.inputs.size()<<std::endl;
+                                return route.inputs;
+                            }
+                            m.advanceRound();
+                        }
+                        frontier=std::move(next);
+                    }
+                    throw std::runtime_error("No DN24 route within search limits");
                 };
                 auto fightContact=[&](bool retryBoss=false) {
                 // Separate deterministic smoke fixture for the five-enemy team.
                 // Deterministic smoke input for the three all-Death Army teams.
-                if(dn24Fight(fixedContact) && fixedContact!=1768) roaming.seed+=250u*0x10dcdu;
-                if(fixedContact==1467) roaming.seed+=3;
+                if(dn24Fight(fixedContact) && fixedContact!=1768) roaming.seed+=642u*0x10dcdu;
+                if(fixedContact==1467) roaming.seed+=3+0x10dcdu;
+                if(fixedContact==1538) roaming.seed+=0x10dcdu;
                 if(fixedContact==1535) roaming.seed+=3; // Smoke fixture for the five-unit siege team.
-                if(fixedContact==1335) roaming.seed+=6; // Deterministic smoke input for team 904.
+                if(fixedContact==1335) roaming.seed+=6+0x10dcdu; // Deterministic smoke input for team 904.
                 // Deterministic inputs for the passive-shield formations, smoke only.
                 if(fixedContact==1329) roaming.seed+=8u*0x10dcdu;
                 if(fixedContact==1325) roaming.seed+=44u*0x10dcdu;
                 if(fixedContact==1334) roaming.seed+=0x10dcdu;
-                // Smoke only. Legal attack and kit orders for the +1 EN Apsalus retry.
+                if(fixedContact==1347) roaming.seed+=2u*0x10dcdu;
+                // Fixed Apsalus retry inputs for the smoke test. Negative orders
+                // select kits (-1 to -3), Defend (-4) or Charge (-5).
                 constexpr Orders replay[]={
-                    {20,0,20},{20,0,20},{-3,0,-3},{20,0,20},{-3,0,20},{-3,0,-3},{-3,0,20},{-3,0,-3},
-                    {-3,0,20},{-3,0,-1},{21,0,20},{-3,0,-1},{-1,0,-3},{-3,0,-3},{-3,0,20},{22,0,20},
-                    {-3,0,-3},{-3,0,-3},{-3,0,-3},{-3,0,-1},{-3,0,-3},{-3,0,20},{22,0,-3},{0,0,-1},
-                    {-3,0,21},{21,0,-3},{0,0,-1},{-3,0,-1},{-3,0,-3},{-3,0,20},{20,0,-3},{-3,0,-3},
-                    {22,0,-3},{0,0,-1},{-3,0,-1},{-3,0,-3},{-3,0,-3},{-3,0,-3},{-3,0,-3},{20,0,-1},
-                    {0,0,-1},{-3,0,20},{-3,0,-3},{-3,0,20},{-1,0,-3},{-3,0,20},{-3,0,-3},{-3,0,-3},
-                    {21,0,20},{0,0,-1},{-3,0,-1},{21,0,-3},{-3,0,21},{-3,0,-3},{-3,0,-3},{20,0,-1},
-                    {-3,0,-3},{-3,0,20},{-3,0,-3},{-3,0,-3},{21,0,20},{20,0,20},{0,0,20},
+                    {20,0,-4},{-4,0,-3},{-3,0,20},{-1,0,20},{-4,0,20},{-3,0,-4},{-3,0,-3},{-3,0,20},
+                    {-1,0,20},{-4,0,20},{-4,0,-1},{-4,0,-1},{-4,0,-1},{-4,0,-1},{21,0,20},{-5,0,20},
+                    {0,0,-1},{-3,0,-3},{-3,0,-3},{-3,0,-4},{-4,0,-1},{-4,0,-1},{-3,0,-4},{-4,0,-1},
+                    {-4,0,-1},{-3,0,-4},{-3,0,-4},{-5,0,-3},{0,0,-1},{-1,0,-3},{20,0,20},{-3,0,0},
+                    {-4,0,-3},{-1,0,-3},{-4,0,20},{-4,0,-1},{-3,0,-3},{20,0,-3},{-3,0,-3},{-1,0,20},
+                    {-4,0,20},{-3,0,20},{-3,0,20},{-1,0,20},{-4,0,20},{-5,0,20},{0,0,20},
                 };
+                std::vector<Orders> planned;
+                if(dn24Fight(fixedContact) && fixedContact!=1768) planned=planDeathArmy(roaming);
                 for(int round=0;round<110;++round) {
-                    auto orders=(guardianBattle || ravineFight(fixedContact) || fixedContact==1337 || fixedContact==1335 || mineFight(fixedContact) || fixedContact>=1462)?planOrders(roaming):std::array<int,3>{};
+                    auto orders=!planned.empty()?planned.at(round):(guardianBattle || ravineFight(fixedContact) || fixedContact==1337 || fixedContact==1335 || mineFight(fixedContact) || fixedContact>=1462)?planOrders(roaming):std::array<int,3>{};
                     if(retryBoss) {
                         if(round>=int(std::size(replay))) throw std::runtime_error("Apsalus replay length");
                         orders=replay[round];
+                        if(orders[0]>=0) orders[0]=orders[0]/10*10+leadOrder(roaming.setup,0,orders[0]%10);
                     }
                     for(int i=0;i<3 && roaming.step!=BattleMenu::Playback;++i) {
                         roaming.tick(.2f);
                         if(guardianBattle || ravineFight(fixedContact) || fixedContact==1337 || fixedContact==1335 || mineFight(fixedContact) || fixedContact>=1462) {
                             int j=orders[roaming.actor];
+                            if(j<=-4) {
+                                field_key(SDLK_RIGHT);
+                                roaming.tick(.25f);
+                                if(j==-5) field_key(SDLK_DOWN);
+                                field_key(SDLK_RETURN);
+                                continue;
+                            }
                             if(j<0) {
                                 int who=-1-j;
                                 arkKeys({SDLK_UP,SDLK_RETURN});
@@ -5716,7 +6794,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                         }
                         field_key(SDLK_RETURN);
                         for(int j=0;j<roaming.setup.count[roaming.actor] && roaming.step==BattleMenu::Attack;++j) {
-                            field_key(SDLK_UP);
+                            field_key(leadOrder(roaming.setup,roaming.actor,2)==1?SDLK_DOWN:SDLK_UP);
                             field_key(SDLK_RETURN);
                         }
                         if(roaming.step!=BattleMenu::Target) throw std::runtime_error("Guardian order");
@@ -5913,7 +6991,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                         if(initialTeam.count[2]!=5 || initialTeam.choice(2,0).item!=531 ||
                            initialTeam.choice(2,1).item!=480 || initialTeam.choice(2,2).item!=447 ||
                            initialTeam.choice(2,3).item!=447 || initialTeam.choice(2,4).item!=574 ||
-                           initialTeam.thirdPositions!=std::array<uint16_t,6>{0,1,4,3,5,0})
+                           initialTeam.positions[2]!=std::array<uint16_t,7>{0,1,4,3,5,0,0})
                             throw std::runtime_error("GM Command mounts");
                         for(int i=0;i<2;++i) {
                             roaming.tick(.2f);
@@ -5951,7 +7029,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                            initialTeam.credits!=2000 || initialTeam.experience!=5000 || script.story.stage!=134)
                             throw std::runtime_error("Apsalus retry");
                         std::cout<<"Apsalus retry "<<script.story.stage<<" "<<script.story.credits<<" "<<roaming.setup.opponents[2].hp<<std::endl;
-                        roaming.seed+=158u*0x10dcdu;
+                        roaming.seed+=3503u*0x10dcdu;
                         fightContact(true);
                         if(fixedContact || script.story.credits!=beforeFight.credits+2000 ||
                            script.story.stage!=135 || room.area!=4) throw std::runtime_error("Apsalus settlement");
@@ -5964,7 +7042,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                             throw std::runtime_error("Ravine retry settlement");
                         std::cout<<"Ravine retry "<<id<<" "<<script.story.stage<<" "<<script.story.credits<<std::endl;
                         // Deterministic retry inputs for the smoke replay only.
-                        roaming.seed+=(id==1338?467u:1u)*0x10dcdu;
+                        roaming.seed+=(id==1338?524u:1u)*0x10dcdu;
                         fightContact();
                         if(fixedContact || script.story.credits!=beforeFight.credits+initialTeam.credits ||
                            script.story.stage!=(id==1341?133:132) || !slot.write(checkpoint()) ||
@@ -6098,6 +7176,47 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 crossGate(3268,18643);
                 crossGate(3268,18645);
                 if(room.contact.id) throw std::runtime_error("Gavenger repeated");
+                {
+                    auto beforeGarage=checkpoint();
+                    auto previousOrder=camp.order;
+                    auto previousPlayer=player;
+                    auto previousActive=active;
+                    interactDungeon(2761);
+                    if(!prompt || prompt->choices.size()!=3) throw std::runtime_error("G System garage terminal");
+                    field_key(SDLK_RETURN);
+                    if(prompt || camp.mode!=Camp::GarageMenu || !camp.limitedBay)
+                        throw std::runtime_error("G System garage menu");
+                    if(shots) view.capture="garage-units.bmp";
+                    view.render(r,room,player,pilot,frame);
+                    field_key(SDLK_RETURN); field_key(SDLK_RETURN);
+                    if(camp.bay!=Camp::Bay::Slots) throw std::runtime_error("Garage part selection");
+                    if(shots) view.capture="garage-parts.bmp";
+                    view.render(r,room,player,pilot,frame);
+                    for(int i=0;i<3;++i) field_key(SDLK_Z);
+                    if(camp.mode!=Camp::Closed) throw std::runtime_error("Garage close");
+                    bool entered=false;
+                    for(auto& t:room.triggers) if(t.id==1257) {
+                        auto& v=t.face.vertices;
+                        float x=(v[0][0]+v[1][0]+v[2][0])/3,z=(v[0][1]+v[1][1]+v[2][1])/3;
+                        auto& p=t.face.plane;
+                        player.pos={x,-(p[0]*x+p[2]*z+p[3])/p[1],z};
+                        active=0;
+                        if(player.trigger(room)==1257 && events()) { entered=true; break; }
+                    }
+                    if(!entered || camp.bay!=Camp::Bay::Fabricate) throw std::runtime_error("G System trigger");
+                    if(shots) view.capture="garage-system.bmp";
+                    view.render(r,room,player,pilot,frame);
+                    field_key(SDLK_RETURN); field_key(SDLK_DOWN); field_key(SDLK_RETURN); field_key(SDLK_Z);
+                    if(view.inventory.items[892] || view.inventory.items[902] || camp.suit(-1).parts[0]!=9)
+                        throw std::runtime_error("G System 02 Gouf");
+                    auto tmp=slot.entry(1,14);
+                    auto built=checkpoint();
+                    if(!tmp.write(built) || tmp.read(worldStatus)!=built) throw std::runtime_error("G System build save");
+                    script.story=beforeGarage.story; view.inventory=beforeGarage.inventory;
+                    camp.order=previousOrder; camp.bayUnits.clear(); camp.restoreBuilds();
+                    player=previousPlayer; active=previousActive;
+                    std::cout<<"G System 02 garage and Gouf save passed"<<std::endl;
+                }
                 crossGate(3268,18643);
                 crossGate(3267,18641);
                 if(room.contact.id) throw std::runtime_error("G System 02 repeated Aeon");
@@ -6174,7 +7293,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                          <<initialTeam.choice(2,1).item<<" "<<initialTeam.choice(2,2).item<<" "<<initialTeam.choice(2,3).item<<" "
                          <<initialTeam.choice(2,4).item<<" "<<party60.tremmieExp<<std::endl;
                 if(initialTeam.third.id!=3 || initialTeam.thirdParts[0]!=1 || !party60.tremmieExp ||
-                   party60.aeonHp!=savedAeon || party60.aeonExp!=savedExp || !slot.write(checkpoint()) ||
+                   party60.aeonHp!=savedAeon || party60.aeonExp!=uint16_t(savedExp+initialTeam.experience) || !slot.write(checkpoint()) ||
                    slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Tremmie settlement");
                 camp.cmd=4;
                 arkKeys({SDLK_M,SDLK_RETURN,SDLK_DOWN,SDLK_DOWN,SDLK_RETURN,SDLK_M});
@@ -6314,13 +7433,13 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 fightDefender(1328);
                 std::cout<<"Gavenger party "<<initialTeam.third.id<<" "<<initialTeam.thirdParts[0]<<" "
                          <<initialTeam.thirdMax<<" "<<initialTeam.count[2];
-                for(int i=0;i<initialTeam.count[2];++i) std::cout<<" "<<initialTeam.choice(2,i).item<<"/"<<int(initialTeam.thirdPositions[i]);
+                for(int i=0;i<initialTeam.count[2];++i) std::cout<<" "<<initialTeam.choice(2,i).item<<"/"<<int(initialTeam.positions[2][i]);
                 std::cout<<" "<<party60.gavengerExp<<std::endl;
-                if(initialTeam.third.id!=4 || initialTeam.thirdParts[0]!=10 || party60.gavengerExp!=220 ||
+                if(initialTeam.third.id!=4 || initialTeam.thirdParts[0]!=10 || party60.gavengerExp!=uint16_t(reserveBefore.gavengerExp+220) ||
                    initialTeam.count[2]!=3 || initialTeam.choice(2,0).item!=552 || initialTeam.choice(2,1).item!=488 ||
-                   initialTeam.choice(2,2).item!=593 || initialTeam.thirdPositions!=std::array<uint16_t,6>{0,1,5,0,0,0} ||
-                   party60.aeonHp!=reserveBefore.aeonHp || party60.aeonExp!=reserveBefore.aeonExp ||
-                   party60.tremmieHp!=reserveBefore.tremmieHp || party60.tremmieExp!=reserveBefore.tremmieExp ||
+                   initialTeam.choice(2,2).item!=593 || initialTeam.positions[2]!=std::array<uint16_t,7>{0,1,5,0,0,0,0} ||
+                   party60.aeonHp!=reserveBefore.aeonHp || party60.aeonExp!=uint16_t(reserveBefore.aeonExp+initialTeam.experience) ||
+                   party60.tremmieHp!=reserveBefore.tremmieHp || party60.tremmieExp!=uint16_t(reserveBefore.tremmieExp+initialTeam.experience) ||
                    !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Gavenger settlement");
                 crossGate(3658,17989);
                 crossGate(3661,17991);
@@ -6388,12 +7507,12 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 fightDefender(1525);
                 std::cout<<"Rezner party "<<initialTeam.third.id<<" "<<initialTeam.thirdParts[0]<<" "
                          <<initialTeam.thirdMax<<" "<<initialTeam.count[2];
-                for(int i=0;i<initialTeam.count[2];++i) std::cout<<" "<<initialTeam.choice(2,i).item<<"/"<<int(initialTeam.thirdPositions[i]);
+                for(int i=0;i<initialTeam.count[2];++i) std::cout<<" "<<initialTeam.choice(2,i).item<<"/"<<int(initialTeam.positions[2][i]);
                 std::cout<<" "<<party60.reznerExp<<std::endl;
                 if(initialTeam.third.id!=7 || initialTeam.thirdParts[0]!=13 || initialTeam.count[2]!=2 ||
                    initialTeam.choice(2,0).item!=538 || initialTeam.choice(2,1).item!=424 ||
-                   initialTeam.thirdPositions!=std::array<uint16_t,6>{0,4,0,0,0,0} || party60.reznerExp!=420 ||
-                   party60.gavengerHp!=beforeGyan.gavengerHp || party60.gavengerExp!=beforeGyan.gavengerExp ||
+                   initialTeam.positions[2]!=std::array<uint16_t,7>{0,4,0,0,0,0,0} || party60.reznerExp!=uint16_t(beforeGyan.reznerExp+420) ||
+                   party60.gavengerHp!=beforeGyan.gavengerHp || party60.gavengerExp!=uint16_t(beforeGyan.gavengerExp+initialTeam.experience) ||
                    !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Rezner settlement");
                 fightDefender(1526); fightDefender(1527);
                 crossGate(3073,18201);
@@ -6816,13 +7935,14 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 view.render(r,room,player,pilot,0.f);
                 field_key(SDLK_M);
                 camp.cmd=camp.who=0;
+                auto liFangBefore=party60.liFangExp;
                 auto reserveDom=party60.gavengerHp;
                 auto reserveExp=party60.gavengerExp;
                 party60.liFangUpgrade=8;
                 fightDefender(1341);
                 if(initialTeam.third.id!=6 || initialTeam.thirdParts!=std::array<uint16_t,6>{3,198,224,126,130,42} ||
-                   initialTeam.count[2]!=2 || initialTeam.gear[14].item!=614 || party60.liFangExp!=1000 ||
-                   party60.gavengerHp!=reserveDom || party60.gavengerExp!=reserveExp)
+                   initialTeam.count[2]!=2 || initialTeam.gear[14].item!=614 || party60.liFangExp!=uint16_t(liFangBefore+1000) ||
+                   party60.gavengerHp!=reserveDom || party60.gavengerExp!=uint16_t(reserveExp+initialTeam.experience))
                     throw std::runtime_error("Guncannon loadout or settlement");
                 std::cout<<"Li Fang party "<<initialTeam.third.id<<" "<<initialTeam.thirdParts[0]<<" "
                          <<initialTeam.count[2]<<" "<<initialTeam.gear[14].item<<" "<<party60.liFangExp<<std::endl;
@@ -6839,6 +7959,19 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 if(slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Ravine upper save");
                 field_key(SDLK_RETURN);
                 ravineRoom(3677,18023);
+                // Smoke inventory. Apply attack kits through the normal camp
+                // path so the boss fixture exercises tuning and persistence.
+                view.inventory.items[889]=16;
+                camp.refresh();
+                for(int member:{0,2}) for(int level=0;level<8;++level) {
+                    camp.cmd=0;
+                    arkKeys({SDLK_M,SDLK_RETURN});
+                    camp.cursor=int(std::find(camp.order.begin(),camp.order.end(),889u)-camp.order.begin());
+                    field_key(SDLK_RETURN);
+                    for(int i=0;i<3 && camp.who!=member;++i) field_key(SDLK_DOWN);
+                    arkKeys({SDLK_RETURN,SDLK_M});
+                    if(camp.tuning(889,member)!=level+1) throw std::runtime_error("Attack tuning before Apsalus");
+                }
                 fightDefender(1337);
                 if(party60.stage!=135 || room.area!=4 || party60.liFangJoined() || party60.thirdSlot==4 ||
                    !party60.fritzAway() || !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
@@ -7227,7 +8360,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         std::cout<<"World victory "<<targets<<" "<<actors<<" "<<script.story.hp<<" "<<initialTeam.experience<<" "<<initialTeam.credits<<std::endl;
         if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
             throw std::runtime_error("World victory checkpoint");
-        script.story=beforeFight.story;
+        script.restoreStory(beforeFight.story);
         for(int team:{11,235}) {
             startBattle(formation(team),walker.terrain);
             roaming.tick(.2f);
@@ -7267,6 +8400,14 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         if(camp.mode!=Camp::Equip || script.story.owner!=std::array<uint16_t,2>{1,2})
             throw std::runtime_error("Party equipment assignment");
         campFrame("party-equip.bmp");
+        keys({SDLK_TAB,SDLK_RETURN,SDLK_RIGHT,SDLK_RETURN});
+        if(camp.mode!=Camp::EquipmentBoard || script.story.layout[0][4]!=2)
+            throw std::runtime_error("Equipment board input");
+        campFrame("party-grid.bmp");
+        keys({SDLK_RETURN,SDLK_LEFT,SDLK_Z});
+        if(script.story.layout[0][4]!=2 || camp.held!=-1)
+            throw std::runtime_error("Equipment board rollback");
+        keys({SDLK_TAB});
         keys({SDLK_Z,SDLK_DOWN,SDLK_RETURN,SDLK_DOWN});
         campFrame("fritz-status.bmp");
         keys({SDLK_Z,SDLK_DOWN,SDLK_RETURN,SDLK_RIGHT,SDLK_RETURN});
@@ -7275,7 +8416,9 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         if(script.story.reserve || camp.mode!=Camp::Closed) throw std::runtime_error("Active assignment");
         view.render(r,room,player,pilot,0.f);
         startBattle(probe,walker.terrain);
-        if(!initialTeam.paired() || initialTeam.choice(0,2).item!=478 || initialTeam.choice(1,1).item!=550)
+        if(!initialTeam.paired() || initialTeam.count[0]!=3 || initialTeam.count[1]!=1 ||
+           initialTeam.choice(0,0).item!=609 || initialTeam.choice(0,1).item!=478 ||
+           initialTeam.choice(0,2).item!=573 || initialTeam.choice(1,0).item!=550)
             throw std::runtime_error("Loadout did not reach battle");
         {
             auto test=roaming;
@@ -7305,7 +8448,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 if(roaming.actor || roaming.queued.actor!=255) throw std::runtime_error("Order cancellation");
                 roaming.tick(.2f);
             }
-            if(roaming.setup.player.hp) keys({SDLK_RETURN,SDLK_UP,SDLK_RETURN,SDLK_RETURN});
+            if(roaming.setup.player.hp) keys({SDLK_RETURN,SDLK_DOWN,SDLK_RETURN,SDLK_RETURN});
             if(roaming.setup.partner.hp) {
                 roaming.tick(.2f);
                 keys({SDLK_RETURN,SDLK_UP});
@@ -7399,7 +8542,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         keys({SDLK_RETURN,SDLK_M});
         if(script.story.fritzHp!=camp.maxFor(1) || view.inventory.items[852]+1!=disabled.inventory.items[852])
             throw std::runtime_error("Fritz field repair");
-        script.story=stockParty.story;
+        script.restoreStory(stockParty.story);
         view.inventory=stockParty.inventory;
         camp.order=stockOrder;
         camp.refresh(); camp.cmd=camp.cursor=camp.who=0;

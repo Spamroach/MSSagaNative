@@ -22,3 +22,6 @@
 !/START-HERE.txt
 !/DEVELOPER_TOOLS.md
 !/THIRD-PARTY.txt
+!/equipment/
+/equipment/*
+!/equipment/grid.h

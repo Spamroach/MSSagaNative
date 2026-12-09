@@ -1,4 +1,3 @@
-#line 2 "encounter_model.inl"
 // func_0011C020 / func_0011F920. Read integer properties in the
 // frame's RenderWare User Data plugin. The ELF blend table at 0x3B3ED8
 // maps mode 1 to SRCALPHA/INVSRCALPHA and 3 to SRCALPHA/ONE.
@@ -202,7 +201,8 @@ void field_object(Room& room,const std::filesystem::path& archive,const std::fil
             obj.item=0;
             return;
         }
-        valid(obj.item<983 && obj.quantity && obj.quantity<=99 && m[p+2]<4);
+        valid(obj.item<983 && obj.quantity && obj.quantity<=99 && m[p+2]<=4);
+        obj.fullSuit=m[p+2]==4;
         auto global=load_asset(archive,mods,14);
         auto name=slice(global.bytes,word(global.bytes,20)+40*obj.item,30);
         for(auto c:name) { if(!c) break; obj.name+=char(c); }

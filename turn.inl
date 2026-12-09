@@ -156,7 +156,7 @@ struct FirstTurn {
         if(id<3 && setup.terrain) {
             for(int i=0;i<setup.count[id];++i) {
                 items[i]=setup.choice(id,i).item;
-                mounts[i]=id==2?setup.thirdPositions[i]:u16(func_00562130(items[i]));
+                mounts[i]=setup.positions[id][i];
             }
             return setup.count[id];
         }
@@ -198,16 +198,16 @@ struct FirstTurn {
             return;
         }
         if(c->unkD==2) {
-            // SENTO func_00557128 case 2, ComonNaibu_GetTechKaihukuryo kinds 14 and 12.
+            // SENTO func_00557128 case 2, ComonNaibu_GetTechKaihukuryo kinds 14, 12 and 11.
             u8 user=c->unk0,target=c->unk1[0];
-            require(user<3 && target<3 && (c->unkE==18 || c->unkE==19));
+            require(user<3 && target<3 && (c->unkE>=18 && c->unkE<=20));
             auto& list=setup.repairs[user];
             auto it=std::find_if(list.begin(),list.end(),[&](auto& t){return t.id==c->unkE;});
             require(it!=list.end());
             auto& caster=unit(user);
             if(!caster.charge || caster.tp<it->tp || !unit(target).hp) return;
             int stat=setup.intelligence[user];
-            int amount=c->unkE==18?35+int(roll(11))+stat/2:(180+int(roll(21))+stat)*3/2;
+            int amount=c->unkE==20?Naibu_GetMaxHp(target):c->unkE==18?35+int(roll(11))+stat/2:(180+int(roll(21))+stat)*3/2;
             int before=unit(target).hp;
             int after=Naibu_HpZogen(target,std::min(amount,Naibu_GetMaxHp(target)-before));
             caster.tp-=u16(it->tp);

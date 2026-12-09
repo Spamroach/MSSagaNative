@@ -20,7 +20,7 @@ struct TurnHit {
     bool counter{};
     bool closeAttack{};
     bool selfAction() const { return item==0xffff && (code==4 || code==5); }
-    bool healing() const { return item==852 || item==858 || item==18 || item==19; }
+    bool healing() const { return item==852 || item==858 || (item>=18 && item<=20); }
     bool melee() const { return closeAttack || counter; }
     float contact() const { return counter?.50777775f:melee()?.84f:1.0f; }
     float damageTime() const { return contact()+(counter?.20222225f:.21f); }
@@ -54,9 +54,9 @@ struct BattleSetup {
     uint8_t strategy{}, enemyIntent{};
     static constexpr uint32_t firstSeed=0x3dbdc949u;
     std::array<Fighter,2> stats{};
-    std::array<Attack,20> gear{};
+    std::array<Attack,35> gear{};
     Combatant partner, third;
-    std::array<uint16_t,6> thirdParts{};
+    std::array<uint16_t,6> leadParts{},partnerParts{},thirdParts{};
     Fighter partnerStats{}, thirdStats{};
     int partnerMax{}, thirdMax{};
     const char* thirdName() const { return third.id==6?"Li Fang":third.id==7?"Rezner":third.id==4?"Gavenger":third.id==3?"Tremmie":third.id==1?"Aeon":"Hal"; }
@@ -67,8 +67,8 @@ struct BattleSetup {
         return -1;
     }
     std::array<int,2> stock{};
-    std::array<std::array<int,6>,3> equipped{{{0,1},{0},{14,15,16,17,18,19}}};
-    std::array<uint16_t,6> thirdPositions{};
+    std::array<std::array<int,7>,3> equipped{{{0,1},{0},{14,15,16,17,18,19}}};
+    std::array<std::array<uint16_t,7>,3> positions{};
     int count[3]{2,1,2};
     bool paired() const { return partner.id!=0xffff; }
     const Attack& choice(int who,int index) const { return gear.at(equipped.at(who).at(index)); }
@@ -110,6 +110,7 @@ struct BattleMenu {
         return unit.charge && unit.tp>=setup.repairs[actor].at(index).tp;
     }
     void submit();
+    void advanceRound();
     bool defeated() const { return turn.player.hp<=0 && (!setup.paired() || turn.partner.hp<=0) && (!setup.recruited() || turn.third.hp<=0); }
     enum Step { Commands, Attack, Target, Playback, Pending, Items, Recipient, Techniques, TechTarget } step{Commands};
     SntCmdWork wheel;
@@ -135,15 +136,26 @@ struct BattleMenu {
     void tick(float dt);
     bool input(uint16_t pad);
 };
+using EquipmentRules=std::array<std::array<uint16_t,52>,13>;
 struct Starter {
     std::array<uint16_t,6> parts{};
-    std::array<uint16_t,6> mounts{};
+    std::array<uint16_t,6> mounts{},positions{};
+    // Runtime board keys per physical mount. Never serialized into a save.
+    using MountKeys=std::array<uint16_t,6>;
+    MountKeys mountKeys{0xffff,0xffff,0xffff,0xffff,0xffff,0xffff};
     std::array<int,5> stats{};
     int tp{}, cost{}, bodyHp{};
-    // ComonNaibu_CulcKaizoParam, durability branch. Each step truncates the cumulative gain.
+    int bodyMelee{}, bodyRanged{}, bodySpeed{};
+    // SUB ComonNaibu_CulcKaizoParam. Each step truncates the cumulative gain.
+    int tuned(int stat,int level) const {
+        int base=stat==1?bodyMelee:stat==2?bodyRanged:bodySpeed;
+        return stats[stat]+int(base*(stat==4?8.f:5.f)/100.f*level+(stat==4?2:3)*level);
+    }
     int maxHp(int level) const { return stats[0]+int(bodyHp*10.f/100.f*level+10*level); }
 };
+void verifyPartyCommands(const Bytes& global);
+void validateAssignedGear(const Bytes& global,const Story& story,const EquipmentRules& rules);
 void verifyBattleSlots(const BattleSetup& setup);
-Starter starter(const Bytes& global,unsigned pilot=0);
-BattleSetup firstBattle(const Bytes& global, const Bytes& sento, const std::array<unsigned,5>& enemies,unsigned durability=0,unsigned terrain=0,const Story* story=nullptr);
+Starter starter(const Bytes& global,unsigned pilot=0,const SuitBuild* build=nullptr,const Story::Loadout* added=nullptr,const EquipmentRules* rules=nullptr,const Story* quick=nullptr);
+BattleSetup firstBattle(const Bytes& global, const Bytes& sento, const std::array<unsigned,5>& enemies,unsigned durability=0,unsigned terrain=0,const Story* story=nullptr,const EquipmentRules* rules=nullptr);
 }

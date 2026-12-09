@@ -2,6 +2,12 @@
 
 Experimental, unofficial Windows x64 port of *MS Saga: A New Dawn*. The automated story route covers stages through 156. Continuous play from a new save and full PS2 parity remain unverified.
 
+## Garage customization
+
+The garage supports part and equipment swaps, tuning, pilot reassignment and suit storage. Builds retain both weapon hands and integrated weapon order across saves. Pilot exchanges carry that order with the suit. Retrieving a stored suit rebuilds its integrated weapons in the game's default order.
+
+The town engineer menu still differs from the PS2 version. The PS2 paint editor, suit naming keyboard and automatic parts setup remain open. Back up saves before switching between executable versions. Older executables can reject a suit saved with left-first integrated weapon order.
+
 ## Play on Windows 10 or 11 (x64)
 
 1. [Download the portable ZIP](https://github.com/Spamroach/MSSagaNative/releases/latest/download/MSSagaNative-Windows-x64.zip) and unzip it into its own writable folder. The GitHub source archives are for developers.
@@ -46,10 +52,13 @@ After the tutorial, Fritz joins in a Zaku I. Press **M** on the field to open ca
 
 - **Equip** assigns the salvaged Zaku Machine Gun and Iron Axe. Select a row with Up/Down, choose the GM pilot, Fritz or Bag with Left/Right and confirm. Each item has one owner. Knuckle and the GM's Head Vulcan stay available.
 - **Switch** moves Fritz between active duty and reserve. **Status** uses Up/Down to change pilots and Left/Right to switch between pilot and suit details.
-- **Item** lets you target an active suit. A Repair Kit restores up to 150 HP to an operational suit. A Regeneration Kit restores 50 HP to a disabled suit. Armor upgrades are applied separately.
-- During a world encounter, issue orders to each active pilot. Use **Fight**, **Item**, or a learned **Technique** and confirm a target. Repair and High Repair cost 1 EN plus the TP shown in battle. Other techniques and Boost attacks remain incomplete. Press **Z** on Fritz's command screen to revise the first order. Inventory changes commit on victory. Retry restores the pre-battle state.
+- **Item** lets you target an active suit. A Repair Kit restores up to 150 HP to an operational suit. A Regeneration Kit restores 50 HP to a disabled suit. Tuning items 888–890 improve durability, attack or mobility.
+- **Tech** opens field recovery once Fritz joins. Use Left/Right to choose a pilot and Up/Down to choose a learned recovery technique. Confirm a target for single-suit recovery. Group techniques spend TP once.
+- During a world encounter, issue orders to each active pilot. Use **Fight**, **Item**, or a learned **Technique** and confirm a target. Repair, High Repair and Full Repair cost 1 EN plus the TP shown in battle. Other techniques and Boost attacks remain incomplete. Press **Z** on Fritz's command screen to revise the first order. Inventory changes commit on victory. Retry restores the pre-battle state.
 
-Saves preserve equipment assignments, reserve choice, HP, TP expenditure, EXP and upgrades. Back up your save before switching versions. The current build reads older checkpoint formats, but earlier releases may reject newer saves.
+Joined pilots earn EXP in reserve as well as in battle. Knocked-out combatants miss that battle’s award. The game reads each pilot’s starting EXP, level thresholds and learned abilities from your disc. Levels stop at 50 and EXP at 5,000,000. Some learned abilities still lack a usable command.
+
+Saves preserve equipment assignments, reserve choice, HP, TP expenditure, EXP, randomized stat growth and upgrades. Older saves use their recorded EXP plus each pilot’s starting EXP. Growth rolls for prior levels are reconstructed deterministically. EXP lost to the old 65,535 limit cannot be recovered. Back up your save before switching versions. The current build reads older checkpoint formats, but earlier releases may reject newer saves.
 
 ## Visiting Marie
 

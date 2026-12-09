@@ -19,6 +19,7 @@ add_executable(MSSagaPC game.rc preferences.cpp main.cpp assets.cpp title.cpp na
 target_include_directories(MSSagaPC PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/recovered")
 target_compile_features(MSSagaPC PRIVATE cxx_std_20)
 target_compile_options(MSSagaPC PRIVATE /W4 /utf-8)
+target_link_options(MSSagaPC PRIVATE /STACK:8388608)
 target_link_libraries(MSSagaPC PRIVATE SDL3::SDL3-shared d3d11 d3dcompiler ole32)
 add_custom_command(TARGET MSSagaPC POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:SDL3::SDL3-shared>" "$<TARGET_FILE_DIR:MSSagaPC>"

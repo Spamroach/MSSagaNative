@@ -56,6 +56,54 @@ struct FieldInventory {
     }
     bool operator==(const FieldInventory&) const = default;
 };
+// GLB_DATA 1DA8[11] and BD8[45]. Item order is body, shoulders,
+// arms, legs, then four options. An absent record uses the disc defaults.
+struct SuitBuild {
+    static constexpr uint16_t empty=0xffff;
+    std::array<uint16_t,10> parts{empty,empty,empty,empty,empty,empty,empty,empty,empty,empty};
+    static constexpr uint8_t fromStock=11; // clear handheld mounts on transfer from BD8
+    // The US templates have at most four occupied slots. Preserve their
+    // original indices in the high nibble so identical items stay distinct.
+    uint8_t source=0xff;
+    unsigned templateId() const { return source&15; }
+    unsigned detached() const { return source>>4; }
+    void detach(unsigned mask) { source|=uint8_t(mask<<4); }
+    // Stored HP tuning is 0..8. Older records always have this high bit
+    // clear, corresponding to SUB's default right-then-left rebuild.
+    uint8_t hp:7 = 0;
+    uint8_t leftFirst:1 = 0;
+    uint8_t attack{},mobility{};
+    bool present() const { return source!=0xff; }
+    bool complete() const { return present() && parts[3]!=empty && parts[4]!=empty && parts[5]!=empty; }
+    bool operator==(const SuitBuild&) const = default;
+};
+struct Garage {
+    std::array<SuitBuild,11> pilot{};
+    std::array<SuitBuild,45> stock{};
+    uint16_t sniperSlot{},gundamSlot{}; // one-based reward locations, zero before migration
+    bool valid() const {
+        auto check=[](const SuitBuild& b,bool active) {
+            if(!b.present()) return b==SuitBuild{};
+            // Original removable mount bits per GLB template, excluding built-in fists.
+            constexpr unsigned removable[]={0,6,0,15,3,1,0,3,3,3,7,0};
+            if(b.templateId()>SuitBuild::fromStock || (b.detached()&~removable[b.templateId()]) ||
+               (!active && (b.detached() || b.leftFirst)) || b.hp>8 || b.attack>8 || b.mobility>8 || b.parts[0]>=39) return false;
+            if(active && (!b.complete() || b.hp || b.attack || b.mobility)) return false;
+            constexpr unsigned low[]={0,174,221,78,127,39,351,351,351,351};
+            constexpr unsigned high[]={39,221,268,127,174,78,412,412,412,412};
+            for(int i=0;i<10;i++) if(b.parts[i]!=SuitBuild::empty &&
+                (b.parts[i]<low[i] || b.parts[i]>=high[i])) return false;
+            return true;
+        };
+        if(sniperSlot>stock.size() || gundamSlot>stock.size() ||
+           (sniperSlot && (!stock[sniperSlot-1].present() || sniperSlot==gundamSlot)) ||
+           (gundamSlot && !stock[gundamSlot-1].present())) return false;
+        for(auto& b:pilot) if(!check(b,true)) return false;
+        for(auto& b:stock) if(!check(b,false)) return false;
+        return true;
+    }
+    bool operator==(const Garage&) const = default;
+};
 struct Story {
     uint16_t stage=1,hp=0,experience=0,legacyCredits=0,companion=0xffff;
     // A/B checkpoints end before these fields. A missing companion HP means full.
@@ -76,6 +124,51 @@ struct Story {
     uint16_t liFangHp=0xffff, liFangExp{}, liFangUpgrade{}, taigaDoor{}; // Scriptdl event array 99[8], previously reserved.
     // Native a/b saves append TP expenditure by pilot. Y/Z records end here.
     std::array<uint16_t,12> spentTp{};
+    // c/d append the high EXP words and the actual randomized gains.
+    struct Growth {
+        uint16_t high{}, level{};
+        std::array<uint16_t,6> gains{};
+        bool operator==(const Growth&) const = default;
+    };
+    std::array<Growth,11> growth{};
+    std::array<uint16_t,3> otherExp{}; // Lapis, Bazuli, Vargas
+    std::array<uint8_t,11> attackLevel{}, mobilityLevel{};
+    uint32_t menuRng=1;
+    Garage garage{}; // e/f saves append the build records
+    using Layout=std::array<uint8_t,6>;
+    std::array<Layout,11> layout{}; // g/h append per-mount board origins
+    uint16_t layoutReserved{};
+    // i/j append removable inventory equipment. Position is the recovered
+    // SUB mount type (3 and 4 distinguish hands), origin is 1+x+8*y.
+    struct AddedMount {
+        uint16_t item{};
+        uint8_t position{}, origin{};
+        bool operator==(const AddedMount&) const = default;
+        bool valid() const {
+            if(!item) return !position && !origin;
+            if(!origin || origin>64 || item<412 || item>572) return false;
+            if(item<435) return position==4;
+            if(item<457) return position==3 || position==4;
+            return position==(item<477?2:item<531?1:0);
+        }
+    };
+    using Loadout=std::array<AddedMount,6>;
+    std::array<Loadout,11> added{};
+    unsigned reservedGear(unsigned item) const {
+        unsigned count=0;
+        for(int k=0;k<2;++k) if(owner[k] && weapon[k]==item) ++count;
+        if(item>=412 && item<=572) for(auto& suit:added)
+            for(auto& mount:suit) if(mount.item==item) ++count;
+        return count;
+    }
+    uint16_t& expLow(unsigned id) {
+        switch(id) {
+        case 0:return experience; case 1:return aeonExp; case 2:return fritzExp;
+        case 3:return tremmieExp; case 4:return gavengerExp; case 6:return liFangExp;
+        case 7:return reznerExp; case 8:return halExp;
+        default:return otherExp.at(id==5?0:id==9?1:2);
+        }
+    }
     int currentTp(unsigned pilot,int maximum) const {
         return spentTp.at(pilot)<maximum ? maximum-spentTp[pilot] : 0;
     }
@@ -103,10 +196,13 @@ struct Story {
     uint16_t thirdHp() const { return thirdSlot==5?halHp:thirdSlot==4?liFangHp:thirdSlot==3?reznerHp:thirdSlot==2?gavengerHp:thirdSlot?tremmieHp:aeonActive()?aeonHp:halHp; }
     uint16_t thirdUpgrade() const { return thirdSlot==5?halUpgrade:thirdSlot==4?liFangUpgrade:thirdSlot==3?reznerUpgrade:thirdSlot==2?gavengerUpgrade:thirdSlot?tremmieUpgrade:aeonActive()?aeonUpgrade:halUpgrade; }
     bool halActive() const { return stage==25 || stage==26; }
+    // Preserve the two legacy owner codes. Other assignments follow pilot IDs.
+    static constexpr int ownerCode(int id) { return id==0?1:id==2?2:id+2; }
+    static constexpr int ownerPilot(int code) { return code==1?0:code==2?2:code-2; }
     static constexpr unsigned weapon[2]{478,550};
     bool operator==(const Story&) const = default;
 };
-static_assert(sizeof(Story)==112 && offsetof(Story,spentTp)==88 && offsetof(Story,liFangHp)==80 && offsetof(Story,reznerHp)==72 && offsetof(Story,gavengerHp)==64 && offsetof(Story,samniaSeen)==60 && offsetof(Story,tremmieHp)==52 && offsetof(Story,system02)==48 && offsetof(Story,bountyPaid)==44 && offsetof(Story,dockSeen)==40 && offsetof(Story,credits)==36 && offsetof(Story,aeonHp)==30 && offsetof(Story,halHp)==24 && offsetof(Story,verdeWins)==22 && offsetof(Story,fritzHp)==10);
+static_assert(sizeof(SuitBuild)==24 && sizeof(Story)==2000 && offsetof(Story,added)==1736 && offsetof(Story,layout)==1668 && offsetof(Story,garage)==320 && offsetof(Story,growth)==112 && offsetof(Story,spentTp)==88 && offsetof(Story,liFangHp)==80 && offsetof(Story,reznerHp)==72 && offsetof(Story,gavengerHp)==64 && offsetof(Story,samniaSeen)==60 && offsetof(Story,tremmieHp)==52 && offsetof(Story,system02)==48 && offsetof(Story,bountyPaid)==44 && offsetof(Story,dockSeen)==40 && offsetof(Story,credits)==36 && offsetof(Story,aeonHp)==30 && offsetof(Story,halHp)==24 && offsetof(Story,verdeWins)==22 && offsetof(Story,fritzHp)==10);
 struct Checkpoint {
     std::string pilot;
     float x, y, z, yaw, facing;

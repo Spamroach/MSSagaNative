@@ -8,7 +8,7 @@ struct TownVisit {
     std::string title;
     bool inn=false;
     std::array<unsigned,2> rates{};
-    int service[4]{};
+    int service[5]{};
     bool afterDialogue=false;
     void openInn(const std::filesystem::path& archive,Page& page,int index) {
         *this={};
@@ -31,6 +31,7 @@ struct TownVisit {
         if(row[0]<32768) add(0,"Stay and repair   "+std::to_string(row[0])+" G");
         if(row[1]<32768) add(1,"Rest   "+std::to_string(row[1])+" G");
         add(2,"Save");
+        if(index==11) add(4,"Garage");
         add(3,"Cancel");
     }
     void innInput(SDL_Keycode key,bool accept,Camp& camp,DungeonEvents& script,std::optional<Page>& prompt) {
@@ -96,9 +97,7 @@ struct TownVisit {
         }
     }
     static unsigned reserved(const Camp& c,unsigned id) {
-        unsigned n=unsigned(std::count(c.unit.parts.begin(),c.unit.parts.end(),id));
-        for(int i=0;i<2;++i) if(Story::weapon[i]==id && c.story->owner[i]) ++n;
-        return n;
+        return unsigned(c.fitted(id))+c.story->reservedGear(id);
     }
     static int value(const Camp& c,unsigned id) { return int(c.wordAt(c.global,c.item(id)+36)); }
     std::vector<unsigned> list(const Camp& c) const {

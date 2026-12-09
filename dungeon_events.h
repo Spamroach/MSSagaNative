@@ -59,6 +59,7 @@ class DungeonEvents {
     CameraCue camera;
     std::array<int,2> seats{};
     Bytes post,departure,common, sento, program, messages, encounter, teams, global, battleScript, battleMessages;
+    Bytes basePilots, growthTables;
     size_t continuation{};
     int transfer{};
     void resolveBattle(int team, int terrain);
@@ -76,6 +77,8 @@ public:
         std::array<unsigned,5> enemies{};
     } battle;
     Story story;
+    void awardExperience(unsigned amount, uint32_t seed, unsigned knockedOut=0);
+    unsigned nextExp() const;
     void finishMarie(const std::filesystem::path& archive,const std::filesystem::path& mods);
     void setStage(uint16_t stage) { story.stage=stage; vars[6]=stage; }
     void restoreStory(Story s) {
@@ -83,7 +86,7 @@ public:
         if(s.tremmieJoined() && s.tremmieHp==0xffff) s.tremmieHp=uint16_t(starter(gameData(),3).maxHp(0));
         if(s.liFangJoined() && s.liFangHp==0xffff) s.liFangHp=uint16_t(starter(gameData(),6).maxHp(0));
         if(s.gavengerJoined() && s.gavengerHp==0xffff) s.gavengerHp=uint16_t(starter(gameData(),4).maxHp(0));
-        story=s; setStage(s.stage); restoreDefenders(); vars[91]=s.stage>=108 && s.stage<114; vars[32]=s.stage==142?1:s.stage>=118?2:s.stage>=115; vars[66]=s.fritzAway(); vars[78]=s.stage>=119 && s.stage<135; if(s.stage>=124) { vars[12]=1; vars[22]=s.stage==124; } vars[38]=s.dockSeen; vars[39]=s.bountyPaid; vars[53]=s.stage>=57; vars[77]=s.stage>=57 && s.stage<73; vars[54]=s.samniaSeen; vars[31]=s.stage>=80 && s.stage<=84;
+        story=s; awardExperience(0,1); setStage(s.stage); restoreDefenders(); vars[91]=s.stage>=108 && s.stage<114; vars[32]=s.stage==142?1:s.stage>=118?2:s.stage>=115; vars[66]=s.fritzAway(); vars[78]=s.stage>=119 && s.stage<135; if(s.stage>=124) { vars[12]=1; vars[22]=s.stage==124; } vars[38]=s.dockSeen; vars[39]=s.bountyPaid; vars[53]=s.stage>=57; vars[77]=s.stage>=57 && s.stage<73; vars[54]=s.samniaSeen; vars[31]=s.stage>=80 && s.stage<=84;
         if(s.stage==83) { vars[22]=(s.siegeWins&Story::siegeActive)?4:1; vars[24]=0;
             for(unsigned id=1532;id<=1538;++id) if(s.siegeWins&siegeBit(id)) ++vars[24]; } }
     void victory(const std::string& pilot,FieldInventory& inventory);

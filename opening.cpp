@@ -63,16 +63,20 @@ static std::shared_ptr<SDL_AudioStream> decode_adx(const std::filesystem::path& 
     if (!m.frame || !m.packet) throw std::bad_alloc();
     auto entry=archive_entry(archive,index);
     auto replacement=prefs::asset(mods,index);
-    // ADX music entries include sector padding. Restrict the demuxer to
-    // complete stereo blocks so trailing filler cannot become a packet.
-    if(pcm && !std::filesystem::exists(replacement)) {
+    // US ADX v4 uses two 18-byte channel blocks per 32 stereo frames.
+    // Keep the 0x8001 end marker (one channel block), excluding AFS padding.
+    if(!std::filesystem::exists(replacement)) {
         unsigned char h[16]{};
         std::ifstream source(archive,std::ios::binary);
         source.seekg(entry.offset).read(reinterpret_cast<char*>(h),sizeof h);
         if(source && h[5]==18 && h[7]==2) {
             uint64_t samples=(uint64_t(h[12])<<24)|(h[13]<<16)|(h[14]<<8)|h[15];
             uint64_t length=(h[2]<<8)+h[3]+4+36*((samples+31)/32);
-            if(length<=entry.size) entry.size=uint32_t(length);
+            if(length+18<=entry.size) {
+                unsigned char marker[2]{};
+                source.seekg(uint64_t(entry.offset)+length).read(reinterpret_cast<char*>(marker),2);
+                if(source && marker[0]==0x80 && marker[1]==1) entry.size=uint32_t(length+18);
+            }
         }
     }
     auto url=std::filesystem::exists(replacement) ? "file:"+path_utf8(replacement) :

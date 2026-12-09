@@ -51,25 +51,62 @@ uint32_t saveHash(const Record& r,const FieldInventory& inventory,const Story* s
 }
 bool valid(const Checkpoint& c,bool legacy=false,bool beforeDom=false,bool beforeLiFang=false) {
     auto& s=c.story;
+    if(s.layoutReserved) return false;
+    for(int id=0;id<11;++id) {
+        uint64_t used=0;
+        unsigned positions[5]{};
+        for(auto& mount:s.added[id]) {
+            if(!mount.valid()) return false;
+            if(!mount.item) continue;
+            if(id==5 || id>8 || (used&(uint64_t(1)<<(mount.origin-1))) ||
+               s.reservedGear(mount.item)>c.inventory.items[mount.item] ||
+               ++positions[mount.position]>(mount.position==1?2u:1u)) return false;
+            used|=uint64_t(1)<<(mount.origin-1);
+        }
+        for(int k=0;k<6;++k) if(auto cell=s.layout[id][k]) {
+            if(cell>64 || (used&(uint64_t(1)<<(cell-1)))) return false;
+            used|=uint64_t(1)<<(cell-1);
+            if(k>=4 && s.owner[k-4]!=Story::ownerCode(id)) return false;
+            auto& b=s.garage.pilot[id];
+            if(k<4 && b.present() && (b.templateId()==SuitBuild::fromStock || (b.detached()&(1u<<k)))) return false;
+        }
+    }
+    if(!s.garage.valid() || (s.garage.sniperSlot && !s.sniperStored()) ||
+       (s.garage.gundamSlot && !s.gundamStored())) return false;
+    // Retail maxima: 1100 body, 400 legs, four 400 options, 960 HP tuning.
+    auto hpLimit=[&](int pilot){return s.garage.pilot[pilot].present()?4060:1000;};
+    std::array<unsigned,412> fitted{};
+    auto owns=[&](const SuitBuild& b) {
+        if(b.present()) for(auto id:b.parts) if(id!=SuitBuild::empty && ++fitted[id]>c.inventory.items[id]) return false;
+        return true;
+    };
+    for(auto& b:s.garage.pilot) if(!owns(b)) return false;
+    for(auto& b:s.garage.stock) if(!owns(b)) return false;
+    for(auto level:s.attackLevel) if(level>8) return false;
+    for(auto level:s.mobilityLevel) if(level>8) return false;
+    for(auto& g:s.growth) {
+        if(g.level>50 || g.high>76) return false;
+        for(auto gain:g.gains) if(gain>1000) return false;
+    }
     if(s.stage>=135 && wyvern(c.area)) return false;
     if(s.fritzAway() && (!s.reserve || c.inventory.items[933]!=1)) return false;
     if(s.dn24Switch>1 || (s.dn24Switch && s.stage<109) || (s.stage>=110 && !s.dn24Switch)) return false;
     if(s.taigaDoor>1 || (s.taigaDoor && s.stage<148) || s.thirdSlot>5 || (s.thirdSlot==5 && !s.halRejoined()) || (s.thirdSlot==4 && !s.liFangJoined())) return false;
     if(s.stage>=132 && !beforeLiFang) {
-        if(s.liFangHp>1000 || s.liFangUpgrade>8) return false;
+        if(s.liFangHp>hpLimit(6) || s.liFangUpgrade>8) return false;
     } else if(s.thirdSlot==4 || s.liFangHp!=0xffff || s.liFangExp || s.liFangUpgrade) return false;
     if(!s.reznerJoined() && s.thirdSlot==3) return false;
     if(s.stage>=81) {
-        if(s.reznerHp>1000 || s.reznerUpgrade>8 || s.siegeWins>0x7fff) return false;
+        if(s.reznerHp>hpLimit(7) || s.reznerUpgrade>8 || s.siegeWins>0x7fff) return false;
     } else if(s.reznerHp!=0xffff || s.reznerExp || s.reznerUpgrade || s.siegeWins || s.thirdSlot==3) return false;
     if((s.siegeWins&Story::siegeActive) && s.stage<83) return false;
     if((s.siegeWins&Story::siegeWave) && !(s.siegeWins&Story::siegeActive)) return false;
     if(s.stage>=81 && ((s.siegeWins&Story::siegeWave)==Story::siegeWave)!=(s.stage>=84)) return false;
     if(s.gavengerJoined() && !beforeDom) {
-        if(s.gavengerHp>1000 || s.gavengerUpgrade>8) return false;
+        if(s.gavengerHp>hpLimit(4) || s.gavengerUpgrade>8) return false;
     } else if(s.gavengerHp!=0xffff || s.gavengerExp || s.gavengerUpgrade || s.thirdSlot==2) return false;
     if(s.tremmieJoined() && !legacy) {
-        if(s.tremmieHp>1000 || s.tremmieUpgrade>8) return false;
+        if(s.tremmieHp>hpLimit(3) || s.tremmieUpgrade>8) return false;
     } else if(s.tremmieHp!=0xffff || s.tremmieExp || s.tremmieUpgrade || s.thirdSlot) return false;
     if(s.samniaSeen>1 || (s.samniaSeen && s.stage<65)) return false;
     auto flags=c.story.system02;
@@ -78,15 +115,15 @@ bool valid(const Checkpoint& c,bool legacy=false,bool beforeDom=false,bool befor
     if(c.story.bountyPaid>1 || (c.story.bountyPaid && c.story.stage<52)) return false;
     if(c.story.dockSeen>1 || (c.story.dockSeen && c.story.stage<41)) return false;
     if(c.story.legacyCredits || c.story.credits>Story::maxCredits) return false;
-    if(c.story.aeonActive() ? (c.story.aeonHp>1000 || c.story.aeonUpgrade>8) :
+    if(c.story.aeonActive() ? (c.story.aeonHp>hpLimit(1) || c.story.aeonUpgrade>8) :
         (c.story.aeonHp!=0xffff || c.story.aeonExp || c.story.aeonUpgrade)) return false;
     if(c.story.stage<25 ? (c.story.halHp!=0xffff || c.story.halExp || c.story.halUpgrade) :
-        (c.story.verdeWins!=31 || c.story.halHp>1000 || c.story.halUpgrade>8)) return false;
+        (c.story.verdeWins!=31 || c.story.halHp>hpLimit(8) || c.story.halUpgrade>8)) return false;
     if(c.story.verdeWins>31 || (c.story.verdeWins && c.story.stage<24)) return false;
     if(c.story!=Story{} && (!c.fullStock || (c.story.stage!=4 && (c.story.stage<6 || (c.story.stage>8 && c.story.stage!=10 && c.story.stage!=12 && c.story.stage!=13 && c.story.stage!=15 && c.story.stage!=16 && c.story.stage!=18 && c.story.stage!=20 && c.story.stage!=22 && c.story.stage!=23 && c.story.stage!=24 && c.story.stage!=26 && c.story.stage!=28 && c.story.stage!=29 && c.story.stage!=30 && c.story.stage!=31 && c.story.stage!=33 && c.story.stage!=35 && c.story.stage!=39 && c.story.stage!=41 && c.story.stage!=44 && c.story.stage!=45 && c.story.stage!=46 && c.story.stage!=47 && c.story.stage!=52 && c.story.stage!=53 && c.story.stage!=54 && c.story.stage!=55 && c.story.stage!=57 && c.story.stage!=60 && c.story.stage!=61 && c.story.stage!=62 && c.story.stage!=64 && c.story.stage!=65 && c.story.stage!=67 && c.story.stage!=69 && c.story.stage!=70 && c.story.stage!=71 && c.story.stage!=73 && c.story.stage!=79 && c.story.stage!=80 && c.story.stage!=81 && c.story.stage!=82 && c.story.stage!=83 && c.story.stage!=84 && c.story.stage!=86 && (c.story.stage<87 || (c.story.stage==93 || c.story.stage==99 || (c.story.stage>100 && c.story.stage!=105 && c.story.stage!=108 && c.story.stage!=109 && c.story.stage!=110 && c.story.stage!=113 && c.story.stage!=118 && c.story.stage!=119 && (c.story.stage<122 || c.story.stage>126) && (c.story.stage<128 || (c.story.stage>133 && c.story.stage!=135 && c.story.stage!=138 && c.story.stage!=139 && c.story.stage!=146 && c.story.stage!=147 && c.story.stage!=148 && c.story.stage!=150 && c.story.stage!=151 && c.story.stage!=153 && c.story.stage!=154 && c.story.stage!=156)))))))) || c.story.companion!=2 || (!c.story.hp && (!c.story.halActive() || !c.story.halHp) && (!c.story.aeonActive() || !s.thirdHp()) && (!c.story.fritzHp || c.story.reserve || c.story.fritzHp==0xffff)))) return false;
     if((c.story.stage>=8 && c.inventory.items[932]!=(c.story.stage>=15?0:1)) || (c.story.stage<8 && c.inventory.items[932])) return false;
-    if(c.story.fritzUpgrade>8 || c.story.reserve>1 || (c.story.fritzHp!=0xffff && c.story.fritzHp>1000)) return false;
-    for(int i=0;i<2;++i) if(c.story.owner[i]>2 || (c.story.owner[i] && !c.inventory.items[Story::weapon[i]])) return false;
+    if(c.story.fritzUpgrade>8 || c.story.reserve>1 || (c.story.fritzHp!=0xffff && c.story.fritzHp>hpLimit(2))) return false;
+    for(int i=0;i<2;++i) if((s.owner[i]>2 && (s.owner[i]>10 || s.owner[i]==4 || s.owner[i]==7 || !s.garage.pilot[Story::ownerPilot(s.owner[i])].present())) || (c.story.owner[i] && !c.inventory.items[Story::weapon[i]])) return false;
     if(c.durability>8 || (!c.fullStock && c.durability)) return false;
     for(auto count:c.inventory.items) if(count>99) return false;
     if (!(c.pitch >= -1.15f && c.pitch <= .08f && c.distance >= 15 && c.distance <= 44)) return false;
@@ -133,8 +170,13 @@ bool SaveSlot::write(const Checkpoint& c) const {
     std::copy(c.pilot.begin(), c.pilot.end(), r.name);
     bool extended=c.story!=Story{};
     bool hasTp=c.story.spentTp!=Story{}.spentTp;
-    size_t storyBytes=hasTp?sizeof(Story):offsetof(Story,spentTp);
-    if(extended) r.tag[4]=hasTp?(c.mapCamera?'b':'a'):(c.mapCamera?'Z':'Y');
+    bool equipped=c.story.added!=Story{}.added;
+    bool positioned=c.story.layout!=Story{}.layout;
+    bool builds=c.story.garage!=Garage{};
+    bool grown=c.story.menuRng!=1 || c.story.attackLevel!=Story{}.attackLevel || c.story.mobilityLevel!=Story{}.mobilityLevel ||
+        c.story.growth!=Story{}.growth || c.story.otherExp!=Story{}.otherExp;
+    size_t storyBytes=equipped?sizeof(Story):positioned?offsetof(Story,added):builds?offsetof(Story,layout):grown?offsetof(Story,garage):hasTp?offsetof(Story,growth):offsetof(Story,spentTp);
+    if(extended) r.tag[4]=equipped?(c.mapCamera?'j':'i'):positioned?(c.mapCamera?'h':'g'):builds?(c.mapCamera?'f':'e'):grown?(c.mapCamera?'d':'c'):hasTp?(c.mapCamera?'b':'a'):(c.mapCamera?'Z':'Y');
     r.hash = saveHash(r,c.inventory,extended?&c.story:nullptr,storyBytes);
     auto tmp = file;
     tmp += L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
@@ -164,7 +206,11 @@ std::optional<Checkpoint> SaveSlot::read(std::string& status) const {
     if (!in.read(reinterpret_cast<char*>(&r), prefix)) return {};
     FieldInventory inventory{};
     Story story;
-    bool hasTp=r.tag[4]=='a' || r.tag[4]=='b';
+    bool equipped=r.tag[4]=='i' || r.tag[4]=='j';
+    bool positioned=equipped || r.tag[4]=='g' || r.tag[4]=='h';
+    bool builds=positioned || r.tag[4]=='e' || r.tag[4]=='f';
+    bool grown=builds || r.tag[4]=='c' || r.tag[4]=='d';
+    bool hasTp=grown || r.tag[4]=='a' || r.tag[4]=='b';
     bool cannon=hasTp || r.tag[4]=='Y' || r.tag[4]=='Z';
     bool gyan=cannon || r.tag[4]=='W' || r.tag[4]=='X';
     bool dom=gyan || r.tag[4]=='U' || r.tag[4]=='V';
@@ -177,12 +223,12 @@ std::optional<Checkpoint> SaveSlot::read(std::string& status) const {
     bool hal=modern || r.tag[4]=='G' || r.tag[4]=='H';
     bool defenders=hal || r.tag[4]=='E' || r.tag[4]=='F';
     bool party=defenders || r.tag[4]=='C' || r.tag[4]=='D';
-    size_t storyBytes=hasTp?sizeof(Story):cannon?offsetof(Story,spentTp):gyan?offsetof(Story,liFangHp):dom?offsetof(Story,reznerHp):samnia?offsetof(Story,gavengerHp):tremmie?offsetof(Story,samniaSeen):system02?offsetof(Story,tremmieHp):bounty?offsetof(Story,system02):dock?offsetof(Story,bountyPaid):modern?offsetof(Story,dockSeen):hal?offsetof(Story,aeonHp):defenders?offsetof(Story,halHp):party?offsetof(Story,verdeWins):offsetof(Story,fritzHp);
+    size_t storyBytes=equipped?sizeof(Story):positioned?offsetof(Story,added):builds?offsetof(Story,layout):grown?offsetof(Story,garage):hasTp?offsetof(Story,growth):cannon?offsetof(Story,spentTp):gyan?offsetof(Story,liFangHp):dom?offsetof(Story,reznerHp):samnia?offsetof(Story,gavengerHp):tremmie?offsetof(Story,samniaSeen):system02?offsetof(Story,tremmieHp):bounty?offsetof(Story,system02):dock?offsetof(Story,bountyPaid):modern?offsetof(Story,dockSeen):hal?offsetof(Story,aeonHp):defenders?offsetof(Story,halHp):party?offsetof(Story,verdeWins):offsetof(Story,fritzHp);
     bool progress=party || r.tag[4]=='A' || r.tag[4]=='B';
     bool stock=progress || r.tag[4]=='6' || r.tag[4]=='7';
     auto durability=uint8_t(stock?r.tag[11]:0);
     bool extended=stock || r.tag[4]=='4' || r.tag[4]=='5';
-    bool mapCamera = r.tag[4]=='b' || r.tag[4]=='Z' || r.tag[4]=='X' || r.tag[4]=='V' || r.tag[4]=='T' || r.tag[4]=='R' || r.tag[4]=='P' || r.tag[4]=='N' || r.tag[4]=='L' || r.tag[4]=='J' || r.tag[4]=='H' || r.tag[4]=='F' || r.tag[4]=='D' || r.tag[4]=='B' || r.tag[4] == '3' || r.tag[4]=='5' || r.tag[4]=='7';
+    bool mapCamera = r.tag[4]=='j' || r.tag[4]=='h' || r.tag[4]=='f' || r.tag[4]=='d' || r.tag[4]=='b' || r.tag[4]=='Z' || r.tag[4]=='X' || r.tag[4]=='V' || r.tag[4]=='T' || r.tag[4]=='R' || r.tag[4]=='P' || r.tag[4]=='N' || r.tag[4]=='L' || r.tag[4]=='J' || r.tag[4]=='H' || r.tag[4]=='F' || r.tag[4]=='D' || r.tag[4]=='B' || r.tag[4] == '3' || r.tag[4]=='5' || r.tag[4]=='7';
     if (r.tag[4] == '1') {
         uint32_t oldHash;
         if (!in.read(reinterpret_cast<char*>(&oldHash), 4) || oldHash != checksum(r, prefix)) return {};
@@ -409,5 +455,13 @@ void SaveSlot::test_storage() const {
     tp.story={4,75,10,0,2};
     tp.story.spentTp[2]=2;
     if(!write(tp) || read(status)!=tp) throw std::runtime_error("Saved TP expenditure");
+    tp.story.growth[0]={1,16,{50,70,40,55,30,60}};
+    tp.story.experience=12;
+    tp.story.attackLevel[2]=2;
+    tp.story.mobilityLevel[0]=1;
+    for(bool fixed:{true,false}) {
+        tp.mapCamera=fixed;
+        if(!write(tp) || read(status)!=tp) throw std::runtime_error("Pilot growth save");
+    }
     fs::remove(file);
 }
