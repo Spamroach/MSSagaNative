@@ -21,7 +21,7 @@ inline constexpr Binding actions[] = {
     B("Forward / up (alternate)",W), B("Back / down (alternate)",S),
     B("Move left (alternate)",A), B("Move right (alternate)",D),
     B("Run (alternate)",RSHIFT), B("Confirm (alternate 1)",SPACE), B("Confirm (alternate 2)",X),
-    B("Party / inventory",M)
+    B("Party / inventory",M), B("Rotate MS left",J), B("Rotate MS right",L)
 };
 #undef B
 inline constexpr int heights[]{540,720,900,1080,1440,2160};

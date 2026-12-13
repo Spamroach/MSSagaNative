@@ -72,321 +72,6 @@ void BLGF_InsSortS8(s8 *keys, s8 *values, s8 count, s32 order)
         }
     }
 }
-BlgWeapon *func_0052B770(BlgEnemy *e, s32 list, BlgDecision *d)
-{
-    s32 count = e->weapons[list].count;
-    BlgWeapon *w = e->weapons[list].entry;
-    s32 i;
-
-    for (i = 0; i < count; i++, w++) {
-        if (e->usableCharge >= w->charge) {
-            break;
-        }
-    }
-    if (i != count) {
-        d->kind = 1;
-        d->waza = w->part;
-        if (list == 0) {
-            d->kodo = 1;
-        } else {
-            d->kodo = 0;
-        }
-        d->unk7 = 0;
-        d->waza |= w->flag << 15;
-        func_0052C1A8(e, 1, d);
-        return w;
-    }
-    d->kind = 0;
-    return NULL;
-}
-s32 func_0052AE18(BlgEnemy *e, BlgDecision *d)
-{
-    s32 order[2] = { 1, 0 };
-    u32 i;
-    u32 k;
-
-    func_0052C048(e, e->unk46, d);
-    for (i = 0; i < 2; i++) {
-        if (order[i] == 0) {
-            if (e->unk47 == 7) {
-                continue;
-            }
-            func_0052B770(e, 0, d);
-        } else if (order[i] == 1) {
-            s32 lists[2] = { 2, 0 };
-
-            for (k = 0; k < 2; k++) {
-                if (func_0052B8E0(e, lists[k], d) != NULL) {
-                    break;
-                }
-            }
-            if (e->unk47 == 7 && d->kind == 0) {
-                s32 lists2[2] = { 3, 0 };
-
-                for (k = 0; k < 2; k++) {
-                    if (func_0052B8E0(e, lists2[k], d) != NULL) {
-                        break;
-                    }
-                }
-            }
-        }
-        if (d->kind != 0) {
-            return 1;
-        }
-    }
-    return 0;
-}
-s32 func_0052AFB0(BlgEnemy *e, BlgDecision *d)
-{
-    s32 order[2] = { 1, 0 };
-    u32 i;
-    u32 k;
-
-    func_0052C048(e, e->unk46, d);
-    for (i = 0; i < 2; i++) {
-        if (order[i] == 0) {
-            if (e->unk47 == 7) {
-                continue;
-            }
-            func_0052B770(e, 1, d);
-        } else if (order[i] == 1) {
-            s32 lists[2] = { 3, 0 };
-
-            for (k = 0; k < 2; k++) {
-                if (func_0052B8E0(e, lists[k], d) != NULL) {
-                    break;
-                }
-            }
-            if (e->unk47 == 7 && d->kind == 0) {
-                s32 lists2[2] = { 2, 0 };
-
-                for (k = 0; k < 2; k++) {
-                    if (func_0052B8E0(e, lists2[k], d) != NULL) {
-                        break;
-                    }
-                }
-            }
-        }
-        if (d->kind != 0) {
-            return 1;
-        }
-    }
-    return 0;
-}
-s32 func_0052B148(BlgEnemy *e, BlgDecision *d)
-{
-    s32 order[4] = { 0, 1, 2, 3 };
-    u32 i;
-    u32 j;
-    s32 r;
-    s32 tmp;
-
-    for (i = 0; i < 4; i++) {
-        r = BLGF_Rand(0, 3);
-        tmp = order[r];
-        order[r] = order[i];
-        order[i] = tmp;
-    }
-    for (i = 0; i < 4; i++) {
-        if (order[i] == 0) {
-            s32 lists[1] = { 6 };
-
-            if (e->unk47 == 7) {
-                continue;
-            }
-            for (j = 0; j < 1; j++) {
-                r = BLGF_Rand(0, 0);
-                tmp = lists[r];
-                lists[r] = lists[j];
-                lists[j] = tmp;
-            }
-            for (j = 0; j < 1; j++) {
-                if (func_0052BA08(e, lists[j], d)) {
-                    break;
-                }
-            }
-        } else if (order[i] == 1) {
-            s32 lists[1] = { 6 };
-
-            if (e->unk47 == 6) {
-                continue;
-            }
-            for (j = 0; j < 1; j++) {
-                r = BLGF_Rand(0, 0);
-                tmp = lists[r];
-                lists[r] = lists[j];
-                lists[j] = tmp;
-            }
-            for (j = 0; j < 1; j++) {
-                if (func_0052BD48(e, lists[j], d)) {
-                    break;
-                }
-            }
-            if (e->unk47 == 7 && d->kind == 0 && func_0052AFB0(e, d) == 0) {
-                func_0052AE18(e, d);
-            }
-        } else if (order[i] == 2) {
-            if (e->unk47 == 7) {
-                continue;
-            }
-            func_0052BA08(e, 13, d);
-        } else if (order[i] == 3) {
-            s32 lists[2] = { 8, 9 };
-
-            if (e->unk47 == 6) {
-                continue;
-            }
-            for (j = 0; j < 2; j++) {
-                r = BLGF_Rand(0, 1);
-                tmp = lists[r];
-                lists[r] = lists[j];
-                lists[j] = tmp;
-            }
-            for (j = 0; j < 2; j++) {
-                if (func_0052A6A0(e, d, lists[j]) == 1) {
-                    break;
-                }
-            }
-            if (e->unk47 == 7 && d->kind == 0 && func_0052AFB0(e, d) == 0) {
-                func_0052AE18(e, d);
-            }
-        }
-        if (d->kind != 0) {
-            return 1;
-        }
-    }
-    return 0;
-}
-s32 func_0052B480(BlgEnemy *e, BlgDecision *d)
-{
-    s32 order[3] = { 0, 1, 2 };
-    u32 i;
-    u32 j;
-    s32 r;
-    s32 tmp;
-
-    func_0052C048(e, e->unk46, d);
-    for (i = 0; i < 3; i++) {
-        r = BLGF_Rand(0, 2);
-        tmp = order[r];
-        order[r] = order[i];
-        order[i] = tmp;
-    }
-    for (i = 0; i < 3; i++) {
-        if (order[i] == 0) {
-            s32 lists[2] = { 0, 1 };
-
-            for (j = 0; j < 2; j++) {
-                r = BLGF_Rand(0, 1);
-                tmp = lists[r];
-                lists[r] = lists[j];
-                lists[j] = tmp;
-            }
-            for (j = 0; j < 2; j++) {
-                if (func_0052B830(e, lists[j], d)) {
-                    break;
-                }
-            }
-        } else if (order[i] == 1) {
-            s32 lists[3] = { 2, 3, 4 };
-
-            for (j = 0; j < 3; j++) {
-                r = BLGF_Rand(0, 2);
-                tmp = lists[r];
-                lists[r] = lists[j];
-                lists[j] = tmp;
-            }
-            for (j = 0; j < 3; j++) {
-                if (func_0052BA08(e, lists[j], d)) {
-                    break;
-                }
-            }
-        } else if (order[i] == 2) {
-            s32 lists[1] = { 4 };
-
-            if (e->unk47 == 6) {
-                continue;
-            }
-            for (j = 0; j < 1; j++) {
-                r = BLGF_Rand(0, 0);
-                tmp = lists[r];
-                lists[r] = lists[j];
-                lists[j] = tmp;
-            }
-            for (j = 0; j < 1; j++) {
-                if (func_0052B8E0(e, lists[j], d)) {
-                    break;
-                }
-            }
-            if (e->unk47 == 7 && d->kind == 0 && func_0052AFB0(e, d) == 0) {
-                func_0052AE18(e, d);
-            }
-        }
-        if (d->kind != 0) {
-            return 1;
-        }
-    }
-    return 0;
-}
-s32 func_0052AC08(BlgEnemy *e, BlgLogicPtn *ptn, BlgDecision *d)
-{
-    s8 chance[4];
-    s8 logic[4];
-    s32 range;
-    s32 round;
-    s32 i;
-    s32 no;
-    s32 hit;
-
-    for (no = 0; no < 4; no++) {
-        chance[no] = D_0058FD40[e->unk47][no];
-        logic[no] = no;
-    }
-    BLGF_InsSortS8(chance, logic, 4, 0);
-    for (round = 0; round < 4; round++) {
-        range = 100 - round * 10;
-        if (range < logic[0]) { /* (sic) compares with the first logic number, not its chance */
-            range = logic[0];
-        }
-        for (i = 0; i < 4; i++) {
-            no = logic[i];
-            hit = BLGF_PercentTest(range, chance[i]);
-            if (hit == 1 && dispatch(no, e, d) == hit) {
-                break;
-            }
-        }
-        if (d->kind != 0) {
-            return 1;
-        }
-    }
-    if (BLGF_PercentTest(100, 50) == 1) {
-        switch (e->unk47) {
-        case 0:
-        case 7:
-            if (func_0052AFB0(e, d) == 0) {
-                func_0052AE18(e, d);
-            }
-            break;
-        case 1:
-        case 4:
-            func_0052AE18(e, d);
-            break;
-        case 2:
-        case 5:
-            func_0052AFB0(e, d);
-            break;
-        case 3:
-        case 6:
-            func_0052B480(e, d);
-            break;
-        }
-        if (d->kind != 0) {
-            return 1;
-        }
-    }
-    BLGF_LogicCharge(e, d);
-    return 1;
-}
 s32 SentoNaibu_GetHayasa(u8 id)
 {
     s8 list[16];
@@ -402,8 +87,7 @@ s32 SentoNaibu_GetHayasa(u8 id)
     }
     work = Naibu_GetCharHanno(id);
     if (work == 0) {
-        while (1) {
-        }
+        throw std::runtime_error("Invalid SENTO combat state");
     }
     hayasa += work;
     count = Naibu_GetMsJyotaiIjyo(id, list);
@@ -1147,7 +831,7 @@ s32 Naibu_HpZogen(u8 id, s32 amount)
     s32 maxHp = Naibu_GetMaxHp(id);
     s32 side = TekiMikataHantei(id);
     s32 hp;
-    s32 idx;
+    s32 idx = 0;
 
     if (side == 1) {
         idx = NAIBU_DATA->mikata[id];
@@ -1391,4 +1075,1670 @@ s32 SentoNaibu_KodoKanoChk(u8 id)
         return -1;
     }
     return 0;
+}
+s32 SentoNaibu_SelectTechTaishoChk(u8 userNo, u8 targetNo, u16 techNo)
+{
+    s32 userSide;
+    s32 targetSide;
+    s32 status;
+    u16 flags;
+    s64 konran;
+    s32 cost;
+    s32 slot;
+    s64 one;
+
+    userSide = TekiMikataHantei(userNo);
+    targetSide = TekiMikataHantei(targetNo);
+    if (userSide == -1) {
+        return -1;
+    }
+    if (targetSide == -1) {
+        return -1;
+    }
+    konran = 0;
+    if (targetSide == 1) {
+        slot = NAIBU_DATA->mikata[targetNo];
+        status = chara[slot].flags;
+    } else {
+        slot = targetNo - 6;
+        status = teki[slot].flags;
+    }
+    if (userSide == 1) {
+        flags = chara[mikata[userNo]].status;
+    } else {
+        flags = teki[userNo - 6].status;
+    }
+    one = 1;
+    do {
+        flags &= 2;
+    } while (0);
+    if (flags) {
+        konran = one;
+    }
+    cost = GLB_DATA->unk116D8[techNo].unk18;
+    if (userSide == 1) {
+        if (NAIBU_DATA->chara[NAIBU_DATA->mikata[userNo]].tp < cost) {
+            return -1;
+        }
+    } else {
+        if (NAIBU_DATA->teki[userNo - 6].tp < cost) {
+            return -1;
+        }
+    }
+    switch (techNo) {
+    case 0x12: case 0x13: case 0x14: case 0x15: case 0x16: case 0x17: case 0x18: case 0x19:
+    case 0x1A: case 0x1B: case 0x1C: case 0x1D: case 0x1E: case 0x1F: case 0x20: case 0x21:
+    case 0x22: case 0x23: case 0x24: case 0x25: case 0x26: case 0x27:
+        /* own side only (any side when confused) */
+        if (userSide == targetSide || konran) {
+            return 0;
+        }
+        break;
+    case 0x34: case 0x35: case 0x36: case 0x37: case 0x38:
+        if (userSide == targetSide || konran) {
+            return 0;
+        }
+        break;
+    case 0x3F: case 0x40: case 0x41:
+        if (userSide == targetSide || konran) {
+            return 0;
+        }
+        break;
+    case 0x43: case 0x44: case 0x45:
+        if (userSide == targetSide || konran) {
+            return 0;
+        }
+        break;
+    case 0x39:
+        /* party member on an enemy (any target when confused) */
+        if ((userSide == 1 && targetSide == 2) || konran) {
+            return (status & 0x40) ? -1 : 0;
+        }
+        return -1;
+    case 0x3A:
+        return GLB_DATA->unk12F5E ? -1 : 0;
+    case 0x28: case 0x2C: case 0x2D: case 0x2E: case 0x2F: case 0x30: case 0x31:
+        if (userSide != targetSide || konran) {
+            if (status & 0x40) {
+                return -1;
+            }
+            return 0;
+        }
+        return -1;
+    case 0x32:
+        /* party member on the party (any target when confused) */
+        if ((userSide == targetSide && userSide == 1) || konran) {
+            if (status & 0x40) {
+                return -1;
+            }
+            return 0;
+        }
+        return -1;
+    case 0x29: case 0x2A: case 0x2B:
+        /* other side only */
+        if (userSide != targetSide) {
+            if (status & 0x40) {
+                return -1;
+            }
+            return 0;
+        }
+        return -1;
+    case 0x00: case 0x01: case 0x02: case 0x03: case 0x04: case 0x05: case 0x06: case 0x07:
+    case 0x08: case 0x09: case 0x0A: case 0x0B: case 0x0C: case 0x0D: case 0x0E: case 0x0F:
+    case 0x10: case 0x11: case 0x42:
+        /* other side only (any side when confused) */
+        if (userSide != targetSide || konran) {
+            if (status & 0x40) {
+                return -1;
+            }
+            return 0;
+        }
+        return -1;
+    case 0x33:
+        if (status & 0x40) {
+            return -1;
+        }
+        return 0;
+    }
+    return -1;
+}
+s32 SentoNaibu_TechShiyoChk(u8 id, u16 techNo)
+{
+    s8 msJyotai[16];
+    s8 charJyotai[16];
+    s32 side;
+    s32 tp;
+    s32 msNum;
+    s32 charNum;
+    s32 i;
+
+    side = TekiMikataHantei(id);
+    if (side == 1) {
+        tp = NAIBU_DATA->chara[NAIBU_DATA->mikata[id]].tp;
+    } else if (side == 2) {
+        tp = NAIBU_DATA->teki[id - 6].tp;
+    } else {
+        return -3;
+    }
+    if (tp < GLB_DATA->unk116D8[techNo].unk18) {
+        return -1;
+    }
+    if (side == 1) {
+        if (NAIBU_DATA->chara[NAIBU_DATA->mikata[id]].charge <= 0) {
+            return -2;
+        }
+    } else if (side == 2) {
+        if (NAIBU_DATA->teki[id - 6].charge <= 0) {
+            return -2;
+        }
+    }
+    msNum = Naibu_GetMsJyotaiIjyo(id, msJyotai);
+    charNum = Naibu_GetCharJyotaiIjyo(id, charJyotai);
+    for (i = 0; i < msNum; i++) {
+        if (msJyotai[i] == 4) {
+            return -1;
+        }
+    }
+    for (i = 0; i < charNum; i++) {
+        if (charJyotai[i] == 2) {
+            return -1;
+        }
+        if (charJyotai[i] == 0 && side == 1) {
+            return -1;
+        }
+    }
+    for (i = 0; i < 11; i++) {
+        if (SentoNaibu_SelectTechTaishoChk(id, i, techNo) == 0) {
+            return 0;
+        }
+    }
+    return -1;
+}
+s32 ComonNaibu_GetTechKaihukuryo(u8 userNo, u8 targetNo, u16 techNo)
+{
+    s32 chiryoku;
+    s32 nowHp;
+    s32 maxHp;
+    s32 min = 0;
+    s32 max = 0;
+    s32 amount;
+    s32 kind;
+    s32 result;
+    s32 rest;
+
+    chiryoku = Naibu_GetCharChiryoku(userNo);
+    nowHp = Naibu_GetNowHp(targetNo);
+    maxHp = Naibu_GetMaxHp(targetNo);
+    kind = GLB_DATA->unk116D8[techNo].unk21;
+    switch (kind) {
+    case 11:
+        break;
+    case 12:
+        min = 180;
+        max = 200;
+        break;
+    case 13:
+        min = 220;
+        max = 250;
+        break;
+    case 14:
+        min = 35;
+        max = 45;
+        chiryoku /= 2;
+        break;
+    default:
+        return -1;
+    }
+    if (kind == 11) {
+        result = maxHp - nowHp;
+    } else {
+        amount = min + (((RND_Godo0() >> 8) * (max - min + 1)) >> 24) + chiryoku;
+        if (techNo == 0x13 || techNo == 0x15) {
+            amount = amount * 1.5;
+        }
+        rest = maxHp - nowHp;
+        if (rest >= amount) {
+            result = amount;
+        } else {
+            result = rest;
+        }
+    }
+    return result;
+}
+void func_00563530(u8 charNo, u16 techNo, s32 *value)
+{
+    s16 chiryoku;
+    s16 seishin;
+    GlbRec116D8 *tech;
+
+    tech = &GLB_DATA->unk116D8[techNo];
+    chiryoku = Naibu_GetCharChiryoku(charNo);
+    /* called through an int-returning prototype, as in the original build */
+    seishin = Naibu_GetCharSeishin(charNo);
+    switch (tech->unk21) {
+    case 0: {
+        u32 roll = ((RND_Godo0() >> 8) * 50 >> 24);
+        s32 bonus = chiryoku * 2 + 200;
+        *value -= roll + bonus;
+        break;
+    }
+    case 1: {
+        u32 roll = ((RND_Godo0() >> 8) * 50 >> 24);
+        s32 bonus = chiryoku * 150 / 100 + 200;
+        *value -= roll + bonus;
+        break;
+    }
+    case 2: {
+        u32 roll = ((RND_Godo0() >> 8) * 30 >> 24);
+        s32 bonus = chiryoku + 120;
+        *value -= roll + bonus;
+        break;
+    }
+    case 3: {
+        u32 roll = ((RND_Godo0() >> 8) * 30 >> 24);
+        s32 bonus = chiryoku + 120;
+        *value -= roll + bonus;
+        break;
+    }
+    case 4: {
+        u32 roll = ((RND_Godo0() >> 8) * 10 >> 24);
+        s32 bonus = chiryoku / 4 + 40;
+        *value -= roll + bonus;
+        break;
+    }
+    case 5: {
+        u32 roll = ((RND_Godo0() >> 8) * 10 >> 24);
+        s32 bonus = chiryoku / 4 + 40;
+        *value -= roll + bonus;
+        break;
+    }
+    case 6: {
+        u32 roll = ((RND_Godo0() >> 8) * 20 >> 24);
+        s32 bonus = seishin / 2 + 150;
+        *value -= roll + bonus;
+        break;
+    }
+    case 7: {
+        u32 roll = ((RND_Godo0() >> 8) * 40 >> 24);
+        s32 bonus = seishin / 3 + 100;
+        *value -= roll + bonus;
+        break;
+    }
+    case 8: {
+        u32 roll = ((RND_Godo0() >> 8) * 20 >> 24);
+        s32 bonus = seishin / 5 + 60;
+        *value -= roll + bonus;
+        break;
+    }
+    case 9: {
+        u32 roll = ((RND_Godo0() >> 8) * 20 >> 24);
+        s32 bonus = seishin / 6 + 40;
+        *value -= roll + bonus;
+        break;
+    }
+    case 17: {
+        u32 roll = ((RND_Godo0() >> 8) * 10 >> 24);
+        s32 bonus = chiryoku / 4 + 30;
+        *value -= roll + bonus;
+        break;
+    }
+    case 18: {
+        u32 roll = ((RND_Godo0() >> 8) * 20 >> 24);
+        s32 bonus = chiryoku / 3 + 70;
+        *value -= roll + bonus;
+        break;
+    }
+    case 19: {
+        u32 roll = ((RND_Godo0() >> 8) * 30 >> 24);
+        s32 bonus = chiryoku / 2 + 120;
+        *value -= roll + bonus;
+        break;
+    }
+    case 20: {
+        u32 roll = ((RND_Godo0() >> 8) * 10 >> 24);
+        s32 bonus = chiryoku / 6 + 20;
+        *value -= roll + bonus;
+        break;
+    }
+    case 21: {
+        u32 roll = ((RND_Godo0() >> 8) * 20 >> 24);
+        s32 bonus = chiryoku / 5 + 40;
+        *value -= roll + bonus;
+        break;
+    }
+    case 22: {
+        u32 roll = ((RND_Godo0() >> 8) * 30 >> 24);
+        s32 bonus = chiryoku / 5 + 60;
+        *value -= roll + bonus;
+        break;
+    }
+    }
+}
+s32 SentoNaibu_ChargeHangekiChk(u16 charNo)
+{
+    GlbRec12024 *chara;
+    s32 i;
+
+    if (charNo >= 0x6F) {
+        return -1;
+    }
+    chara = &GLB_DATA->unk12024[charNo];
+    switch (chara->unk1A) {
+    case 0:
+    case 2:
+    case 4:
+    case 6:
+    case 7:
+        for (i = 0; i < 3; i++) {
+            if (chara->unk1C[i] == 0x38) {
+                goto cannot;
+            }
+        }
+        return 1;
+    }
+cannot:
+    return 0;
+}
+s32 Naibu_SetMsJyotaiIjyo(u8 no, s8 jyotai)
+{
+    s8 list[6];
+    s32 count;
+    s32 i;
+    s32 side;
+    s32 *flags;
+
+    count = Naibu_GetMsJyotaiIjyo(no, list);
+    for (i = 0; i < count; i++) {
+        if (list[i] == jyotai) {
+            return 2;
+        }
+    }
+    side = TekiMikataHantei(no);
+    if (side == 1) {
+        flags = &chara[mikata[no]].flags;
+    } else if (side == 2) {
+        flags = &this->teki[no - 6].flags;
+    } else {
+        return -1;
+    }
+    switch (jyotai) {
+    case 0:
+        if (*flags & 2) {
+            return 2;
+        }
+        if (Naibu_GetMsTokushu(no, 1) != 0) {
+            return 3;
+        }
+        *flags |= 1;
+        return 1;
+    case 1:
+        if (Naibu_GetMsTokushu(no, 1) != 0) {
+            return 2;
+        }
+        if (*flags & 2) {
+            return 2;
+        }
+        *flags = (*flags & 0xFFFFFFFE) | 2;
+        return 1;
+    case 6:
+        if (*flags & 0x40) {
+            return 2;
+        }
+        *flags = 0x40;
+        if (side == 1) {
+            chara[mikata[no]].status &= 0x30;
+        } else {
+            this->teki[no - 6].status &= 0x30;
+        }
+        return 1;
+    default:
+        if (GLB_DATA->unk225AD == 5) {
+            return SentoNaibu_SetMsJyotaiIjyo(no, jyotai);
+        }
+        return -1;
+    }
+}
+s32 Naibu_SetCharJyotaiIjyo(u8 no, s8 jyotai)
+{
+    s8 list[4];
+    s32 count;
+    s32 i;
+    s32 side;
+    u16 *flags;
+
+    count = Naibu_GetCharJyotaiIjyo(no, list);
+    for (i = 0; i < count; i++) {
+        if (list[i] == jyotai) {
+            return 2;
+        }
+    }
+    side = TekiMikataHantei(no);
+    if (side == 1) {
+        flags = &chara[mikata[no]].status;
+    } else if (side == 2) {
+        flags = &this->teki[no - 6].status;
+    } else {
+        return -1;
+    }
+    switch (jyotai) {
+    case 4:
+        if (Naibu_GetMsTokushu(no, 9) != 0) {
+            return 3;
+        }
+        if (*flags & 0x10) {
+            *flags = (*flags & 0xFFEF) | 0x20;
+        } else {
+            if (*flags & 0x20) {
+                return 2;
+            }
+            *flags |= 0x10;
+        }
+        return 1;
+    case 5:
+        if (*flags & 0x20) {
+            return 2;
+        }
+        if (Naibu_GetMsTokushu(no, 9) != 0) {
+            return 3;
+        }
+        *flags = (*flags & 0xFFEF) | 0x20;
+        return 1;
+    default:
+        if (GLB_DATA->unk225AD == 5) {
+            return SentoNaibu_SetCharJyotaiIjyo(no, jyotai);
+        }
+        return -1;
+    }
+}
+s32 Naibu_SetMsJyotaiKaijyo(u8 id, s8 jyotai)
+{
+    s32 side;
+    s32 *flags;
+    s32 bit;
+    s32 i;
+
+    side = TekiMikataHantei(id);
+    if (side == 1) {
+        flags = &chara[mikata[id]].flags;
+    } else if (side == 2) {
+        flags = &this->teki[id - 6].flags;
+    } else {
+        return -1;
+    }
+    switch (jyotai) {
+    case 0:
+        if (*flags & 1) {
+            *flags &= 0xFFFFFFFE;
+            return 1;
+        }
+        return 0;
+    case 6:
+        if (*flags & 0x40) {
+            *flags &= 0xFFFFFFBF;
+            return 1;
+        }
+        return 0;
+    case 22:
+        if (*flags == 0) {
+            return 0;
+        }
+        bit = 1;
+        if (*flags & 0x40) {
+            Naibu_HpZogen(id, 1);
+        }
+        for (i = 0; i < 19; i++) {
+            if (GLB_DATA->unk225AD == 5) {
+                SentoNaibu_DelMsTurn(id, jyotai);
+            }
+            *flags &= ~bit;
+            bit <<= 1;
+        }
+        return 1;
+    case 1:
+    case 2:
+    case 3:
+    case 4:
+    case 5:
+    case 8:
+    case 9:
+    case 10:
+    case 11:
+    case 12:
+    case 13:
+    case 14:
+    case 15:
+    case 16:
+    case 17:
+    case 18:
+    case 19:
+    case 20:
+    case 21:
+        if (GLB_DATA->unk225AD == 5) {
+            return SentoNaibu_SetMsJyotaiKaijyo(id, jyotai);
+        }
+        return -1;
+    }
+    return -1;
+}
+s32 Naibu_SetCharJyotaiKaijyo(u8 id, s8 jyotai)
+{
+    s32 side;
+    u16 *flags;
+
+    side = TekiMikataHantei(id);
+    if (side == 1) {
+        flags = &chara[mikata[id]].status;
+    } else if (side == 2) {
+        flags = &this->teki[id - 6].status;
+    } else {
+        return -1;
+    }
+    if (jyotai == 10) {
+        if (*flags != 0) {
+            *flags = 0;
+            if (GLB_DATA->unk225AD == 5) {
+                SentoNaibu_DelCharTurn(id, 10);
+                return 1;
+            }
+        }
+    } else if (jyotai == 4) {
+        if (*flags & 0x10) {
+            *flags &= ~0x10;
+            return 1;
+        }
+    } else if (jyotai == 5) {
+        if (*flags & 0x20) {
+            *flags &= ~0x20;
+            *flags |= 0x10;
+            return 1;
+        }
+    } else if (GLB_DATA->unk225AD == 5) {
+        return SentoNaibu_SetCharJyotaiKaijyo(id, jyotai);
+    }
+    return 0;
+}
+s32 SentoNaibu_SetMsJyotaiIjyo(u8 no, s8 jyotai)
+{
+    s32 side;
+    u32 *flags;
+
+    side = TekiMikataHantei(no);
+    if (side == 1) {
+        flags = (u32 *)&chara[mikata[no]].flags;
+    } else if (side == 2) {
+        flags = (u32 *)&this->teki[no - 6].flags;
+    } else {
+        return -1;
+    }
+    switch (jyotai) {
+    case 2:
+        if (*flags & 8) {
+            return 3;
+        }
+        if (Naibu_GetMsTokushu(no, 3) != 0) {
+            return 3;
+        }
+        *flags |= 4;
+        func_00520218(no, jyotai);
+        return 1;
+    case 3:
+        if (Naibu_GetMsTokushu(no, 3) == 0) {
+            if (!(*flags & 8)) {
+                *flags = (*flags & ~4) | 8;
+                SentoNaibu_DelMsTurn(no, 2);
+                return 1;
+            }
+        }
+        return 2;
+    case 4:
+        if (*flags & 0x20) {
+            return 3;
+        }
+        if (Naibu_GetMsTokushu(no, 5) != 0) {
+            return 3;
+        }
+        *flags |= 0x10;
+        func_00520218(no, jyotai);
+        return 1;
+    case 5:
+        if (Naibu_GetMsTokushu(no, 5) == 0) {
+            if (!(*flags & 0x20)) {
+                *flags = (*flags & ~0x10) | 0x20;
+                SentoNaibu_DelMsTurn(no, 4);
+                return 1;
+            }
+        }
+        return 2;
+    case 7:
+        switch (*flags & 0x780) {
+        case 0x80:
+            return 2;
+        case 0x200:
+            *flags = (*flags & ~0x200) | 0x80;
+            return 1;
+        case 0x400:
+            *flags = (*flags & ~0x400) | 0x200;
+            return 1;
+        case 0x100:
+            *flags &= ~0x100;
+            return 1;
+        default:
+            *flags |= 0x80;
+            return 1;
+        }
+    case 8:
+        if (*flags & 0x100) {
+            return 2;
+        }
+        if (Naibu_GetMsTokushu(no, 0x1E) != 0) {
+            return 3;
+        }
+        if (Naibu_GetMsTokushu(no, 0x21) != 0) {
+            return 3;
+        }
+        switch (*flags & 0x780) {
+        case 0x100:
+            return 2;
+        case 0x80:
+            *flags &= ~0x80;
+            return 1;
+        case 0x200:
+            *flags = (*flags & ~0x200) | 0x400;
+            return 1;
+        case 0x400:
+            *flags = (*flags & ~0x400) | 0x100;
+            return 1;
+        default:
+            *flags |= 0x100;
+            return 1;
+        }
+    case 9:
+        switch (*flags & 0x780) {
+        case 0x80:
+            return 3;
+        case 0x200:
+            return 2;
+        case 0x400:
+            *flags &= ~0x400;
+            return 1;
+        case 0x100:
+            *flags = (*flags & ~0x100) | 0x400;
+            return 1;
+        default:
+            *flags |= 0x200;
+            return 1;
+        }
+    case 10:
+        if (Naibu_GetMsTokushu(no, 0x1E) != 0) {
+            return 3;
+        }
+        if (Naibu_GetMsTokushu(no, 0x21) != 0) {
+            return 3;
+        }
+        switch (*flags & 0x780) {
+        case 0x80:
+            *flags = (*flags & ~0x80) | 0x200;
+            return 1;
+        case 0x100:
+            return 3;
+        case 0x200:
+            *flags &= ~0x200;
+            return 1;
+        case 0x400:
+            return 2;
+        default:
+            *flags |= 0x400;
+            return 1;
+        }
+    case 11:
+        if (*flags & 0x800) {
+            return 2;
+        }
+        switch (*flags & 0x7800) {
+        case 0x800:
+            return 2;
+        case 0x2000:
+            *flags = (*flags & ~0x2000) | 0x800;
+            return 1;
+        case 0x4000:
+            *flags = (*flags & ~0x4000) | 0x2000;
+            return 1;
+        case 0x1000:
+            *flags &= ~0x1000;
+            return 1;
+        default:
+            *flags |= 0x800;
+            return 1;
+        }
+    case 12:
+        if (*flags & 0x1000) {
+            return 2;
+        }
+        if (Naibu_GetMsTokushu(no, 0x1F) != 0) {
+            return 3;
+        }
+        if (Naibu_GetMsTokushu(no, 0x21) != 0) {
+            return 3;
+        }
+        switch (*flags & 0x7800) {
+        case 0x1000:
+            return 2;
+        case 0x800:
+            *flags &= ~0x800;
+            return 1;
+        case 0x2000:
+            *flags = (*flags & ~0x2000) | 0x4000;
+            return 1;
+        case 0x4000:
+            *flags = (*flags & ~0x4000) | 0x1000;
+            return 1;
+        default:
+            *flags |= 0x1000;
+            return 1;
+        }
+    case 13:
+        switch (*flags & 0x7800) {
+        case 0x800:
+            return 3;
+        case 0x2000:
+            return 2;
+        case 0x4000:
+            *flags &= ~0x4000;
+            return 1;
+        case 0x1000:
+            *flags = (*flags & ~0x1000) | 0x4000;
+            return 1;
+        default:
+            *flags |= 0x2000;
+            return 1;
+        }
+    case 14:
+        if (Naibu_GetMsTokushu(no, 0x1F) != 0) {
+            return 3;
+        }
+        if (Naibu_GetMsTokushu(no, 0x21) != 0) {
+            return 3;
+        }
+        switch (*flags & 0x7800) {
+        case 0x800:
+            *flags = (*flags & ~0x800) | 0x2000;
+            return 1;
+        case 0x1000:
+            return 3;
+        case 0x2000:
+            *flags &= ~0x2000;
+            return 1;
+        case 0x4000:
+            return 2;
+        default:
+            *flags |= 0x4000;
+            return 1;
+        }
+    case 15:
+        if (!(*flags & 0x8000)) {
+            switch (*flags & 0x78000) {
+            case 0x8000:
+                return 2;
+            case 0x20000:
+                *flags = (*flags & ~0x20000) | 0x8000;
+                return 1;
+            case 0x40000:
+                *flags = (*flags & ~0x40000) | 0x20000;
+                return 1;
+            case 0x10000:
+                *flags &= ~0x10000;
+                return 1;
+            default:
+                *flags |= 0x8000;
+                return 1;
+            }
+        }
+        return 2;
+    case 16:
+        if (*flags & 0x10000) {
+            return 2;
+        }
+        if (Naibu_GetMsTokushu(no, 0x20) != 0) {
+            return 3;
+        }
+        if (Naibu_GetMsTokushu(no, 0x21) != 0) {
+            return 3;
+        }
+        switch (*flags & 0x78000) {
+        case 0x10000:
+            return 2;
+        case 0x8000:
+            *flags &= ~0x8000;
+            return 1;
+        case 0x20000:
+            *flags = (*flags & ~0x20000) | 0x40000;
+            return 1;
+        case 0x40000:
+            *flags = (*flags & ~0x40000) | 0x10000;
+            return 1;
+        default:
+            *flags |= 0x10000;
+            return 1;
+        }
+    case 17:
+        switch (*flags & 0x78000) {
+        case 0x8000:
+            return 3;
+        case 0x20000:
+            return 2;
+        case 0x40000:
+            *flags &= ~0x40000;
+            return 1;
+        case 0x10000:
+            *flags = (*flags & ~0x10000) | 0x40000;
+            return 1;
+        default:
+            *flags |= 0x20000;
+            return 1;
+        }
+    case 18:
+        if (Naibu_GetMsTokushu(no, 0x20) != 0) {
+            return 3;
+        }
+        if (Naibu_GetMsTokushu(no, 0x21) != 0) {
+            return 3;
+        }
+        switch (*flags & 0x78000) {
+        case 0x8000:
+            *flags = (*flags & ~0x8000) | 0x20000;
+            return 1;
+        case 0x10000:
+            return 3;
+        case 0x20000:
+            *flags &= ~0x20000;
+            return 1;
+        case 0x40000:
+            return 2;
+        default:
+            *flags |= 0x40000;
+            return 1;
+        }
+    default:
+        throw std::runtime_error("Invalid SENTO combat state");
+    }
+}
+s32 SentoNaibu_SetCharJyotaiIjyo(u8 no, s8 jyotai)
+{
+    s32 side;
+    u16 *flags;
+
+    side = TekiMikataHantei(no);
+    if (side == 1) {
+        flags = &chara[mikata[no]].status;
+    } else if (side == 2) {
+        flags = &this->teki[no - 6].status;
+    } else {
+        return -1;
+    }
+    switch (jyotai) {
+    case 0:
+        if (*flags & 0x104) {
+            return 3;
+        }
+        if (Naibu_GetMsTokushu(no, 7) != 0) {
+            return 3;
+        }
+        *flags |= 1;
+        func_005202F0(no, 0);
+        return 1;
+    case 1:
+        if (*flags & 0x104) {
+            return 3;
+        }
+        if (Naibu_GetMsTokushu(no, 7) != 0) {
+            return 3;
+        }
+        *flags |= 2;
+        func_005202F0(no, 1);
+        return 1;
+    case 2:
+        if (*flags & 0x100) {
+            return 3;
+        }
+        if (Naibu_GetMsTokushu(no, 7) != 0) {
+            return 3;
+        }
+        *flags |= 4;
+        func_005202F0(no, 2);
+        return 1;
+    case 8:
+        if (Naibu_GetMsTokushu(no, 7) != 0) {
+            return 2;
+        }
+        if (*flags & 0x100) {
+            return 2;
+        }
+        *flags |= 0x100;
+        return 1;
+    default:
+        throw std::runtime_error("Invalid SENTO combat state");
+    }
+}
+s32 SentoNaibu_SetMsJyotaiKaijyo(u8 id, s8 jyotai)
+{
+    s32 side;
+    u32 *flags;
+
+    side = TekiMikataHantei(id);
+    if (side == 1) {
+        flags = (u32 *)&chara[mikata[id]].flags;
+    } else if (side == 2) {
+        flags = (u32 *)&this->teki[id - 6].flags;
+    } else {
+        return -1;
+    }
+    switch (jyotai) {
+    case 0:
+        if (*flags & 0x1) {
+            *flags &= 0xFFFFFFFE;
+            return 1;
+        }
+        return 0;
+    case 1:
+        if (*flags & 0x2) {
+            *flags &= 0xFFFFFFFD;
+            return 1;
+        }
+        return 0;
+    case 2:
+        if (*flags & 0x4) {
+            *flags &= 0xFFFFFFFB;
+            SentoNaibu_DelMsTurn(id, jyotai);
+            return 1;
+        }
+        return 0;
+    case 3:
+        if (*flags & 0x8) {
+            *flags &= 0xFFFFFFF7;
+            return 1;
+        }
+        return 0;
+    case 4:
+        if (*flags & 0x10) {
+            *flags &= 0xFFFFFFEF;
+            SentoNaibu_DelMsTurn(id, jyotai);
+            return 1;
+        }
+        return 0;
+    case 5:
+        if (*flags & 0x20) {
+            *flags &= 0xFFFFFFDF;
+            return 1;
+        }
+        return 0;
+    case 20:
+        if (*flags & 0x15) {
+            *flags &= 0xFFFFFFFE;
+            *flags &= 0xFFFFFFFB;
+            *flags &= 0xFFFFFFEF;
+            SentoNaibu_DelMsTurn(id, 2);
+            SentoNaibu_DelMsTurn(id, 4);
+            return 1;
+        }
+        return 0;
+    case 21:
+        if (*flags & 0x7FF80) {
+            *flags &= 0xFFF8007F;
+            return 1;
+        }
+        return 0;
+    case 8:
+        if (*flags & 0x80) {
+            *flags &= 0xFFFFFF7F;
+            return 1;
+        }
+        return 0;
+    case 9:
+        if (*flags & 0x100) {
+            *flags &= 0xFFFFFEFF;
+            return 1;
+        }
+        return 0;
+    case 10:
+        if (*flags & 0x200) {
+            *flags &= 0xFFFFFDFF;
+            return 1;
+        }
+        return 0;
+    case 11:
+        if (*flags & 0x400) {
+            *flags &= 0xFFFFFBFF;
+            return 1;
+        }
+        return 0;
+    case 12:
+        if (*flags & 0x800) {
+            *flags &= 0xFFFFF7FF;
+            return 1;
+        }
+        return 0;
+    case 13:
+        if (*flags & 0x1000) {
+            *flags &= 0xFFFFEFFF;
+            return 1;
+        }
+        return 0;
+    case 14:
+        if (*flags & 0x2000) {
+            *flags &= 0xFFFFDFFF;
+            return 1;
+        }
+        return 0;
+    case 15:
+        if (*flags & 0x4000) {
+            *flags &= 0xFFFFBFFF;
+            return 1;
+        }
+        return 0;
+    case 16:
+        if (*flags & 0x8000) {
+            *flags &= 0xFFFF7FFF;
+            return 1;
+        }
+        return 0;
+    case 17:
+        if (*flags & 0x10000) {
+            *flags &= 0xFFFEFFFF;
+            return 1;
+        }
+        return 0;
+    case 18:
+        if (*flags & 0x20000) {
+            *flags &= 0xFFFDFFFF;
+            return 1;
+        }
+        return 0;
+    case 19:
+        if (*flags & 0x40000) {
+            *flags &= 0xFFFBFFFF;
+            return 1;
+        }
+        return 0;
+    case 6:
+        if (*flags & 0x40) {
+            *flags &= 0xFFFFFFBF;
+            return 1;
+        }
+        return 0;
+    default:
+        throw std::runtime_error("Invalid SENTO combat state");
+    }
+}
+s32 SentoNaibu_SetCharJyotaiKaijyo(u8 id, s8 jyotai)
+{
+    s32 side;
+    u16 *flags;
+
+    side = TekiMikataHantei(id);
+    if (side == 1) {
+        flags = &chara[mikata[id]].status;
+    } else if (side == 2) {
+        flags = &this->teki[id - 6].status;
+    } else {
+        return -1;
+    }
+    if (jyotai == 9) {
+        if (*flags & 7) {
+            *flags &= 0xFFFE;
+            SentoNaibu_DelCharTurn(id, 0);
+            *flags &= 0xFFFD;
+            SentoNaibu_DelCharTurn(id, 1);
+            *flags &= 0xFFFB;
+            SentoNaibu_DelCharTurn(id, 2);
+            return 1;
+        }
+        return 0;
+    }
+    switch (jyotai) {
+    case 0:
+        if (*flags & 1) {
+            *flags &= 0xFFFE;
+            SentoNaibu_DelCharTurn(id, 0);
+            return 1;
+        }
+        return 0;
+    case 1:
+        if (*flags & 2) {
+            *flags &= 0xFFFD;
+            SentoNaibu_DelCharTurn(id, 1);
+            return 1;
+        }
+        return 0;
+    case 2:
+        if (*flags & 4) {
+            *flags &= 0xFFFB;
+            SentoNaibu_DelCharTurn(id, 2);
+            return 1;
+        }
+        return 0;
+    case 8:
+        if (*flags & 0x100) {
+            *flags &= 0xFEFF;
+            return 1;
+        }
+        return 0;
+    default:
+        throw std::runtime_error("Invalid SENTO combat state");
+    }
+}
+s32 Naibu_GetMsTokushu(u8 no, s8 kind)
+{
+    s32 side;
+    s32 flags;
+    u16 msNo;
+
+    side = TekiMikataHantei(no);
+    if (side == 1) {
+        if (kind < 30) {
+            msNo = GLB_DATA->unkB90[GLB_DATA->unkB89[no]].unk0;
+            flags = GLB_DATA->unk1DA8[msNo].unk74;
+        } else {
+            return 0;
+        }
+    } else if (side == 2) {
+        msNo = GLB_DATA->unk12FB0[this->teki[no - 6].id].unk2;
+        if (kind < 30) {
+            flags = GLB_DATA->unk1BAE8[msNo].unk5C;
+        } else {
+            kind -= 30;
+            flags = GLB_DATA->unk1BAE8[msNo].unk60;
+        }
+    } else {
+        return 0;
+    }
+    if ((1 << kind) & flags) {
+        return 1;
+    }
+    return 0;
+}
+void func_00520218(u8 id, s8 kind)
+{
+    s32 side;
+    u8 slot = 0;
+
+    if (id >= 11) {
+        throw std::runtime_error("Invalid SENTO combat state");
+    }
+    side = TekiMikataHantei(id);
+    if (side == 1) {
+        slot = NAIBU_DATA->mikata[id];
+    } else if (side == 2) {
+        slot = id;
+    }
+    switch (kind) {
+    case 2:
+        D_005DD808[slot][0] = 3;
+        break;
+    case 4:
+        D_005DD808[slot][1] = 3;
+        break;
+    }
+}
+void func_005202F0(u8 id, s8 kind)
+{
+    s32 side;
+    u8 slot = 0;
+
+    if (id >= 11) {
+        throw std::runtime_error("Invalid SENTO combat state");
+    }
+    side = TekiMikataHantei(id);
+    if (side == 1) {
+        slot = NAIBU_DATA->mikata[id];
+    } else if (side == 2) {
+        slot = id;
+    }
+    switch (kind) {
+    case 0:
+        D_005DD820[slot][0] = 5;
+        break;
+    case 1:
+        D_005DD820[slot][1] = 3;
+        break;
+    case 2:
+        D_005DD820[slot][2] = 1;
+        break;
+    }
+}
+void SentoNaibu_DelMsTurn(u8 id, s8 kind)
+{
+    s32 side;
+    u8 idx = 0;
+
+    if (id >= 11) {
+        throw std::runtime_error("Invalid SENTO combat state");
+    }
+    side = TekiMikataHantei(id);
+    if (side == 1) {
+        idx = GLB_DATA->unkB89[id];
+    } else if (side == 2) {
+        idx = id;
+    } else {
+        return;
+    }
+    switch (kind) {
+    case 2:
+        D_005DD808[idx][0] = 0xFF;
+        break;
+    case 4:
+        D_005DD808[idx][1] = 0xFF;
+        break;
+    case 0x16:
+        D_005DD808[idx][0] = 0xFF;
+        D_005DD808[idx][1] = 0xFF;
+        break;
+    default:
+        throw std::runtime_error("Invalid SENTO combat state");
+    }
+}
+void SentoNaibu_DelCharTurn(u8 id, s8 kind)
+{
+    s32 side;
+    u8 idx = 0;
+
+    if (id >= 11) {
+        throw std::runtime_error("Invalid SENTO combat state");
+    }
+    side = TekiMikataHantei(id);
+    if (side == 1) {
+        idx = GLB_DATA->unkB89[id];
+    } else if (side == 2) {
+        idx = id;
+    }
+    switch (kind) {
+    case 0:
+        D_005DD820[idx][0] = 0xFF;
+        break;
+    case 1:
+        D_005DD820[idx][1] = 0xFF;
+        break;
+    case 2:
+        D_005DD820[idx][2] = 0xFF;
+        break;
+    case 10:
+        D_005DD820[idx][0] = 0xFF;
+        D_005DD820[idx][1] = 0xFF;
+        D_005DD820[idx][2] = 0xFF;
+        D_005DD820[idx][3] = 0xFF;
+        break;
+    default:
+        throw std::runtime_error("Invalid SENTO combat state");
+    }
+}
+s32 SentoNaibu_SentoTokushuChk(u8 id, s8 kind)
+{
+    s32 side;
+    u8 slot = 0;
+
+    side = TekiMikataHantei(id);
+    if (side == 1) {
+        slot = NAIBU_DATA->mikata[id];
+    } else if (side == 2) {
+        slot = id;
+    } else {
+        return -1;
+    }
+    if (kind < 19) {
+        return D_005DD850[slot] & (1 << kind);
+    }
+    kind -= 19;
+    return D_005DD880[slot * 10 + kind] != 0;
+}
+s32 SentoNaibu_SetSentoTokushu(u8 id, s8 kind)
+{
+    s32 side;
+    u8 slot = 0;
+    s32 idx = 0;
+
+    side = TekiMikataHantei(id);
+    if (side == 1) {
+        slot = NAIBU_DATA->mikata[id];
+    } else if (side == 2) {
+        slot = id;
+    } else {
+        return -1;
+    }
+    if (kind < 19) {
+        s32 bit = 1 << kind;
+        s32 *flags = &D_005DD850[slot];
+
+        if (*flags & bit) {
+            return 2;
+        }
+        *flags |= bit;
+        return 1;
+    }
+
+    switch (kind) {
+    case 19:
+    case 21:
+    case 23:
+        kind -= 19;
+        idx = slot * 10 + kind;
+        D_005DD880[idx] = 6;
+        return 1;
+    case 20:
+    case 22:
+    case 24:
+        kind -= 19;
+        idx = slot * 10 + kind;
+        D_005DD880[idx] = 2;
+        return 1;
+    default:
+        throw std::runtime_error("Invalid SENTO combat state");
+    }
+}
+s32 SentoNaibu_SentoTokushuKaijyo(u8 id, s8 kind)
+{
+    s32 side;
+    u8 slot = 0;
+    s32 row;
+    s32 no; /* the flag bit, then the turn counter index */
+    side = TekiMikataHantei(id);
+    if (side == 1) {
+        slot = NAIBU_DATA->mikata[id];
+    } else if (side == 2) {
+        slot = id;
+    } else {
+        return -1;
+    }
+    if (kind < 19) {
+        s32 *flags = &D_005DD850[slot];
+        no = 1 << kind;
+        if (*flags & no) {
+            *flags &= ~no;
+            return 1;
+        }
+        return 0;
+    }
+    no = kind - 19;
+    row = slot * 10;
+    switch (kind) {
+    case 19:
+        return SentoNaibu_SetMsJyotaiKaijyo(id, 16);
+    case 20:
+    case 22:
+        if (D_005DD880[row + no] == 0) {
+            return 0;
+        }
+        D_005DD880[row + no] = 0;
+        return 1;
+    case 21:
+        if (D_005DD880[row + no] != 0) {
+            SentoNaibu_SetMsJyotaiKaijyo(id, 16);
+            SentoNaibu_SetMsJyotaiKaijyo(id, 8);
+            D_005DD880[row + no] = 0;
+            return 1;
+        }
+        return 0;
+    case 23:
+        if (D_005DD880[row + no] != 0) {
+            SentoNaibu_SetMsJyotaiKaijyo(id, 16);
+            SentoNaibu_SetMsJyotaiKaijyo(id, 12);
+            SentoNaibu_SetMsJyotaiKaijyo(id, 8);
+            D_005DD880[row + no] = 0; /* sic: clears an entry of the next unit */
+            return 1;
+        }
+        return 0;
+    case 24:
+        if (D_005DD880[row + no] == 0) {
+            return 0;
+        }
+        D_005DD880[row + no] = 0;
+        return 1;
+    default:
+        throw std::runtime_error("Invalid SENTO combat state");
+    }
+}
+void SentoNaibu_JyotaiJikko(void)
+{
+    s32 i;
+    s32 j;
+    s32 side;
+    s32 slot;
+    s32 *flags;
+    u16 *status;
+
+    for (i = 0; i < 11; i++) {
+        side = TekiMikataHantei(i);
+        if (side == 1) {
+            slot = GLB_DATA->unkB89[i];
+            flags = &chara[slot].flags;
+            status = &chara[slot].status;
+        } else if (side == 2) {
+            flags = &this->teki[i - 6].flags;
+            status = &this->teki[i - 6].status;
+            slot = i;
+        } else {
+            continue;
+        }
+        if (*flags & 4) {
+            if (--D_005DD808[slot][0] == 0) {
+                *flags &= 0xFFFFFFFB;
+                D_005DD808[slot][0] = 0xFF;
+            }
+        }
+        if (*flags & 0x10) {
+            if (--D_005DD808[slot][1] == 0) {
+                *flags &= 0xFFFFFFEF;
+                D_005DD808[slot][1] = 0xFF;
+            }
+        }
+        if (*status & 1) {
+            if (--D_005DD820[slot][0] == 0) {
+                *status &= ~1;
+                D_005DD820[slot][0] = 0xFF;
+            }
+        }
+        if (*status & 2) {
+            if (--D_005DD820[slot][1] == 0) {
+                *status &= ~2;
+                D_005DD820[slot][1] = 0xFF;
+            }
+        }
+        if (*status & 4) {
+            if (--D_005DD820[slot][2] == 0) {
+                *status &= ~4;
+                D_005DD820[slot][2] = 0xFF;
+            }
+        }
+        for (j = 0; j < 10; j++) {
+            if (D_005DD880[slot * 10 + j] != 0) {
+                if (--D_005DD880[slot * 10 + j] == 0) {
+                    SentoNaibu_SentoTokushuKaijyo(i, j + 0x13);
+                }
+            }
+        }
+    }
+}
+s32 Naibu_GetMsSoko(u8 id)
+{
+    s8 list[16];
+    s32 side;
+    s32 soko;
+    s32 count;
+    s32 change;
+    s32 minus;
+    s32 i;
+
+    side = TekiMikataHantei(id);
+    if (side == 1) {
+        soko = stats(id).armor;
+    } else if (side == 2) {
+        soko = stats(id).armor;
+    } else {
+        return -1;
+    }
+    minus = 0;
+    if (soko < 0) {
+        minus = 1;
+    }
+    count = Naibu_GetMsJyotaiIjyo(id, list);
+    for (i = 0; i < count; i++) {
+        if (list[i] == 11) {
+            change = soko * 40 / 100;
+            if (minus) {
+                soko -= change;
+            } else {
+                soko += change;
+            }
+            break;
+        }
+        if (list[i] == 12) {
+            change = soko * 40 / 100;
+            if (minus) {
+                soko += change;
+            } else {
+                soko -= change;
+            }
+            break;
+        }
+        if (list[i] == 13) {
+            change = soko / 5;
+            if (minus) {
+                soko -= change;
+            } else {
+                soko += change;
+            }
+            break;
+        }
+        if (list[i] == 14) {
+            change = soko / 5;
+            if (minus) {
+                soko += change;
+            } else {
+                soko -= change;
+            }
+            break;
+        }
+    }
+    return soko;
+}
+s32 func_005641F8(u8 id)
+{
+    if (SentoNaibu_SentoTokushuChk(id, 9) > 0 || Naibu_GetMsTokushu(id, 0x24) > 0 ||
+        (Sento_GetSentoTurn() == 0 && Naibu_GetMsTokushu(id, 0x1C) > 0)) {
+        return 1;
+    }
+    return 0;
+}
+s32 func_00564268(u8 id)
+{
+    if (SentoNaibu_SentoTokushuChk(id, 0xB) > 0 || (Sento_GetSentoTurn() == 0 && Naibu_GetMsTokushu(id, 0x1C) > 0)) {
+        return 1;
+    }
+    return 0;
+}
+s32 func_005642C8(u8 id, u16 itemNo)
+{
+    GlbRecBFA8 *rec;
+    s32 kind;
+
+    if (itemNo == 0xFFFF || itemNo == 0x7FFF) {
+        return 0;
+    }
+    rec = &GLB_DATA->unkBFA8[GLB_DATA->unk22FC[itemNo & 0x7FFF].unk20];
+    if (SentoNaibu_SentoTokushuChk(id, 0xA) > 0 || Naibu_GetMsTokushu(id, 0x22) > 0 ||
+        (Sento_GetSentoTurn() == 0 && (Naibu_GetMsTokushu(id, 0x1D) > 0 || Naibu_GetMsTokushu(id, 0x1C) > 0))) {
+        kind = rec->unk14 & 0x1F;
+        if ((u32)(kind - 5) < 4 || kind == 15) {
+            return 1;
+        }
+    }
+    return 0;
+}
+s32 func_005643C0(u8 id, u16 itemNo)
+{
+    GlbRecBFA8 *rec;
+
+    if (itemNo == 0xFFFF || itemNo == 0x7FFF) {
+        return 0;
+    }
+    rec = &GLB_DATA->unkBFA8[GLB_DATA->unk22FC[itemNo & 0x7FFF].unk20];
+    if (SentoNaibu_SentoTokushuChk(id, 0x18) > 0 || Naibu_GetMsTokushu(id, 0x23) > 0 ||
+        (Sento_GetSentoTurn() == 0 && Naibu_GetMsTokushu(id, 0x1C) > 0)) {
+        if ((rec->unk14 & 0x1F) < 5) {
+            return 1;
+        }
+    }
+    return 0;
+}
+s32 func_005638E8(u8 userNo, u8 targetNo, u16 techNo, u8 strong)
+{
+    s16 userChiryoku;
+    s16 userSeishin;
+    s16 userHanno;
+    s16 targetChiryoku;
+    s16 targetSeishin;
+    GlbRec116D8 *tech;
+    s32 chance = 0;
+
+    if (Naibu_MsJyotaiChk(targetNo, 4) == 1 || Naibu_CharJyotaiChk(targetNo, 2) == 1) {
+        return 1;
+    }
+    /* called through int-returning prototypes, as in the original build */
+    userChiryoku = Naibu_GetCharChiryoku(userNo);
+    userSeishin = Naibu_GetCharSeishin(userNo);
+    userHanno = Naibu_GetCharHanno(userNo);
+    targetChiryoku = Naibu_GetCharChiryoku(targetNo);
+    targetSeishin = Naibu_GetCharSeishin(targetNo);
+    tech = &GLB_DATA->unk116D8[techNo];
+    switch (tech->unk1F) {
+    case 0:
+    case 13:
+        return 1;
+    case 8:
+        if (strong == 0) {
+            return 1;
+        }
+    case 1:
+        chance = userChiryoku / 4 + 90 - (targetChiryoku / 8 + userHanno / 8);
+        break;
+    case 9:
+        if (strong == 0) {
+            return 1;
+        }
+        chance = userChiryoku / 4 + 80 - (targetChiryoku / 8 + userHanno / 8);
+        break;
+    case 10:
+        if (strong == 0) {
+            return 1;
+        }
+    case 2:
+        chance = userChiryoku / 4 + 70 - (targetChiryoku / 8 + userHanno / 8);
+        break;
+    case 11:
+        if (strong == 0) {
+            return 1;
+        }
+        chance = userChiryoku / 4 + 60 - (targetChiryoku / 8 + userHanno / 8);
+        break;
+    case 12:
+        if (strong == 0) {
+            return 1;
+        }
+        chance = userChiryoku / 4 + 50 - (targetChiryoku / 8 + userHanno / 8);
+        break;
+    case 3:
+        chance = userSeishin / 4 + 90 - (targetSeishin / 8 + userHanno / 8);
+        break;
+    case 4:
+        chance = userSeishin / 4 + 80 - (targetSeishin / 8 + userHanno / 8);
+        break;
+    case 5:
+        chance = userSeishin / 4 + 70 - (targetSeishin / 8 + userHanno / 8);
+        break;
+    case 6:
+        chance = userSeishin / 4 + 60 - (targetSeishin / 8 + userHanno / 8);
+        break;
+    case 7:
+        chance = userSeishin / 4 + 50 - (targetSeishin / 8 + userHanno / 8);
+        break;
+    }
+    return ((RND_Godo0() >> 8) * 100 >> 24) < chance;
 }

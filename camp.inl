@@ -4,19 +4,28 @@ struct Camp {
     enum Mode { Closed, Commands, Items, Sort, Target, Status, Receipt, Equip, Switch, Config, TechList, TechPick, GarageMenu, EquipmentBoard, ReplaceEquipment } mode=Closed;
     SDL_Renderer* r;
     SDL_Texture* font;
+    HudTexture garageSmall{nullptr,SDL_DestroyTexture},garageWide{nullptr,SDL_DestroyTexture};
     const Bytes& global;
     FieldInventory& bag;
     uint8_t& durability;
     const std::string& pilot;
-    Starter unit, fritz, hal, aeon, tremmie, gavenger, rezner, liFang;
-    const Starter& third() const { return story->thirdSlot==5?hal:story->thirdSlot==4?liFang:story->thirdSlot==3?rezner:story->thirdSlot==2?gavenger:story->thirdSlot?tremmie:story->aeonActive()?aeon:hal; }
+    Starter unit, fritz, hal, aeon, tremmie, gavenger, rezner, liFang, bazuli, vargas;
+    const Starter& third() const { return story->thirdSlot==7?vargas:story->thirdSlot==6?bazuli:story->thirdSlot==5?hal:story->thirdSlot==4?liFang:story->thirdSlot==3?rezner:story->thirdSlot==2?gavenger:story->thirdSlot?tremmie:story->aeonActive()?aeon:hal; }
     bool recruited() const { return story && story->thirdActive(); }
     int switchRows() const {
+        if(story->vargasReturned()) return 7;
+        if(story->bazuliJoined()) return 6;
+        if(story->halRejoined() && !story->tremmieJoined()) return 4;
+        if(story->halRejoined() && !story->gavengerJoined()) return 5;
         if(story->halRejoined() && story->reznerJoined()) return 7;
         if(story->halRejoined() || story->liFangJoined() || story->reznerJoined()) return 6;
         return story->gavengerJoined()?5:story->tremmieJoined()?4:2;
     }
     int switchSlot(int row) const {
+        if(row==5 && story->bazuliJoined()) return 6;
+        if(row==3 && story->halRejoined() && !story->tremmieJoined()) return 5;
+        if(row==4 && story->halRejoined() && !story->gavengerJoined()) return 5;
+        if(row==6 && story->vargasReturned()) return 7;
         if(row==6) return 3; // Rezner returns while Hal remains available.
         if(row==5 && story->halRejoined()) return 5;
         if(row==5 && story->liFangJoined()) return 4;
@@ -26,7 +35,7 @@ struct Camp {
     int who=0, slotIndex=0, destination=0;
     unsigned useItem=0;
     bool joined() const { return story && story->companion==2; }
-    std::string pilotName(int n) const { return n==2?(story->thirdSlot==5?"Hal":story->thirdSlot==4?"Li Fang":story->thirdSlot==3?"Rezner":story->thirdSlot==2?"Gavenger":story->thirdSlot?"Tremmie":story->aeonActive()?"Aeon":"Hal"):n?"Fritz":pilot; }
+    std::string pilotName(int n) const { return n==2?(story->thirdSlot==7?"Vargas":story->thirdSlot==6?"Bazuli":story->thirdSlot==5?"Hal":story->thirdSlot==4?"Li Fang":story->thirdSlot==3?"Rezner":story->thirdSlot==2?"Gavenger":story->thirdSlot?"Tremmie":story->aeonActive()?"Aeon":"Hal"):n?"Fritz":pilot; }
     int levelFor(int n) const { return n==2?story->thirdUpgrade():n?story->fritzUpgrade:durability; }
     int maxFor(int n) const { return n==2?third().maxHp(levelFor(2)):n?fritz.maxHp(levelFor(1)):hp(); }
     int health(int n) const {
@@ -78,14 +87,14 @@ struct Camp {
     std::string desc(unsigned id) const {
         for(int i=0;i<2;++i) if(id==Story::weapon[i] && joined())
             return name(id)+"    "+ownerName(story->owner[i])+"    Change in Equip";
-        if(part(id)) return std::find(unit.parts.begin(),unit.parts.end(),id)==unit.parts.end()?name(id):name(id)+"    Equipped on "+name(unit.parts[0]);
+        if(part(id)) return std::find(unit.parts.begin(),unit.parts.end(),id)==unit.parts.end()?name(id):name(id)+"    Equipped on "+suitLabel(0,unit.parts[0]);
         unsigned n=half(global,item(id)+32);
         if(global.at(item(id)+31)!=0 || n>=132) return name(id);
         return stringAt(sub,data+wordAt(sub,0x3213c+4*n));
     }
     Camp(SDL_Renderer* renderer,SDL_Texture* atlas,const Bytes& glb,FieldInventory& inventory,
          uint8_t& level,const std::string& who,bool fullStock)
-        :r(renderer),font(atlas),global(glb),bag(inventory),durability(level),pilot(who),unit(starter(glb)),fritz(starter(glb,2)),hal(starter(glb,8)),aeon(starter(glb,1)),tremmie(starter(glb,3)),gavenger(starter(glb,4)),rezner(starter(glb,7)),liFang(starter(glb,6)) {
+        :r(renderer),font(atlas),global(glb),bag(inventory),durability(level),pilot(who),unit(starter(glb)),fritz(starter(glb,2)),hal(starter(glb,8)),aeon(starter(glb,1)),tremmie(starter(glb,3)),gavenger(starter(glb,4)),rezner(starter(glb,7)),liFang(starter(glb,6)),bazuli(starter(glb,9)),vargas(starter(glb,10)) {
         // GLB item list order is starting supplies, fitted parts, then pickups.
         auto add=[&](unsigned id,unsigned n) {
             if(!fullStock) bag.items.at(id)=uint8_t(std::min(99u,bag.items.at(id)+n));
@@ -110,6 +119,9 @@ struct Camp {
     void load(const std::filesystem::path& archive,const std::filesystem::path& mods) {
         if(!art.empty()) return;
         if(sub.empty()) sub=load_asset(archive,mods,5).bytes;
+        auto pages=read_font(load_asset(archive,mods,12).bytes);
+        garageSmall=hud_texture(r,pages.at(0));
+        garageWide=hud_texture(r,pages.at(1));
         auto pack=load_asset(archive,mods,449);
         for(unsigned i=0;i<33;++i) art.push_back(hud_texture(r,read_merged_picture(pack.bytes,i)));
         art.push_back(hud_texture(r,read_picture(load_asset(archive,mods,490).bytes,true)));
@@ -136,6 +148,11 @@ struct Camp {
         auto cannon=load_asset(archive,mods,508);
         for(unsigned i=0;i<3;++i) art.push_back(hud_texture(r,read_merged_picture(cannon.bytes,i)));
         art.push_back(hud_texture(r,read_picture(load_asset(archive,mods,496).bytes,true)));
+        for(unsigned id:{9u,10u}) {
+            auto portrait=load_asset(archive,mods,502+id);
+            for(unsigned i=0;i<3;++i) art.push_back(hud_texture(r,read_merged_picture(portrait.bytes,i)));
+            art.push_back(hud_texture(r,read_picture(load_asset(archive,mods,490+id).bytes,true)));
+        }
     }
     int hp() const { return unit.maxHp(durability); }
     int group(unsigned id) const {
@@ -200,7 +217,21 @@ struct Camp {
             else feedback="Invalid equipment layout.";
             return;
         }
-        if(mode==GarageMenu) { garageInput(dy?dy:dx,ok,back || key==SDLK_M); return; }
+        if(mode==GarageMenu && bay==Bay::Rename) { renameInput(key,dx,dy,ok,back || key==SDLK_M); return; }
+        if(viewingSuit() && (bay==Bay::Slots || bay==Bay::Paint || bay==Bay::Upgrade) &&
+           (key==SDLK_Q || key==SDLK_E)) {
+            int k=int(std::find(bayUnits.begin(),bayUnits.end(),bayUnit)-bayUnits.begin());
+            int count=int(bayUnits.size());
+            for(int i=0;i<count;++i) {
+                k=(k+count+(key==SDLK_E?1:-1))%count;
+                if(bay!=Bay::Upgrade && locked(bayUnits[k],4)) continue;
+                bayUnit=bayUnits[k]; unitRow=k; // TMAP 005575A8 preserves the current angle.
+                while(bay==Bay::Slots && !selectableSlot(bayUnit,bayCursor)) --bayCursor;
+                sound::play(0xfc); break;
+            }
+            return;
+        }
+        if(mode==GarageMenu) { garageInput(dy?dy:dx,ok,back || key==SDLK_M,key==SDLK_TAB); return; }
         if(mode==Config) {
             configInput(dx,dy,ok,back || key==SDLK_C || key==SDLK_M,key==SDLK_M);
             return;
@@ -253,7 +284,7 @@ struct Camp {
             if(dy) { slotIndex^=1; destination=story->owner[slotIndex]; }
             if(dx) {
                 std::vector<int> owners{0,1,2};
-                for(int id:{1,3,4,6,7,8}) if(companionAvailable(id))
+                for(int id:{1,3,4,6,7,8,9}) if(companionAvailable(id))
                     owners.push_back(Story::ownerCode(id));
                 int i=int(std::find(owners.begin(),owners.end(),destination)-owners.begin());
                 destination=owners[(i+int(owners.size())+dx)%int(owners.size())];
@@ -284,7 +315,7 @@ struct Camp {
             if(ok) {
                 if(who>=2) {
                     if(!story->hp && (story->reserve || !story->fritzHp) &&
-                       !(who==6?story->reznerHp:who==5?(story->halRejoined()?story->halHp:story->liFangJoined()?story->liFangHp:story->reznerHp):who==4?story->gavengerHp:who==3?story->tremmieHp:story->aeonHp)) feedback="Keep a functioning Mobile Suit active.";
+                       !(who==6 && story->vargasReturned()?story->vargasHp:who==5 && story->bazuliJoined()?story->bazuliHp:who==6?story->reznerHp:who==5?(story->halRejoined()?story->halHp:story->liFangJoined()?story->liFangHp:story->reznerHp):who==4?story->gavengerHp:who==3?story->tremmieHp:story->aeonHp)) feedback="Keep a functioning Mobile Suit active.";
                     else { story->thirdSlot=uint16_t(switchSlot(who)); mode=Commands; }
                 } else if(who && !story->hp) feedback="Repair the Mobile Suit before moving Fritz to reserve.";
                 else { story->reserve=uint16_t(who); mode=Commands; }
@@ -371,6 +402,10 @@ struct Camp {
         fill(x+2,y+2,w-4,1,{108,142,172,210});
     }
     void text(float x,float y,std::string_view str,SDL_Color c=white,float w=8,float h=18) {
+        if(viewingSuit() && garageSmall && (h<=19 || w>=14)) {
+            draw_garage_font(r,garageSmall.get(),garageWide.get(),rect(x,y+1,w,h<=19?16:20),str,w>=14,c);
+            return;
+        }
         check(SDL_SetTextureColorMod(font,c.r,c.g,c.b));
         draw_font_g22(r,font,rect(x,y,w,h),str);
     }
@@ -424,7 +459,7 @@ struct Camp {
         number(17,maxTp);
         number(21,events?int(events->nextExp()):0);
         number(29,global.at(table(0)+14));
-        text(208,59,name(unit.parts[0]),white,8,16);
+        text(208,59,suitLabel(0,unit.parts[0]),white,8,16);
         if(mode==Commands && cmd==3) icon(7,94,73,32,24);
         text(208,87,pilot,white,9,22);
         text(415,59,"EN",sky,8,16);
@@ -432,6 +467,7 @@ struct Camp {
     }
 
     void draw(unsigned area) {
+        if(mode==GarageMenu && bay==Bay::Rename) { suitEditor->draw(suitPortrait.get()); return; }
         check(SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_BLEND));
         check(SDL_SetTextureColorMod(art[9].get(),255,255,255));
         SDL_FRect src{0,0,512,448},dst{0,0,fieldWidth,480};
@@ -498,7 +534,7 @@ struct Camp {
             }
             if(recruited()) {
                 panel(118,232,385,65);
-                icon(story->thirdSlot==5?44:story->thirdSlot==4?64:story->thirdSlot==3?60:story->thirdSlot==2?56:story->thirdSlot?52:story->aeonActive()?48:44,123,232,64,64);
+                icon(story->thirdSlot==7?72:story->thirdSlot==6?68:story->thirdSlot==5?44:story->thirdSlot==4?64:story->thirdSlot==3?60:story->thirdSlot==2?56:story->thirdSlot?52:story->aeonActive()?48:44,123,232,64,64);
                 text(197,241,stringAt(global,table(1)+124*story->thirdId(),18),sky,8,16);
                 text(197,263,pilotName(2),white,9,22);
                 text(297,242,"HP "+std::to_string(health(2))+"/"+std::to_string(maxFor(2)),white,8,16);
@@ -531,29 +567,29 @@ struct Camp {
             auto showMounts=[&](const Starter& ms,float y) {
                 std::string list;
                 for(auto id:ms.mounts) if(id!=vacant) list+=(list.empty()?"":" / ")+name(id);
-                text(25,y,name(ms.parts[0]),sky,9,18);
+                text(25,y,suitLabel(&ms==&unit?0:2,ms.parts[0]),sky,9,18);
                 text(156,y,list,white,std::min(8.f,338.f/std::max(1.f,float(list.size()))),18);
             };
             showMounts(unit,291); showMounts(fritz,321);
         } else if(mode==Switch) {
             help=feedback.empty()?(story->fritzAway()?"Choose the third pilot.":story->tremmieJoined()?"Choose Fritz's position or the third pilot.":"Choose Fritz's position and confirm."):feedback;
             panel(85,128,342,switchRows()==7?296:(story->halRejoined() || story->reznerJoined() || story->vargasJoined())?264:story->gavengerJoined()?242:story->tremmieJoined()?217:147);
-            text(106,145,story->fritzAway()?"Fritz is away":"Fritz   /   "+name(fritz.parts[0]),gold,10,22);
+            text(106,145,story->fritzAway()?"Fritz is away":"Fritz   /   "+suitLabel(2,fritz.parts[0]),gold,10,22);
             for(int i=0;i<2 && !story->fritzAway();++i) {
                 if(who==i) fill(100,184+32*i,312,26,red);
                 text(110,187+32*i,i?"Reserve":"Active",white,9,20);
                 if(story->reserve==i) text(328,187+32*i,"Current",gold,8,17);
             }
-            if(story->tremmieJoined()) for(int i=0;i<switchRows()-2;++i) {
+            if(story->tremmieJoined() || story->halRejoined()) for(int i=0;i<switchRows()-2;++i) {
                 if(who==2+i) fill(100,252+32*i,312,26,red);
-                constexpr int pilots[]={1,3,4,7,6,8};
+                constexpr int pilots[]={1,3,4,7,6,8,9,10};
                 int id=pilots[switchSlot(i+2)];
-                text(110,255+32*i,pilotLabel(id)+" / "+name(profile(id).parts[0]),white,9,20);
+                text(110,255+32*i,pilotLabel(id)+" / "+suitLabel(id,profile(id).parts[0]),white,9,20);
                 if(story->thirdSlot==switchSlot(i+2)) text(328,255+32*i,"Current",gold,8,17);
             }
-            if(story->gundamStored()) text(110,211,"Garage / "+name(story->garage.gundamSlot?suit(-story->garage.gundamSlot).parts[0]:4),sky,9,20);
-            if(story->sniperStored()) text(110,184,"Garage / "+name(story->garage.sniperSlot?suit(-story->garage.sniperSlot).parts[0]:2),sky,9,20);
-            if(story->vargasJoined()) text(110,story->liFangJoined()?184:351,"Vargas",sky,9,20);
+            if(story->fritzAway() && story->gundamStored()) text(110,211,"Garage / "+(story->garage.gundamSlot?suitLabel(-story->garage.gundamSlot,suit(-story->garage.gundamSlot).parts[0]):name(4)),sky,9,20);
+            if(story->fritzAway() && story->sniperStored()) text(110,184,"Garage / "+(story->garage.sniperSlot?suitLabel(-story->garage.sniperSlot,suit(-story->garage.sniperSlot).parts[0]):name(2)),sky,9,20);
+            if(story->vargasJoined() && !story->vargasReturned()) text(110,story->liFangJoined()?184:351,"Vargas",sky,9,20);
         } else if(mode==Items || mode==Sort) {
             int start=std::max(0,cursor/2-12)*2;
             int rows=std::min(13,(int(order.size())+1)/2);
@@ -590,9 +626,9 @@ struct Camp {
             help=statusPage?"Mobile Suit    2 / 2":"Pilot    1 / 2";
             panel(8,55,496,367);
             text(24,68,pilotName(who),gold,10,22);
-            text(199,68,name(selectedUnit.parts[0]),sky,10,22);
+            text(199,68,suitLabel(pilotId(who),selectedUnit.parts[0]),sky,10,22);
             fill(22,99,468,1,{98,133,170,255});
-            int portrait=who==2?(story->thirdSlot==5?41:story->thirdSlot==4?61:story->thirdSlot==3?57:story->thirdSlot==2?53:story->thirdSlot?49:story->aeonActive()?45:41):34+who*3;
+            int portrait=who==2?(story->thirdSlot==7?69:story->thirdSlot==6?65:story->thirdSlot==5?41:story->thirdSlot==4?61:story->thirdSlot==3?57:story->thirdSlot==2?53:story->thirdSlot?49:story->aeonActive()?45:41):34+who*3;
             icon(portrait,28,103,128,128);
             icon(portrait+1,28,231,128,128);
             icon(portrait+2,28,359,128,63);
@@ -642,9 +678,19 @@ struct Camp {
             text(137,194,(useItem==889?"Attack Lv ":useItem==890?"Mobility Lv ":"HP     ")+std::to_string(from)+"  >  "+std::to_string(to),white,9,21);
             if(mode==Target) icon(7,94,who?173:73,32,24);
         }
-        fill(-inset/hudX,9,fieldWidth/hudX,33,{3,9,20,195});
-        for(int y:{11,40}) fill(-inset/hudX,y,fieldWidth/hudX,1,{103,134,155,175});
-        text(16,15,help,white,std::min(9.f,480.f/float(std::max<size_t>(1,help.size()))),22);
+        if(viewingSuit()) {
+            fill(-inset/hudX,13,fieldWidth/hudX,2,{39,42,50,255});
+            fill(-inset/hudX,41,fieldWidth/hudX,2,{39,42,50,255});
+            text(16,17,help,white,std::min(9.f,480.f/float(std::max<size_t>(1,help.size()))),22);
+            if(bay==Bay::Slots && feedback.empty()) text(306,17,"(Tab: Auto Set)",{255,242,0,255},9,22);
+            if((bay==Bay::Upgrade || bay==Bay::Confirm) && feedback.empty() &&
+               (bay==Bay::Upgrade?bayCursor:bayPending)==0)
+                text(187,17,"(increases HP)",{255,242,0,255},9,22);
+        } else {
+            fill(-inset/hudX,9,fieldWidth/hudX,33,{3,9,20,195});
+            for(int y:{11,40}) fill(-inset/hudX,y,fieldWidth/hudX,1,{103,134,155,175});
+            text(16,15,help,white,std::min(9.f,480.f/float(std::max<size_t>(1,help.size()))),22);
+        }
         check(SDL_SetTextureColorMod(font,255,255,255));
     }
 };

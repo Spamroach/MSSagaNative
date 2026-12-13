@@ -236,7 +236,7 @@ void music(int id,int from,int to,int ticks) {
         if(m.tracks.contains(id)) track=&m.tracks.at(id);
     }
     std::lock_guard guard(m.lock);
-    m.oneShot=id==71 || id==72;
+    m.oneShot=id>=69 && id<=72;
     if(m.song!=track || m.oneShot) { m.song=track; m.frame=0; }
     m.ramp=ticks*(rate/30);
     m.target=to/127.f;

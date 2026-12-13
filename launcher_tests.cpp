@@ -95,7 +95,7 @@ int wmain(int argc,wchar_t** argv) try {
     switchTab(3,IDC_TOOL);
     require(!IsWindowEnabled(item(IDC_TEST)) && selection(IDC_TOOL)==0,"Tests must default off");
     select(IDC_TOOL,dev::Scene); updateTool(); select(IDC_TARGET,11);
-    require(testArgs()==L" --dev 3 11 0 0" && targets.size()==40,"Direct scene selection");
+    require(testArgs()==L" --dev 3 11 0 0" && targets.size()==47 && targets.back().id==47,"Direct scene selection");
     capture(3);
     if(fs::is_regular_file(discFolder()/"AFSLIST0.AFS")) {
         select(IDC_TOOL,dev::Map); updateTool();
@@ -133,7 +133,9 @@ int wmain(int argc,wchar_t** argv) try {
     require(settings.keys==prefs::Settings{}.keys,"Reset failed");
     assign(0,SDL_SCANCODE_T);
     assign(4,SDL_SCANCODE_J);
-    assign(int(settings.keys.size()-1),SDL_SCANCODE_P);
+    assign(30,SDL_SCANCODE_P);
+    assign(31,SDL_SCANCODE_U);
+    assign(32,SDL_SCANCODE_O);
     switchTab(2,IDC_PACKS);
     capture(2);
     require(names.size()==3 && !ListView_GetCheckState(packs,0),"Mod discovery");
@@ -157,6 +159,21 @@ int wmain(int argc,wchar_t** argv) try {
     bool physical[SDL_SCANCODE_COUNT]{};
     physical[SDL_SCANCODE_T]=true;
     require(prefs::held(physical)[SDL_SCANCODE_UP],"Held movement");
+    physical[SDL_SCANCODE_U]=true;
+    require(prefs::held(physical)[SDL_SCANCODE_J],"Viewer binding");
+    for(int n:{30,31}) {
+        auto legacy=test.config.parent_path()/"previous.cfg";
+        std::ofstream out(legacy);
+        out<<(n==30?"MSPC1 ":"MSPC2 ")<<"720 1 0 0 0 \"disc folder\" ";
+        for(int i=0;i<n;++i) out<<int(settings.keys[i])<<" ";
+        out<<"\"B pack\"";
+        out.close();
+        auto migrated=prefs::load(legacy);
+        require(migrated.height==720 && migrated.packs.size()==1 && migrated.packs[0]=="B pack" &&
+                std::equal(migrated.keys.begin(),migrated.keys.begin()+n,settings.keys.begin()) &&
+                std::count(migrated.keys.begin(),migrated.keys.end(),SDL_SCANCODE_J)==1,
+                "Legacy binding migration");
+    }
     require(SDL_Init(SDL_INIT_EVENTS),"Events failed");
     SDL_Event event{};
     event.type=SDL_EVENT_KEY_DOWN;

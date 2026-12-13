@@ -102,6 +102,35 @@ struct Player {
             std::copy(face.plane.begin(), face.plane.end(), copy.plane);
             return copy;
     }
+    // FMAP_IventSetOriru moves the suit out along +Z. At a shoreline
+    // the end of that move can lie just beyond the last walking triangle.
+    // Restrict recovery to the approach back to this verified landing.
+    std::optional<Point> shore;
+    static bool exitPosition(Point p,Point ship) {
+        float dz=p.z-ship.z;
+        if(dz<0) dz+=4800;
+        return std::abs(p.x-ship.x)<.001f && std::abs(p.y-ship.y)<.01f &&
+               dz>=17.3f && dz<=19.001f;
+    }
+    static bool onShipExit(const Room& room,Point p) {
+        auto ship=room.gawPosition;
+        if(!room.gawLanded || !exitPosition(p,ship)) return false;
+        Controls test{};
+        float point[]={ship.x,ship.y,ship.z};
+        for(auto& f:room.landing) {
+            auto face=convert(f);
+            if(test.func_00521B88(point,&face) && test.func_00521B50(point,&face)<=ship.y+.01f) {
+                if(std::abs(test.func_00521B50(point,&face)-ship.y)<.01f) return true;
+                // Mode 10 may select a higher walking face at the same XZ.
+                for(auto& ground:room.floor) {
+                    auto walk=convert(ground);
+                    if(test.func_00521B88(point,&walk) && std::abs(test.func_00521B50(point,&walk)-ship.y)<.01f)
+                        return true;
+                }
+            }
+        }
+        return false;
+    }
     unsigned defenderTerrain() {
         // FMAP_GetTikeiZokusei ignores doorway surfaces (type 16).
         float point[]{pos.x,pos.y,pos.z},best=-999999.f;
@@ -112,11 +141,33 @@ struct Player {
         }
         return attr;
     }
+    // FMAP group 10 sets unkC=17 and radius=18. Player NPC 1100 adds .3.
+    void addGawObstacle(const Room& room) {
+        obstacles.push_back({room.gawPosition,17.f+.3f,741});
+    }
+    bool facingGaw(const Room& room) const {
+        // func_00520288: strict left/right half-planes, inclusive reach.
+        if(!room.gawLanded) return false;
+        auto p=room.gawPosition;
+        float x=p.x-pos.x,z=p.z-pos.z;
+        constexpr float reach=18.f+.3f;
+        if(std::abs(p.y-pos.y)>5.f || x*x+z*z>reach*reach) return false;
+        float l=facing+DirectX::XM_PIDIV2-DirectX::XM_PI/3;
+        float r=facing+DirectX::XM_PIDIV2+DirectX::XM_PI/3;
+        return x*std::sin(l)+z*std::cos(l)>0 && x*std::sin(r)+z*std::cos(r)<0;
+    }
     unsigned trigger(const Room& room) {
+        // NPC talk targets take priority over gate HITs. Proximity alone
+        // runs Scriptwa member 2 with var 1 set and never boards the ship.
+        if(facingGaw(room)) return 0;
         for(auto& defender:room.defenders) {
             float dx=pos.x-defender.center.x,dz=pos.z-defender.center.z;
             if(std::abs(pos.y-defender.center.y)<=5 && dx*dx+dz*dz<=defender.reach*defender.reach)
                 return defender.id;
+        }
+        if(dn11(room.area)) for(const auto& obj:room.objects) if(obj.id==2727) {
+            float dx=pos.x-obj.center.x,dz=pos.z-obj.center.z;
+            if(std::abs(pos.y-obj.center.y)<=5 && dx*dx+dz*dz<=obj.reach*obj.reach) return obj.id;
         }
         const auto& contact = room.contact;
         if (contact.id && std::abs(pos.y - contact.center.y) <= 5.f) {
@@ -135,9 +186,11 @@ struct Player {
     explicit Player(const Room& room) : pos(room.start), yaw(-room.yaw), facing(room.yaw), area(room.area) {
         for(auto& obj:room.objects)
             obstacles.push_back({obj.pos,obj.radius,obj.id});
+        if(room.gawLanded) addGawObstacle(room);
         for (const auto& face : room.floor) faces.push_back(convert(face));
         for (const auto& face : room.solid) solid.push_back(convert(face));
         if(step(0,0)) return;
+        if(onShipExit(room,pos)) { shore=room.gawPosition; return; }
         // Some TN04 markers sit just beyond the edge of a doorway.
         // Project onto the closest nearby floor edge, slightly inside.
         if(isTown(area)) {
@@ -167,7 +220,10 @@ struct Player {
             if(std::abs(obj.center.y-pos.y)>5) continue;
             float x=pos.x-obj.center.x,z=pos.z-obj.center.z;
             float next=(x+dx)*(x+dx)+(z+dz)*(z+dz);
-            if(next<obj.reach*obj.reach && next<x*x+z*z) return false;
+            if(area==4 && obj.id==741) {
+                // func_0051D5D8 and func_0051E4B0 ignore a starting overlap.
+                if(next<=obj.reach*obj.reach && x*x+z*z>obj.reach*obj.reach) return false;
+            } else if(next<obj.reach*obj.reach && next<x*x+z*z) return false;
         }
         // Placement and restores may seek a floor. During a stride never
         // climb from a pedestrian floor to an overlapping furniture surface.
@@ -194,8 +250,10 @@ struct Player {
                 best=y; material=face.terrain;
             }
         }
-        if (best == -1e6f)
-            return false;
+        if (best == -1e6f) {
+            if(!shore || dz>0 || !exitPosition({point[0],pos.y,point[2]},*shore)) return false;
+            best=pos.y;
+        }
         // FMAP func_0051D948 checks kind 0, type 2 independently from
         // the ground. Allow a legacy save already inside a blocker to leave.
         if(dx || dz) for(auto& face:solid) {
@@ -204,6 +262,7 @@ struct Player {
             float old[]{pos.x,pos.y,pos.z};
             if(std::abs(h-pos.y)<=2.f && !controls.func_00521B88(old,&face)) return false;
         }
+        if(shore && !exitPosition({point[0],best,point[2]},*shore)) shore.reset();
         terrain=material;
         pos = {point[0], best, point[2]};
         return true;
@@ -384,10 +443,83 @@ struct FieldCamera {
     }
     CameraPose pose(const Room& room, const Player& player, const Page* page, float dt) {
         constexpr float pi = 3.14159265f;
+        if(room.area==18167 && page && page->camera.mode==1) {
+            for(auto& m:room.markers) if(m.id==unsigned(page->camera.marker)) {
+                // FMAP_glb_camera +0x60 offsets and +0x20/+0x30 direction
+                // from the three Scriptdh cuts (dy-dhambush1, 2 and 7).
+                auto shot=[&](Point d,float yaw,float pitch,float focal,float nearPlane) {
+                    return CameraPose{{m.pos.x+d.x,m.pos.y+d.y,m.pos.z+d.z},yaw,pitch,focal,nearPlane};
+                };
+                if(m.id==4754) return shot({2.062542f,-1.08890f,1.69400f},-.883246f,.217873f,585.f,.1f);
+                if(m.id==4755) return shot({.459540f,-.171447f,.246194f},-1.079221f,.358328f,585.f,.1f);
+                // Clip the cave shell between the elevated camera and the bridge.
+                if(m.id==4756) return shot({1.411130f,-.007032f,4.413116f},-.619584f,-.132456f,585.f,86.f);
+            }
+        }
+        if(room.area==18083 && room.worldCell==1377) {
+            for(auto m:room.markers) if(m.id==4756) {
+                auto p=m.pos;
+                float x=player.pos.x-p.x,z=player.pos.z-p.z;
+                float pitch=std::atan2(player.pos.y+5.6f-p.y,std::hypot(x,z));
+                return {p,std::atan2(x,-z),pitch,790.f,.1f};
+            }
+        }
+        if(page && page->messageId>=2127 && page->messageId<=2141 && room.area==0x10007) {
+            auto p=room.eye;
+            return {p,std::atan2(player.pos.x-p.x,p.z-player.pos.z),0.f,410.f,.1f};
+        }
+        if(page && room.area==17939 && page->messageId>=2586 && page->messageId<=2607) {
+            // Approximate the two reverse angles from the cabin reference frames.
+            Point eye{-5.3f,2.f,3.43f}, target{-2.85f,1.06f,3.72f};
+            if(page->camera.marker==4774) {
+                for(auto& m:room.markers) if(m.id==4774) eye=m.pos;
+                target={-4.15f,1.10f,3.40f};
+            } else if(page->camera.marker==4779) {
+                eye={-4.85f,2.05f,4.57f}; target={-2.91f,1.08f,3.16f};
+            }
+            float dx=target.x-eye.x,dz=target.z-eye.z;
+            return {eye,std::atan2(dx,-dz),std::atan2(target.y-eye.y,std::hypot(dx,dz)),
+                    page->camera.marker==4774?516.f:370.f,
+                    // The reverse cameras look through the back of the wall monitor.
+                    page->camera.marker==4774?.1f:1.14f};
+        }
         if(page && isTown(room.area) && page->camera.mode==1) {
             for(auto m:room.markers) if(m.id==unsigned(page->camera.marker)) {
                 Point target=player.pos;
-                if(room.area==17823 && page->messageId>=1818 && page->messageId<=1841) {
+                if(room.area==17905) {
+                    // Scriptti uses a reverse cut to Astona's console, then a three-shot.
+                    target=page->messageId==2427?Point{1.19f,1.03f,2.84f}:
+                           m.id==4754?Point{2.35f,1.25f,-.15f}:Point{.98f,1.f,2.37f};
+                }
+                else if(room.area==17895 || room.area==17897 || room.area==17917) {
+                    auto at=[&](int marker) {
+                        for(auto point:room.markers) if(point.id==marker) return point.pos;
+                        throw std::runtime_error("Missing Diggins camera target");
+                    };
+                    auto a=at(room.area==17895?4758:room.area==17897?4761:4763);
+                    auto b=at(room.area==17895?4761:4767);
+                    if(room.area==17897) a=at(4763);
+                    if(room.area==17917 && page->camera.angle==367) {
+                        a=b;
+                        m.pos=at(4769);
+                        m.pos.x=b.x+(m.pos.x-b.x)*.24f;
+                        m.pos.y=b.y+1.55f;
+                        m.pos.z=b.z+(m.pos.z-b.z)*.24f;
+                    }
+                    target={(a.x+b.x)*.5f,(a.y+b.y)*.5f+1.1f,(a.z+b.z)*.5f};
+                }
+                else if(room.area==17893) target.y+=.78f;
+                else if(room.area==17945) target.y+=1.40f;
+                else if(room.area==17919) target.y+=1.45f;
+                else if(room.area==17921) {
+                    target.y+=1.2f;
+                    if(m.id==4753) target={0,1.15f,2.05f};
+                    if(m.id==4761) target={-2.35f,1.02f,-.62f};
+                    if(page->messageId>=2112) {
+                        m.pos={1.3f,1.55f,.2f};
+                        target={-2.f,1.15f,-2.9f};
+                    }
+                } else if(room.area==17823 && page->messageId>=1818 && page->messageId<=1841) {
                     // Scripttg 601-1275. Actor-relative camera offsets are approximations.
                     if(page->camera.angle==71) {
                         target=room.objects.back().pos;
@@ -428,6 +560,8 @@ struct FieldCamera {
                     else if(room.area==17789) {m.pos={-1.8f,1.8f,0.f}; target={-2.f,1.f,3.6f};}
                     else if(room.area==17773) {m.pos={-16.5f,1.6f,50.5f}; target.x-=.65f;}
                     else {m.pos={-29.f,2.4f,40.5f}; target.z+=1.2f; target.x+=.8f;}
+                } else if(room.area==5 && page->messageId>=2576 && page->messageId<=2584) {
+                    target={4.06f,1.0258f,18.4881f};
                 } else if(room.area==5 && page->messageId>=1056 && page->messageId<=1073) {
                     target={5.1f,1.08f,19.5f};
                 } else if(room.area==17939 && page->messageId>=1017 && page->messageId<=1055) {
@@ -535,7 +669,7 @@ struct FieldCamera {
                 else target.y+=.9f;
                 float dx=target.x-m.pos.x,dz=target.z-m.pos.z;
                 return {m.pos,std::atan2(dx,-dz),std::atan2(target.y-m.pos.y,std::hypot(dx,dz)),
-                        room.area==17823?370.f:tohai(room.area)?345.f:blackMarket(room.area)?365.f:room.area==17635 || room.area==17653 || room.area==17581 || room.area==17589?405.f:room.area==18855?float(page->camera.angle):room.area==17613?420.f:room.area==17611?(page->camera.angle==12?360.f:465.f):room.area==17673?383.f:room.area==17701?(page->camera.marker==48?310.f:572.f):room.area==17671?(page->camera.marker==4758?287.f:840.f):room.area==6?610.f:room.area==17535?(page->camera.angle==228?620.f:355.f):room.area==17531?600.f:room.area==17607?345.f:room.area==17569?480.f:room.area==17505?330.f:room.area==17515?320.f:room.area==17939?440.f:room.area==17941?365.f:700.f,.1f};
+                        room.area==17895?640.f:room.area==17897?465.f:room.area==17917?590.f:room.area==17905?(m.id==4754?460.f:660.f):room.area==17893?760.f:room.area==17945?388.f:village(room.area)?405.f:room.area==17823?370.f:tohai(room.area)?345.f:blackMarket(room.area)?365.f:room.area==17635 || room.area==17653 || room.area==17581 || room.area==17589?405.f:room.area==18855?float(page->camera.angle):room.area==17613?420.f:room.area==17611?(page->camera.angle==12?360.f:465.f):room.area==17673?383.f:room.area==17701?(page->camera.marker==48?310.f:572.f):room.area==17671?(page->camera.marker==4758?287.f:840.f):room.area==6?610.f:room.area==17535?(page->camera.angle==228?620.f:355.f):room.area==17531?600.f:room.area==17607?345.f:room.area==17569?480.f:room.area==17505?330.f:room.area==17515?320.f:room.area==17939?440.f:room.area==17941?365.f:700.f,.1f};
             }
         }
         if (page && page->camera.mode == 1 && (page->camera.angle == 20 || page->camera.angle==284)) {
@@ -730,8 +864,10 @@ struct Viewport {
     float monitorTime{};
     int tristanPreset=-1,fritzPreset=-1;
     std::unique_ptr<Viewport> splitView;
+    std::array<std::unique_ptr<Viewport>,8> villageViews;
+    std::array<std::unique_ptr<Cinema>,8> villageSeats;
     Uint64 seatStart{};
-    int lastMessage{};
+    int lastMessage{},roadGuest{};
     float battleTime{};
     bool traceShot=false;
     std::unique_ptr<FieldHud> fieldHud;
@@ -855,14 +991,26 @@ struct Viewport {
                 float dt, const char* notice = nullptr, const Page* page = nullptr, Uint8 shade = 0, const Cinema* film = nullptr, bool offscreen = false) {
         using namespace DirectX;
         if(!page || page->menu || film) { currentText=nullptr; textPending=false; }
-        if(camp && camp->mode!=Camp::Closed && !film) {
+        if(camp && camp->mode!=Camp::Closed && !film && !camp->engineerOverlay()) {
+            if(camp->viewingSuit() && !SDL_getenv("MSSAGA_SMOKE_SHOTS")) camp->rotateViewer(dt);
             camp->draw(fieldRoom.area);
             present(r);
             return;
         }
         bool combat = page && page->inBattle;
         bool storySeat=page && (page->messageId==31 || (page->messageId>=47 && page->messageId<=54));
-        bool scriptedCall=page && ((page->messageId>=1847 && page->messageId<=1868) || (page->messageId>=1843 && page->messageId<=1845) || (page->messageId>=1808 && page->messageId<=1815) || (page->messageId>=1792 && page->messageId<=1807 && page->messageId!=1797) || (page->messageId>=1533 && page->messageId<=1634 && page->messageId!=1544 && page->messageId!=1630 && (page->messageId<1599 || page->messageId>1602)) || (page->messageId>=1522 && page->messageId<=1527) || (page->messageId>=1506 && page->messageId<=1519) || (page->messageId>=1349 && page->messageId<=1371) || (page->messageId>=1217 && page->messageId<=1306) || (page->messageId>=1191 && page->messageId<=1209) || (page->messageId>=1074 && page->messageId<=1081) || (page->messageId>=1002 && page->messageId<=1016) || (page->messageId>=832 && page->messageId<=905 && page->messageId!=855 && page->messageId!=876) || (page->messageId>=827 && page->messageId<=831) || (page->messageId>=710 && page->messageId<=724) || (page->messageId>=780 && page->messageId<=793) || (page->messageId>=798 && page->messageId<=810) || (page->messageId>=726 && page->messageId<=778 && page->messageId!=755) || (page->messageId>=634 && page->messageId<=660) || (fieldRoom.area==4 && ((page->messageId>=295 && page->messageId<=320) ||
+        bool fortCall=page && fieldRoom.area==4 && page->messageId>=2608 && page->messageId<=2622;
+        bool roadCall=page && dn11(fieldRoom.area) && page->messageId>=2705 && page->messageId<=2711;
+        bool flightCall=roadCall || fortCall || (page && fieldRoom.gawFlight && page->messageId>=2558 && page->messageId<=2575);
+        bool digginsCall=page && fieldRoom.area==4 &&
+            ((page->messageId>=2407 && page->messageId<=2411) || (page->messageId>=2414 && page->messageId<=2417) ||
+             (page->messageId>=2553 && page->messageId<=2556));
+        bool cityCall=page && ((fieldRoom.area==4 && page->messageId>=2457 && page->messageId<=2467) ||
+            (fieldRoom.area==18167 && page->messageId>=2468 && page->messageId<=2487) ||
+            (fieldRoom.area==18135 && page->messageId>=2488 && page->messageId<=2490));
+        bool cityCockpit=cityCall && page->messageId>=2473 && page->messageId<=2481;
+        bool tunnelCall=page && (flightCall || cityCall || digginsCall || (page->messageId>=2267 && page->messageId<=2307) || (page->messageId>=2144 && page->messageId<=2148) || (page->messageId>=2151 && page->messageId<=2187) || (page->messageId>=2189 && page->messageId<=2194));
+        bool scriptedCall=page && (tunnelCall || (page->messageId>=2026 && page->messageId<=2028) || (page->messageId>=2122 && page->messageId<=2143 && page->messageId!=2126 && page->messageId!=2142) || (page->messageId>=1847 && page->messageId<=1904) || (page->messageId>=1909 && page->messageId<=2025 && page->messageId!=2004 && page->messageId!=2007) || (page->messageId>=1843 && page->messageId<=1845) || (page->messageId>=1808 && page->messageId<=1815) || (page->messageId>=1792 && page->messageId<=1807 && page->messageId!=1797) || (page->messageId>=1533 && page->messageId<=1634 && page->messageId!=1544 && page->messageId!=1630 && (page->messageId<1599 || page->messageId>1602)) || (page->messageId>=1522 && page->messageId<=1527) || (page->messageId>=1506 && page->messageId<=1519) || (page->messageId>=1349 && page->messageId<=1371) || (page->messageId>=1217 && page->messageId<=1306) || (page->messageId>=1191 && page->messageId<=1209) || (page->messageId>=1074 && page->messageId<=1081) || (page->messageId>=1002 && page->messageId<=1016) || (page->messageId>=832 && page->messageId<=905 && page->messageId!=855 && page->messageId!=876) || (page->messageId>=827 && page->messageId<=831) || (page->messageId>=710 && page->messageId<=724) || (page->messageId>=780 && page->messageId<=793) || (page->messageId>=798 && page->messageId<=810) || (page->messageId>=726 && page->messageId<=778 && page->messageId!=755) || (page->messageId>=634 && page->messageId<=660) || (fieldRoom.area==4 && ((page->messageId>=295 && page->messageId<=320) ||
             (page->messageId>=446 && page->messageId<=453) || page->messageId==323 || page->messageId==324 || (page->messageId>=395 && page->messageId<=412 && page->messageId!=409))) ||
             (fieldRoom.area==18197 && page->messageId>=325 && page->messageId<=333) ||
             (dn10(fieldRoom.area) && ((page->messageId>=599 && page->messageId<=602) ||
@@ -871,7 +1019,156 @@ struct Viewport {
             (pirateBase(fieldRoom.area) && page->messageId>=454 && page->messageId<=515 && (page->messageId<=495 || page->messageId>=501)) ||
             (fieldRoom.area==18199 && page->messageId>=334 && page->messageId<=348));
         bool call=page && !film && (scriptedCall || (fortVerde(fieldRoom.area) && page->messageId==244) || (moonArk(fieldRoom.area) && page->messageId>=155 && page->messageId<=170) || (fieldRoom.area==4 && ((page->messageId>=58 && page->messageId<=67) || (page->messageId>=92 && page->messageId<=103) || (page->messageId>=118 && page->messageId<=122) || (page->messageId>=125 && page->messageId<=139))));
-        if(call) {
+        // Scriptwa and Scriptb07 keep earlier CPT windows open as each pilot joins.
+        bool villageCall=call && (tunnelCall || (page->messageId>=2122 && page->messageId<=2143));
+        int windows[8]={-1,-1,-1,-1,-1,-1,-1,-1};
+        if(villageCall) {
+            int id=page->messageId;
+            int flightModel[4]{}, flightMotion[4]{};
+            if(flightCall) {
+                // Scriptwa member 2 CPT_OpenMonitor slots 0..3 and their motion changes.
+                auto open=[&](int slot,int position,int model,int motion) {
+                    windows[slot]=position;
+                    flightModel[slot]=model;
+                    flightMotion[slot]=motion;
+                };
+                if(lastMessage!=id) villageSeats={};
+                lastMessage=id;
+                if(roadCall) {
+                    // Scriptdk 330..357, 465, 520, 628/700 and 741.
+                    if(id<=2708) roadGuest=0;
+                    if(id==2709 || id==2710) roadGuest=id;
+                    open(0,2,9,5852);
+                    if(id>=2707) open(1,0,29,5938);
+                    if(roadGuest==2709) open(3,6,1007,6368);
+                    if(roadGuest==2710) open(3,6,1010,6631);
+                    if(id==2711) open(2,8,36,6114);
+                } else if(fortCall) {
+                    open(0,0,9,id>=2613?5876:5852);
+                    open(1,2,46,id>=2611?6720:6712);
+                } else if(id<=2559) { open(0,0,46,id==2558?6712:6720); open(1,2,9,5867); }
+                else if(id==2560) open(0,0,46,6720);
+                else if(id==2561) open(1,2,11,6024);
+                else if(id==2562) open(3,6,36,6110);
+                else if(id==2563) open(2,8,1010,6631);
+                else if(id==2564) open(1,2,29,5962);
+                else if(id<=2569) {
+                    open(0,0,9,5859);
+                    if(id>=2567) open(2,8,11,6028);
+                    if(id>=2568) open(3,6,36,6114);
+                } else if(id<=2572) {
+                    open(2,8,1010,6626);
+                    if(id>=2571) open(1,2,29,5959);
+                    if(id==2572) open(3,6,11,6047);
+                } else {
+                    open(0,8,46,6712);
+                    if(id>=2574) open(1,0,9,5852);
+                }
+            } else if(cityCall) {
+                if(id==2473 && lastMessage!=id) villageSeats[6].reset();
+                if((id>=2488)!=(lastMessage>=2488)) {
+                    villageSeats[0].reset();
+                    villageSeats[5].reset();
+                }
+                lastMessage=id;
+                if(id<=2467) { windows[0]=0; windows[1]=8; windows[5]=6; windows[2]=2; }
+                else if(id<=2470) { windows[3]=2; if(id>=2469) windows[2]=0; }
+                else if(id<=2472) windows[6]=2;
+                else if(id==2483 || id==2484) { windows[2]=0; if(id==2484) windows[3]=2; }
+                else if(id>=2488) { windows[0]=0; windows[5]=2; if(id==2490) windows[7]=4; }
+                else if(id>=2486) { windows[0]=2; windows[2]=0; }
+            } else if(digginsCall) {
+                // Scriptwa member 2, CPT_OpenMonitor slots in command order.
+                if(id>=2553) windows[7]=4;
+                else if(id<=2411) windows[0]=8;
+                else { windows[0]=2; windows[1]=8; windows[2]=0; windows[3]=6; }
+            } else if(tunnelCall) {
+                // Scriptdy monitor positions (0x1f), close (0x20) and release (0x21).
+                if(id>=2301) {
+                    if(id>=2302 && id<=2306) windows[3]=0;
+                    if(id>=2303 && id<=2306) windows[2]=6;
+                    if(id==2306) windows[1]=8;
+                } else if(id>=2299) windows[4]=4;
+                else if(id>=2294) {
+                    windows[1]=2;
+                    if(id>=2295) windows[3]=6;
+                    if(id>=2296) windows[2]=8;
+                    if(id>=2297) windows[0]=0;
+                } else if(id>=2279) {
+                    windows[1]=2;
+                    if(id>=2280) windows[0]=0;
+                    if(id>=2284) windows[4]=4;
+                } else if(id>=2267) {
+                    windows[0]=0;
+                    windows[id>=2270?2:1]=2;
+                } else if(id>=2189) {
+                    windows[2]=2;
+                    if(id>=2190) windows[3]=6;
+                    if(id>=2191) windows[1]=8;
+                    if(id>=2193) windows[0]=0;
+                } else if(id<=2148) { windows[2]=0; if(id>=2145) windows[0]=2; }
+                else if(id<2165) { windows[2]=8; if(id>=2152) windows[0]=2; if(id>=2154) windows[3]=0; }
+                else {
+                    windows[3]=0;
+                    if(id>=2167) windows[0]=2;
+                    if(id>=2173) windows[1]=8;
+                    if(id>=2179) windows[2]=6;
+                }
+            } else if(id<2127) { windows[1]=2; if(id>=2123) windows[0]=0; }
+            else if(id==2143) windows[2]=4;
+            else {
+                windows[2]=8;
+                if(id>=2128) windows[0]=0;
+                if(id>=2131) windows[1]=2;
+            }
+            for(int k=0;k<8;++k) if(windows[k]>=0) {
+                auto& seat=villageSeats[k];
+                auto& pane=villageViews[k];
+                // Scriptdh 1417, 1456, 1495: preset 0 at distance 100 for all three.
+                if(!seat && flightCall) seat=std::make_unique<Cinema>(archive,mods,flightModel[k],0,flightMotion[k]);
+                if(!seat && digginsCall && k==7) seat=std::make_unique<Cinema>(archive,mods,46,0,id<=2554?6736:6720);
+                if(!seat && cityCall && id>=2488) {
+                    if(k==0) seat=std::make_unique<Cinema>(archive,mods,9,0,5852);
+                    if(k==5) seat=std::make_unique<Cinema>(archive,mods,11,0,6024);
+                    if(k==7) seat=std::make_unique<Cinema>(archive,mods,46,0,6720);
+                }
+                if(!seat && k==6) seat=std::make_unique<Cinema>(archive,mods,1037,9,8776);
+                if(!seat && k==5) seat=std::make_unique<Cinema>(archive,mods,11,9,6024);
+                if(!seat && k==4) seat=std::make_unique<Cinema>(archive,mods,1026,0,7916);
+                if(!seat) seat=std::make_unique<Cinema>(archive,mods,k==3?1010:k==2?36:k?29:9,k==3?18:k==1?17:9,k==3?6626:k==2?6110:k?5938:5852);
+                if(!pane) pane=std::make_unique<Viewport>(r,font);
+                seat->sample(std::fmod(radioFrame,float(seat->frames)));
+                pane->render(r,fieldRoom,player,pilot,dt,nullptr,nullptr,0,seat.get(),true);
+            }
+            radioFrame+=dt*30;
+        } else if(std::any_of(villageViews.begin(),villageViews.end(),[](auto& v){return bool(v);})) {
+            villageViews={}; villageSeats={};
+        }
+        if(cityCockpit) {
+            // Scriptdh CPT_OpenCockpitGamen layout 2 pairs the boy with
+            // Tristan, then Tremmie. Layout 0 leaves only the boy on screen.
+            auto seat=[&](int k,int model,int motion) {
+                auto& chair=villageSeats[k];
+                if(!chair) chair=std::make_unique<Cinema>(archive,mods,model,k==6?10:19,motion);
+                chair->sample(std::fmod(radioFrame,float(chair->frames)));
+                return chair.get();
+            };
+            auto boy=seat(6,1037,8776);
+            int id=page->messageId;
+            film=id<=2475?seat(0,9,5852):id<=2480?seat(2,36,6110):boy;
+            if(film!=boy) {
+                if(!splitView) splitView=std::make_unique<Viewport>(r,font);
+                splitView->render(r,fieldRoom,player,pilot,dt,nullptr,nullptr,0,boy,true);
+            }
+        } else if(villageCall && page->messageId>=2301 && page->messageId<=2307) {
+            // Scriptdy 0x1d keeps Tristan in the main view under the three monitors.
+            if(!radio || radioActor!=1 || radioPreset!=10 || radioMotion!=5865) {
+                radioActor=1; radioPreset=10; radioMotion=5865;
+                radio=std::make_unique<Cinema>(archive,mods,9,radioPreset,radioMotion);
+            }
+            radio->sample(std::fmod(radioFrame,float(radio->frames)));
+            film=radio.get();
+        } else if(call && !villageCall) {
             int id=page->messageId;
             int actor=scriptedCall?page->actor:id==244?3:id>=163?(id%2?1:39):id==161?3:id>=155?(id==155 || id==157?3:1):id>=125?(id==126 || id==130 || id==132?3:id==129 || id==135 || id==137 || id==139?47:1):
                       id>=100?(id==100 || id==102 || id==119 || id==121?3:1):id>=92?(id==93 || id==94 || id==96 || id==99?3:1):
@@ -880,7 +1177,7 @@ struct Viewport {
             int motion=scriptedCall?page->stage.motion:actor==1?5852:actor==3?6024:actor==47?9550:actor==39?8948:6803;
             if(!radio || radioActor!=actor || radioMotion!=motion || radioPreset!=preset) {
                 radioActor=actor; radioMotion=motion; radioPreset=preset;
-                radio=std::make_unique<Cinema>(archive,mods,actor==42?1042:actor==7?1007:actor==11?46:actor==25?40:actor==8?39:actor==44?37:actor==4?36:actor==5?35:actor==43?33:actor==9?31:actor==59?30:actor==2?29:actor==1?9:actor==3?11:actor==47?21:actor==39?8:16,
+                radio=std::make_unique<Cinema>(archive,mods,actor==10 || actor==34?1000+actor:actor==42?1042:actor==7?1007:actor==11?46:actor==25?40:actor==8?39:actor==44?37:actor==4?36:actor==5?35:actor==43?33:actor==9?31:actor==59?30:actor==2?29:actor==1?9:actor==3?11:actor==47?21:actor==39?8:16,
                     preset,motion);
                 radioFrame=0;
             }
@@ -889,7 +1186,7 @@ struct Viewport {
             film=radio.get();
         } else radio.reset();
         bool cockpit=call || storySeat || (page && !combat && page->messageId>=24 && page->messageId<=26);
-        bool split=cockpit && (page->messageId==26 || (page->messageId>=50 && page->messageId<=53));
+        bool split=cockpit && ((cityCockpit && page->messageId<=2480) || page->messageId==26 || (page->messageId>=50 && page->messageId<=53));
         bool insetView=page && !film && !combat && page->stage.monitor>=0;
         if(insetView) {
             bool useFritz=!page->stage.marker;
@@ -999,7 +1296,7 @@ struct Viewport {
         // The same HAnim channels drive each articulated battle rig. Only
         // use the captured item-specific attack motions for their own items.
         auto actionClip=[&](bool enemy) {
-            bool attacking=enemy==(hit->actor>=6);
+            bool attacking=enemy==(hit->actor>=6) && (hit->actor<6)!=(hit->target<6);
             if(retreat>=0 && enemy==hit->enemyRush()) {
                 activeClip=&room.turnClips[7]; time=retreat*activeClip->duration;
             } else if (attacking && closeRange && (!wild || hit->item==609 || hit->item==550)) {
@@ -1054,7 +1351,7 @@ struct Viewport {
                     auto pos=n==menu->focus()?foe:room.stage.positions[n];
                     float facing=std::atan2(gm.x-pos.x,gm.z-pos.z);
                     anchor=XMMatrixRotationY(facing)*XMMatrixTranslation(pos.x,pos.y,pos.z);
-                    bool acting=hit && !hit->healing() && !hit->selfAction() && n==menu->focus();
+                    bool acting=hit && (hit->actor>=6 || hit->target>=6) && !hit->healing() && !hit->selfAction() && n==menu->focus();
                     bool falling=acting && hit->target==6+n && !hit->hp;
                     if(!menu->shownHp(n) && !falling) anchor=XMMatrixTranslation(0,-1000,0);
                     activeClip=&baseClip; time=battleTime;
@@ -1122,6 +1419,7 @@ struct Viewport {
             }
             pose[i] = local * (bone.parent < 0 ? anchor : pose[bone.parent]);
         }
+        if(room.gawFlight) pose.at(0)=anchor;
         }
         if(town) staged->townPilot(player.pos,player.facing,player.motion,player.animation_time,dt,pose);
         else if(staged) {
@@ -1205,7 +1503,7 @@ struct Viewport {
                              project(poly[i], poseCamera.focal), room.textures[t.texture],poseCamera.farClip,pass,room.fog);
             };
             for (const auto& t : room.triangles) {
-                if(!staged || !t.a.joint) { draw_triangle(t); continue; }
+                if((!staged && !room.gawFlight) || !t.a.joint) { draw_triangle(t); continue; }
                 auto actor=t;
                 for(auto* v:{&actor.a,&actor.b,&actor.c}) {
                     auto xyz=XMVector3TransformCoord(XMVectorSet(v->p.x,v->p.y,v->p.z,1),pose.at(v->joint-1));
@@ -1282,18 +1580,29 @@ struct Viewport {
             for(auto& t:room.triggers) drawFace(t.face,255,205,50);
             SDL_SetRenderDrawColor(r,0,0,0,255);
         }
-        if(insetView) {
+        if(villageCall && room.area==0x10007) {
+            // Apply the snowfield LFD before drawing the cockpit monitors.
+            auto c=room.stage.filter;
+            check(SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_ADD));
+            check(SDL_SetRenderDrawColor(r,c[0],c[1],c[2],c[3]));
+            check(SDL_RenderFillRect(r,nullptr));
+            check(SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_BLEND));
+        }
+        for(int i=-1;i<8;++i) {
+            if(i<0?!insetView:windows[i]<0) continue;
             // CPT_OpenMonitor uses a 171 x 145 subraster with a two-pixel frame.
             constexpr int x[]={8,168,329},y[]={16,149,283};
-            int k=page->stage.position;
+            int k=i<0?page->stage.position:windows[i];
             if(k<0 || k>=9) throw std::runtime_error("Invalid cockpit monitor position");
-            SDL_FRect border{inset+x[k%3]*1.25f,y[k/3]*1.25f,175*1.25f,149*1.25f};
+            // Village monitors occupy a 512 x 448 source raster.
+            float scaleY=i<0?1.25f:480.f/448.f;
+            SDL_FRect border{inset+x[k%3]*1.25f,y[k/3]*scaleY,175*1.25f,149*scaleY};
             check(SDL_SetRenderDrawColor(r,0,64,56,255));
             check(SDL_RenderFillRect(r,&border));
-            SDL_FRect dest{border.x+2.5f,border.y+2.5f,171*1.25f,145*1.25f};
+            SDL_FRect dest{border.x+2.5f,border.y+2*scaleY,171*1.25f,145*scaleY};
             float w=height*171.f/145.f;
             SDL_FRect src{(width-w)*.5f,0,w,float(height)};
-            check(SDL_RenderTexture(r,splitView->frame.get(),&src,&dest));
+            check(SDL_RenderTexture(r,(i<0?splitView:villageViews[i])->frame.get(),&src,&dest));
         }
         check(SDL_SetRenderDrawColor(r, 12, 20, 30, 218));
         check(SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND));
@@ -1401,6 +1710,7 @@ struct Viewport {
             check(SDL_SetRenderDrawColor(r, 235, 245, 255, 255));
             check(SDL_RenderDebugText(r, inset + 320.f - 4.f * float(std::strlen(notice)), 34, notice));
         }
+        if(!film && camp && camp->engineerOverlay()) { camp->drawEngineer(); present(r); return; }
         if (film && !cockpit) {
             check(SDL_SetRenderDrawColor(r,0,0,0,255));
             SDL_FRect bars[]={{0,0,fieldWidth,56},{0,424,fieldWidth,56}};
@@ -1418,6 +1728,8 @@ struct Viewport {
             hud->commands(font,pilot,*page->menu,poseCamera,gm,foe);
             page->menu->tick(dt);
         } else if (page) {
+            bool overnight=page->messageId>=2094 && page->messageId<=2109;
+            if(overnight) { check(SDL_SetRenderDrawColor(r,0,0,0,255)); check(SDL_RenderClear(r)); }
             if(currentText!=page || displayedLines!=page->lines) {
                 currentText=page;
                 displayedLines=page->lines;
@@ -1434,9 +1746,47 @@ struct Viewport {
             float top = page->inBattle ? 17.f : tutorial ? 176.f : 327.f;
             bool itemText=page->messageId>=4719 && page->messageId<=4726;
             float panelHeight = tutorial ? 126.f : (itemText?24.f:50.f) + 25.f * float(page->lines.size());
+            if(tunnelCall && !cityCockpit) { top=190; left=inset+10; w=428; }
+            if(flightCall) {
+                int id=page->messageId;
+                if((roadCall && (id==2705 || id==2708 || id==2711)) || (fortCall && id!=2613 && id!=2615) || id==2559 || id==2561 || id==2563 || id==2564 || id==2567 || id==2570 || id==2571 || id==2573 || id==2575)
+                    left=inset+630.f-w;
+            }
+            if(page->messageId>=2586 && page->messageId<=2589) { top=17; left=inset+(640.f-w)*.5f; }
+            if(page->messageId>=2576 && page->messageId<=2584) { top=17; left=inset+(640.f-w)*.5f; }
+            if(cityCall && page->messageId==2488) left=inset+630.f-w;
+            if(windows[7]>=0) {
+                top=std::min(327.f,475.f-panelHeight);
+                left=inset+(640.f-w)*.5f;
+            }
+            if(cityCall && (page->messageId==2482 || page->messageId==2485)) {
+                top=17; left=inset+(640.f-w)*.5f;
+            }
+            // Keep the central Akter monitor and Tristan's face above dialogue.
+            if(windows[4]>=0 || (page->messageId>=2301 && page->messageId<=2307 && page->messageId!=2306))
+                top=std::min(327.f,475.f-panelHeight);
+            if(villageCall && page->messageId<=2141) {
+                if(page->messageId<2127) top=200;
+                else { left=inset+10; w=390; top=320; }
+            }
+            if(diggins(fieldRoom.area) && ((page->messageId>=2491 && page->messageId<=2503) ||
+                                          (page->messageId>=2521 && page->messageId<=2543))) {
+                // Keep the professor's face clear in the two tight monitor shots.
+                top=(page->messageId==2534 || page->messageId==2535)?std::min(327.f,475.f-panelHeight):17.f;
+                if(page->messageId==2499) left=inset+(640.f-w)*.5f;
+                else if(page->messageId<=2503) left=inset+630.f-w;
+                else left=inset+10;
+            }
+            if((page->messageId>=2421 && page->messageId<=2456) && page->messageId!=2423)
+                top=17.f;
+            if(overnight || page->messageId==2546 || page->messageId==2438 || page->messageId==2406 || page->messageId==2188 || page->messageId==2116 || page->messageId==2142) { left=inset+(640.f-w)/2; top=(480.f-panelHeight)/2; }
             if(page->choices.size()>4) top=std::min(top,475.f-panelHeight);
             bool lift=page->messageId==3400;
-            if(lift) { left=inset+100; top=100; w=116; panelHeight=156; }
+            if(lift) {
+                bool small=page->lines.size()==3;
+                left=inset+(small?20:100); top=small?60:100; w=small?155:116;
+                panelHeight=small?104:156;
+            }
             SDL_FRect panel{left, top, w, panelHeight};
             check(SDL_SetRenderDrawColor(r, 17, 26, 66, 245));
             check(SDL_RenderFillRect(r, &panel));
@@ -1519,18 +1869,52 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     auto cellAt=[](float x,float z) {
         return std::clamp(int(x/600),0,13)+14*std::clamp(int(z/600),0,7);
     };
+    DungeonEvents script(archive, mods, pilot, resume != nullptr || tool.mode);
     const Story* activeStory=resume?&resume->story:nullptr;
     auto leadBuild=[&]()->const SuitBuild* {
         return activeStory && activeStory->garage.pilot[0].present()?&activeStory->garage.pilot[0]:nullptr;
     };
+    // Build the same model requests on transitions and when resuming.
+    EnemyModelFlags modelFlags{};
+    EquipmentRules fieldRules{};
+    {
+        std::ifstream exe(archive.parent_path()/"SLUS_212.70",std::ios::binary);
+        exe.seekg(0x2874d8-0xff000);
+        if(!exe.read(reinterpret_cast<char*>(modelFlags.data()),sizeof modelFlags))
+            throw std::runtime_error("Missing enemy model flags");
+        exe.seekg(0x3b8058-0xff000);
+        if(!exe.read(reinterpret_cast<char*>(fieldRules.data()),sizeof fieldRules))
+            throw std::runtime_error("Missing equipment restrictions");
+    }
+    SuitExtras attached{};
+    auto leadExtras=[&]()->const SuitExtras* {
+        auto b=leadBuild();
+        if(!b) return nullptr;
+        auto& data=script.gameData();
+        auto mounted=starter(data,0,b,&activeStory->added[0],&fieldRules,activeStory);
+        attached=suitExtras(data,b->parts.data()+6,&mounted);
+        return &attached;
+    };
     auto load_room=[&](const auto& a,const auto& m,Arrival arrival,bool clear=false,unsigned wins=0,unsigned defeated=0,unsigned stageNo=0,bool cut=false) {
-        return field::load_room(a,m,arrival,clear,wins,defeated,stageNo,cut,leadBuild());
+        return field::load_room(a,m,arrival,clear,wins,defeated,stageNo,cut,leadBuild(),activeStory?&activeStory->paint[0]:nullptr,leadExtras(),activeStory);
     };
     auto load_overworld=[&](const auto& a,const auto& m,int cell=14,unsigned marker=3523) {
-        return field::load_overworld(a,m,cell,marker,leadBuild());
+        auto result=field::load_overworld(a,m,cell,marker,leadBuild(),activeStory?&activeStory->paint[0]:nullptr,leadExtras(),activeStory && activeStory->stage==247);
+        if(activeStory && activeStory->stage==211) placeDigginsGaw(result,a,m);
+        if(activeStory && (activeStory->stage==214 || activeStory->stage==247))
+        {
+            auto [x,y,z]=activeStory->gawBerth;
+            // Zero is the legacy u/v save with no recorded touchdown.
+            auto berth=activeStory->gawBerth==Story{}.gawBerth?Point{290.f,1.3f,1072.f}:Point{x,y,z};
+            placeDigginsGaw(result,a,m,false,berth);
+        }
+        return result;
     };
+    if(resume && leadBuild()) {
+        try { leadExtras(); } catch(const std::exception&) { return FieldExit::InvalidSave; }
+    }
     Room room = tool.mode ? (entry.area==4 ? load_overworld(archive,mods,-1,3523) :
-        load_room(archive,mods,entry,contactCleared(entry.area,stage),0,0,stage)) : entry.area==4?load_overworld(archive,mods,cellAt(resume->x,resume->z)):load_room(archive, mods, entry,resume && contactCleared(entry.area,resume->story.stage),resume?resume->story.verdeWins:0,resume && dn13(entry.area)?resume->story.siegeWins:resume && pirateBase(entry.area) && resume->story.stage>=52?128u:0u,resume?resume->story.stage:0);
+        load_room(archive,mods,entry,contactCleared(entry.area,stage),0,0,stage)) : entry.area==4?load_overworld(archive,mods,cellAt(resume->x,resume->z)):load_room(archive, mods, entry,resume && contactCleared(entry.area,resume->story.stage),resume?resume->story.verdeWins:0,resume && lostCity(entry.area)?resume->story.cityWins:resume && dn25(entry.area)?resume->story.system04Wins:resume && dn13(entry.area)?resume->story.siegeWins:resume && pirateBase(entry.area) && resume->story.stage>=52?128u:0u,resume?resume->story.stage:0);
     if(resume && dn23(room.area)) room.system02Flags=resume->story.system02;
     if(resume && entry.area==4) {
         Controls controls{};
@@ -1539,11 +1923,11 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             auto face=Player::convert(f);
             float p[]={resume->x,resume->y,resume->z};
             return controls.func_00521B88(p,&face) && std::abs(controls.func_00521B50(p,&face)-resume->y)<=.01f;
-        })) return FieldExit::InvalidSave;
+        }) && !Player::onShipExit(room,room.start)) return FieldExit::InvalidSave;
     }
     Player player(room);
     if (resume && !player.restore(*resume)) return FieldExit::InvalidSave;
-    DungeonEvents script(archive, mods, pilot, resume != nullptr || tool.mode);
+
     Viewport view(r, font);
     view.archive = archive;
     view.mods = mods;
@@ -1567,6 +1951,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                                     resume && resume->fullStock);
     auto& camp=*view.camp;
     camp.story=&script.story;
+    camp.nameArchive=archive; camp.nameMods=mods;
     activeStory=camp.story;
     camp.readRecipes(load_asset(archive,mods,2).bytes);
     camp.readExclusions(archive);
@@ -1654,6 +2039,15 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         std::cout<<"Pilot growth 1-50, learned slots, KO, reserve and restore passed"<<std::endl;
     }
     if(smoke && !resume) {
+        verifyEnemyLogic(script.gameData(),load_asset(archive,mods,4).bytes,modelFlags);
+        std::cout<<"SENTO Repair decision and recovery OK"<<std::endl;
+        std::cout<<"SENTO AI 270 enemies, 59 exclusive Boosts, Daze and Shot Burst OK"<<std::endl;
+        std::cout<<"SENTO scripted group 6 rounds and 3 unassigned Boost probes OK"<<std::endl;
+        verifyBattleTechniques(script.gameData());
+        std::cout<<"SENTO 19 techniques, Bomber 55 to 49 TP, 4 to 3 EN, three targets OK"<<std::endl;
+        std::cout<<"SENTO 12 Boost attacks, gear gates, EN and targets OK"<<std::endl;
+        std::cout<<"SENTO 4 ranged and 6 combination Boost attacks OK"<<std::endl;
+        std::cout<<"SENTO status timers, immunity and System Hack 44400 OK"<<std::endl;
         verifyPartyCommands(script.gameData());
         std::cout<<"SENTO party commands 3276 cases 90e05983"<<std::endl;
         // Isolated retail-data garage transactions. Never touch live inventory or saves.
@@ -1663,6 +2057,8 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         Story state{4,75,10,0,2};
         state.fritzHp=45;
         test.story=&state;
+        test.viewerPanels=camp.viewerPanels;
+        test.nameArchive=archive; test.nameMods=mods; test.colorNames=camp.colorNames; test.swatches=camp.swatches;
         test.recipes=camp.recipes; test.steps=camp.steps; test.exclusions=camp.exclusions;
         test.loadEquipmentQuery();
         // Compare every item and both replacement slots against the US SUB
@@ -1741,10 +2137,167 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         test.restoreBuilds();
         for(auto id:test.unit.parts) if(id!=Camp::vacant) ++testBag.items.at(id);
         test.openGarage();
+        {
+            auto previous=state;
+            auto priorBag=testBag;
+            for(int id:{118,168,55,190,239}) testBag.items[id]=1;
+            for(int id=270;id<295;++id) testBag.items[id]=1;
+            test.openGarage();
+            test.input(SDLK_DOWN); test.input(SDLK_RETURN); test.input(SDLK_RETURN); test.input(SDLK_TAB);
+            if(test.bay!=Camp::Bay::AutoSet) throw std::runtime_error("Garage Auto Set prompt");
+            auto owned=testBag;
+            test.input(SDLK_DOWN); test.input(SDLK_RETURN);
+            if(state!=previous || testBag!=owned || test.bay!=Camp::Bay::Slots)
+                throw std::runtime_error("Garage Auto Set cancel");
+            for(int pass=0;pass<2;++pass) {
+                test.input(SDLK_TAB); test.input(SDLK_RETURN);
+                if(test.suit(0).parts!=std::array<uint16_t,10>{0,190,239,118,168,55,270,271,272,273} ||
+                   test.unit.stats!=std::array<int,5>{245,19,105,54,79} || test.unit.cost!=14 ||
+                   test.unit.mounts!=std::array<uint16_t,6>{609,598,600,573,65535,65535} ||
+                   test.unit.positions!=std::array<uint16_t,6>{0,3,4,5,65535,65535} || state.hp!=153) {
+                    for(auto v:test.suit(0).parts) std::cerr<<v<<" ";
+                    for(auto v:test.unit.mounts) std::cerr<<v<<" ";
+                    for(auto v:test.unit.stats) std::cerr<<v<<" ";
+                    std::cerr<<state.hp<<" "<<test.unit.cost<<std::endl;
+                    throw std::runtime_error("US BMAP Auto Set");
+                }
+            }
+            std::cout<<"Garage Auto Set cancel and repeat 153/245"<<std::endl;
+            state=previous; testBag=priorBag; test.restoreBuilds();
+        }
         auto initial=testBag;
         test.openGarage();
         if(initial!=testBag || test.price(0,0)!=40 || test.fits(0,6,0xffff) ||
            test.fits(0,4,221) || test.fits(2,4,174)) throw std::runtime_error("Garage stock rules");
+        {
+            auto previous=state;
+            auto rename=[&]() {
+                test.openGarage();
+                for(int i=0;i<3;++i) test.input(SDLK_DOWN);
+                test.input(SDLK_RETURN); test.input(SDLK_RETURN);
+                if(test.bay!=Camp::Bay::Rename) throw std::runtime_error("Garage rename entry");
+                test.input(SDLK_RIGHT);
+            };
+            rename();
+            auto garageShot=[&](const char* file) {
+                if(!SDL_getenv("MSSAGA_SMOKE_SHOTS")) return;
+                test.load(archive,mods); test.draw(1);
+                view.capture=file; view.present(r);
+            };
+            garageShot("garage-name.bmp");
+            test.input(SDLK_RETURN); test.input(SDLK_ESCAPE);
+            if(state!=previous) throw std::runtime_error("Rename cancel");
+            {
+                // Isolated PCSX2 slot 04, engineer after pilot exchange.
+                auto level=testLevel;
+                test.suit(0).parts[1]=180; testLevel=1;
+                state.paint[0][0]=1;
+                test.bay=Camp::Bay::Slots; test.bayCursor=0;
+                auto gm=starter(test.global,0,&test.suit(0));
+                if(gm.maxHp(1)!=137 || gm.stats[1]!=31 || gm.stats[2]!=27 || gm.stats[3]!=33 ||
+                   gm.stats[4]!=29 || gm.cost!=2) throw std::runtime_error("Engineer reference stats");
+                garageShot("garage-reference.bmp");
+                auto originalCredits=state.credits;
+                state.credits=289;
+                test.input(SDLK_DOWN);
+                if(test.bayCursor!=4) throw std::runtime_error("Empty option navigation");
+                test.input(SDLK_RETURN);
+                garageShot("garage-shoulder.bmp");
+                test.input(SDLK_Z);
+                test.bay=Camp::Bay::Upgrade; test.bayCursor=0;
+                garageShot("garage-upgrade-gm.bmp");
+                test.input(SDLK_RETURN);
+                if(test.bay!=Camp::Bay::Confirm) throw std::runtime_error("Upgrade confirmation");
+                garageShot("garage-confirm-gm.bmp");
+                test.input(SDLK_DOWN); test.input(SDLK_RETURN);
+                if(test.bay!=Camp::Bay::Upgrade || state.credits!=289 || testLevel!=1 ||
+                   test.suit(0).parts[1]!=180) throw std::runtime_error("Upgrade exit");
+                state.credits=originalCredits;
+                test.bay=Camp::Bay::Slots; test.bayCursor=0;
+                test.viewerAngle=11*4.f*127/128; garageShot("garage-rotated.bmp");
+                state.fritzUpgrade=2; state.owner[0]=Story::ownerCode(2);
+                auto zaku=starter(test.global,2,&test.suit(2),&state.added[2],&test.exclusions,&state);
+                if(zaku.maxHp(2)!=133 || zaku.tuned(1,2)!=27 || zaku.tuned(2,2)!=29 ||
+                   zaku.stats[3]!=24 || zaku.tuned(4,2)!=28 || zaku.cost!=2)
+                    throw std::runtime_error("Engineer Zaku reference stats");
+                test.input(SDLK_E);
+                garageShot("garage-reference-zaku.bmp");
+                test.openGarage(); test.input(SDLK_DOWN); test.input(SDLK_DOWN); test.input(SDLK_DOWN);
+                test.input(SDLK_RETURN); test.input(SDLK_DOWN); test.input(SDLK_RETURN);
+                garageShot("garage-name-zaku.bmp");
+                test.input(SDLK_ESCAPE);
+                // Same GLB records as the isolated PCSX2 equipment comparison.
+                for(int pilot:{3,1}) {
+                    state=previous; testLevel=level; test.restoreBuilds(); test.openGarage();
+                    test.assign(0,test.pilotBuild(pilot));
+                    for(int i=0;i<11;++i) state.paint[0][i]=test.global.at(test.table(1)+124*pilot+102+i);
+                    test.bay=Camp::Bay::Paint; test.bayUnit=test.bayCursor=0; test.viewerAngle=0;
+                    garageShot(pilot==3?"garage-gmcmd.bmp":"garage-zakuii.bmp");
+                    if(pilot==3) {
+                        test.colorCursor=0;
+                        test.input(SDLK_UP); test.input(SDLK_UP); test.input(SDLK_RETURN);
+                        test.input(SDLK_DOWN);
+                        garageShot("garage-gmcmd-list.bmp");
+                        test.input(SDLK_RETURN);
+                        if(state.paint[0][9]!=24 || state.paint[0][10]!=1)
+                            throw std::runtime_error("Engineer independent arm paint");
+                        garageShot("garage-gmcmd-red.bmp");
+                        test.colorCursor=0;
+                    }
+                }
+                state=previous; testLevel=level; test.restoreBuilds();
+                test.openGarage(); test.input(SDLK_RETURN); test.input(SDLK_RETURN);
+                if(test.bay!=Camp::Bay::Upgrade) throw std::runtime_error("Engineer upgrade flow");
+                garageShot("garage-upgrade.bmp");
+                test.input(SDLK_Z); test.input(SDLK_Z);
+                if(test.bay!=Camp::Bay::Engineer || test.bayCursor!=0) throw std::runtime_error("Engineer back");
+                test.input(SDLK_UP); test.input(SDLK_RETURN);
+                if(test.mode!=Camp::Closed) throw std::runtime_error("Engineer cancel");
+                std::cout<<"Garage viewer PCSX2 GM 137 31 27 33 29 2"<<std::endl;
+            }
+            rename();
+            for(int i=0;i<16;++i) test.input(SDLK_BACKSPACE);
+            test.input(SDLK_F2);
+            if(test.bay!=Camp::Bay::Rename) throw std::runtime_error("Empty suit name");
+            for(int i=0;i<15;++i) test.input(SDLK_RETURN);
+            test.input(SDLK_TAB); test.input(SDLK_RETURN); test.input(SDLK_F2);
+            test.input(SDLK_Z); test.input(SDLK_UP); test.input(SDLK_RETURN); test.input(SDLK_RETURN);
+            if(test.bay!=Camp::Bay::Paint || test.colorNames[1]!="Light Red" || test.colorNames[37]!="Deep Black")
+                throw std::runtime_error("Garage paint table");
+            test.input(SDLK_RETURN); test.input(SDLK_DOWN); test.input(SDLK_ESCAPE);
+            if(state.paint[0]!=Story::Paint{}) throw std::runtime_error("Garage paint cancel");
+            test.input(SDLK_RETURN); test.input(SDLK_RETURN);
+            garageShot("garage-paint.bmp");
+            test.viewerAngle=42; garageShot("garage-turn.bmp");
+            test.input(SDLK_E);
+            if(test.bayUnit!=2 || test.viewerAngle!=42) throw std::runtime_error("Garage viewer next suit");
+            garageShot("garage-zaku.bmp");
+            test.input(SDLK_Q);
+            if(test.bayUnit!=0) throw std::runtime_error("Garage viewer previous suit");
+            if(state.paint[0]!=Story::Paint{1}) throw std::runtime_error("Garage torso paint");
+            {
+                auto plain=field::load_room(archive,mods,{1,0},false,0,0,0,false,&test.suit(0));
+                auto red=field::load_room(archive,mods,{1,0},false,0,0,0,false,&test.suit(0),&state.paint[0]);
+                if(plain.textures.size()!=red.textures.size() || plain.suit.size()!=red.suit.size() ||
+                   std::equal(plain.textures.begin(),plain.textures.end(),red.textures.begin(),
+                              [](const auto& a,const auto& b){return a.rgba==b.rgba;}))
+                    throw std::runtime_error("Garage color texture load");
+            }
+            test.input(SDLK_UP); test.input(SDLK_RETURN); test.input(SDLK_RETURN);
+            if(state.paint[0]!=Story::Paint{1,1,1,1,1,1}) throw std::runtime_error("Garage paint all slots");
+            const std::string expected=std::string(15,'A')+"a";
+            if(test.suitLabel(0,0)!=expected || !test.exchange(0,2) || test.suitLabel(2,0)!=expected ||
+               test.suitLabel(0,6)==expected || !test.exchange(0,2)) throw std::runtime_error("Suit name pilot exchange");
+            state.stage=146; test.openGarage();
+            if(!test.exchange(0,-1) || test.suitLabel(-1,0)!=expected || !test.exchange(0,-1) ||
+               test.suitLabel(0,0)!=expected) throw std::runtime_error("Suit name storage");
+            if(state.paint[0]!=Story::Paint{1,1,1,1,1,1}) throw std::runtime_error("Garage paint storage");
+            auto savedPaint=state.paint[0];
+            auto savedLabel=state.suitNames[0];
+            state=previous;
+            state.suitNames[0]=savedLabel; state.paint[0]=savedPaint;
+            testBag=initial; test.restoreBuilds(); test.openGarage();
+        }
         if(!test.changePart(0,4,0xffff) || !test.changePart(2,4,174) ||
            test.fits(0,4,174) || test.fitted(174)!=1) throw std::runtime_error("Garage armor exchange");
         auto hp=state.hp;
@@ -1760,10 +2313,19 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         for(bool camera:{false,true}) {
             cp.mapCamera=camera;
             if(!tempSlot.write(cp) || tempSlot.read(status)!=cp) throw std::runtime_error("Garage build save");
+            auto invalidPaint=cp; invalidPaint.story.paint[2][1]=38;
+            if(tempSlot.write(invalidPaint) || tempSlot.read(status)!=cp) throw std::runtime_error("Invalid color accepted");
+            auto invalidName=cp; invalidName.story.suitNames[2][0]=1;
+            if(tempSlot.write(invalidName) || tempSlot.read(status)!=cp) throw std::runtime_error("Invalid suit name accepted");
             auto corrupt=cp; corrupt.story.garage.pilot[0].parts[3]=0xffff;
             if(tempSlot.write(corrupt) || tempSlot.read(status)!=cp) throw std::runtime_error("Invalid build accepted");
         }
+        std::cout<<"Garage name editing, exchange, storage and save passed"<<std::endl;
+        state.suitNames={}; cp.story.suitNames={};
         auto party=firstBattle(script.gameData(),{},{0xffff,0xffff,2,0xffff,0xffff},0,1,&state,&camp.exclusions);
+        if(party.partnerPaint!=Story::Paint{1,1,1,1,1,1} || party.leadPaint!=Story::Paint{})
+            throw std::runtime_error("Garage battle paint");
+        std::cout<<"Garage paint, textures, exchange and save passed"<<std::endl;
         if(party.leadParts!=test.unit.parts || party.partnerParts!=test.fritz.parts ||
            party.count[0]!=1 || party.count[1]!=2) throw std::runtime_error("Garage battle loadout");
         state.stage=146;
@@ -1851,6 +2413,27 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             if(rows.size()!=4 || rows[0].first!=2 || rows[1].first!=3 ||
                rows[2].first!=6 || rows[3].first!=0)
                 throw std::runtime_error("BMAP mixed removal order");
+            {
+                auto ms=starter(test.global,0,&command,&state.added[0],&test.exclusions,&state);
+                auto withOptions=command;
+                withOptions.parts[6]=351; withOptions.parts[7]=355;
+                auto extra=suitExtras(test.global,withOptions.parts.data()+6,&ms);
+                if(extra.channel[0]!=7 || extra.channel[1]!=6 ||
+                   std::count(extra.channel.begin(),extra.channel.end(),9)!=1 ||
+                   std::count(extra.channel.begin(),extra.channel.end(),10)!=1)
+                    throw std::runtime_error("MakeMS equipment channels");
+                auto plain=load_garage(archive,mods,withOptions,{},extra);
+                Story::Paint colors{}; colors[9]=2;
+                auto right=load_garage(archive,mods,withOptions,colors,extra);
+                colors[7]=21;
+                auto option=load_garage(archive,mods,withOptions,colors,extra);
+                auto same=[](const Room& a,const Room& b){
+                    return a.textures.size()==b.textures.size() && std::equal(a.textures.begin(),a.textures.end(),b.textures.begin(),
+                        [](auto& x,auto& y){return x.rgba==y.rgba;});
+                };
+                if(same(plain,right) || same(right,option)) throw std::runtime_error("MakeMS paint channels ignored");
+                std::cout<<"MakeMS option and arm texture changes passed"<<std::endl;
+            }
             auto plan=test.planPart(0,6,118);
             Starter editable{},mounted{};
             if(plan.detach!=(1|4|8|64) || !test.previewPart(0,plan,editable,mounted))
@@ -2511,7 +3094,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             }
             test.input(SDLK_RETURN);
             if(prompt) { test.input(SDLK_DOWN); test.input(SDLK_RETURN); }
-            if(state.layout[0]!=Story::Layout{} || test.bay!=Camp::Bay::Actions || testBag!=expected || state.owner[0] ||
+            if(state.layout[0]!=Story::Layout{} || test.bay!=Camp::Bay::Units || testBag!=expected || state.owner[0] ||
                test.suit(-1).parts!=original.parts || !test.exchange(0,-1) ||
                !test.exchange(0,-1) || testBag!=expected) throw std::runtime_error("Stock equipment accounting");
         }
@@ -2521,7 +3104,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     TownVisit visit;
     std::optional<Page> prompt;
     SaveMenu saveMenu;
-    bool confirmSave=false;
+    bool confirmSave=false, pendingCityData=false;
     auto checkpoint = [&] {
         auto c = player.capture(pilot);
         c.mapCamera = view.rig.fixed;
@@ -2552,7 +3135,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     };
     auto playCard=[&](int id) {
         Bytes source;
-        if(id>=123) source=load_asset(archive,mods,id==1842?25640:id==906 || id==926?25507:id==358?25587:id==193?25631:25579).bytes;
+        if(id>=123) source=load_asset(archive,mods,id==2391?25635:id==2068 || id==2108?25619:id==1842?25640:id==906 || id==926?25507:id==358?25587:id==193?25631:25579).bytes;
         auto card=script.card(id,source.empty()?nullptr:&source,pilot);
         if(smoke && id==193) {
             if(card.lines.size()!=4 || !card.lines[2].text.starts_with(pilot)) throw std::runtime_error("Rescue card");
@@ -2576,6 +3159,8 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 y+=48;
             }
             check(SDL_SetTextureColorMod(font,255,255,255));
+            if(shots && (id==2068 || id==2108)) view.capture=id==2068?"village-night.bmp":"village-dawn.bmp";
+            if(shots && id==2391) view.capture="gaw-narration.bmp";
             if(shots && id==1842) view.capture="falldust-card.bmp";
             if(shots && id==906) view.capture="hal-rescue-victory.bmp";
             if(shots && id==926) view.capture="hal-rescue-departure.bmp";
@@ -2590,15 +3175,16 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         return true;
     };
     auto playScene = [&](int i) {
-        Cinema scene(archive,mods,i>=25?i+16:i==24?38:i==23?34:i==22?32:i>=15?i+7:i>=11?i+6:i>=8?i+5:i);
+        Cinema scene(archive,mods,i>=25?i+16:i==24?38:i==23?34:i==22?32:i>=15?i+7:i>=11?i+6:i>=8?i+5:i,
+                     -1,0,camp.unit.parts.data(),camp.gavenger.parts.data(),&script.story);
         Bytes townText;
-        if(i>=8) townText=load_asset(archive,mods,i==39?25483:i==38?25599:i>=31?25567:i>=28?25603:i>=25?25523:i==24?25479:i==23?25563:i==22?25487:i>=20?25507:i>=17?25631:i>=15?25475:i>=11?25579:25631).bytes;
+        if(i>=8) townText=load_asset(archive,mods,i==46?25615:i==45?25499:i>=41?25495:i==39?25483:i==38?25599:i>=31?25567:i>=28?25603:i>=25?25523:i==24?25479:i==23?25563:i==22?25487:i>=20?25507:i>=17?25631:i>=15?25475:i>=11?25579:25631).bytes;
         std::vector<Page> lines;
         for (auto cue:scene.cues) {
             if (cue.start>=cue.end || cue.end>scene.frames) throw std::runtime_error("Invalid scene timing");
             if(i>=8) {
                 auto text=DungeonEvents::townMessage(townText,cue.id,pilot);
-                if(text.size()!=1 || cue.id!=(i==38?1437:i==36?1264:i==35?1260:i==34?1258:i==28?1186:i==22?483:i==21?252:i==20?248:i==19?203:i==18?186:i==17?183:i==16?162:i==15?159:i==14?127:i==13?114:i==9?75:80)+int(lines.size()))
+                if(text.size()!=1 || cue.id!=(i==46?2504:i==38?1437:i==36?1264:i==35?1260:i==34?1258:i==28?1186:i==22?483:i==21?252:i==20?248:i==19?203:i==18?186:i==17?183:i==16?162:i==15?159:i==14?127:i==13?114:i==9?75:80)+int(lines.size()))
                     throw std::runtime_error("Unexpected workshop subtitle");
                 lines.push_back(std::move(text.front()));
                 continue;
@@ -2608,8 +3194,8 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 (lines.back().speaker!="Fritz:" && lines.back().speaker!=pilot+":")))
                 throw std::runtime_error("Unexpected intro dialogue");
         }
-        bool testAudio=fullIntro && SDL_getenv("MSSAGA_TEST_AUDIO");
-        auto audio=scene_audio(archive,mods,scene.sound,smoke && !testAudio);
+        bool testAudio=scene.sound && fullIntro && SDL_getenv("MSSAGA_TEST_AUDIO");
+        auto audio=scene.sound?scene_audio(archive,mods,scene.sound,smoke && !testAudio):nullptr;
         if (testAudio && (!audio || SDL_GetAudioStreamQueued(audio.get())<=0))
             throw std::runtime_error("Scene audio did not queue");
         for(auto& cue:scene.sounds) sound::preload(cue.id);
@@ -2650,9 +3236,9 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     std::cout<<std::endl;
                 }
                 if(shots && i==20 && t==381) view.capture="verde-threat.bmp";
-                bool rescueFrame=(i==40 && (t==65 || t==240 || t==610 || t==780)) || (i==39 && (t==60 || t==160 || t==400 || t==550)) || (i==38 && (t==90 || t==160 || t==420 || t==655)) || (i==37 && (t==100 || t==400 || t==850)) || (i>=34 && i<=36 && (t==65 || t==330 || t==480)) || (i==32 && (t==100 || t==410 || t==780)) || (i==33 && (t==70 || t==210)) || (i==31 && (t==100 || t==490)) || ((i==28 || i==29) && (t==100 || t==400 || t==850)) || ((i==25 || i==26) && (t==100 || t==220)) || (i==27 && (t==130 || t==440 || t==740));
+                bool rescueFrame=(i==47 && (t==115 || t==300 || t==540)) || (i==46 && (t==240 || t==350 || t==750 || t==990 || t==1350 || t==2200 || t==2480 || t==2700)) || (i==40 && (t==65 || t==240 || t==610 || t==780)) || (i==39 && (t==60 || t==160 || t==400 || t==550)) || (i==38 && (t==90 || t==160 || t==420 || t==655)) || (i==37 && (t==100 || t==400 || t==850)) || (i>=34 && i<=36 && (t==65 || t==330 || t==480)) || (i==32 && (t==100 || t==410 || t==780)) || (i==33 && (t==70 || t==210)) || (i==31 && (t==100 || t==490)) || ((i==28 || i==29) && (t==100 || t==400 || t==850)) || ((i==25 || i==26) && (t==100 || t==220)) || (i==27 && (t==130 || t==440 || t==740));
                 if(shots && rescueFrame) {
-                    rescueName=std::string(i==40?"alliance-":i==39?"ravine-":i==38?"tohai-":i==37?"flight-":i>=31?"dn24-":i>=28?"gaw-":"hal-rescue-")+std::to_string(i)+"-"+std::to_string(t)+".bmp";
+                    rescueName=std::string(i==47?"arrival-":i==46?"broadcast-":i==40?"alliance-":i==39?"ravine-":i==38?"tohai-":i==37?"flight-":i>=31?"dn24-":i>=28?"gaw-":"hal-rescue-")+std::to_string(i)+"-"+std::to_string(t)+".bmp";
                     view.capture=rescueName.c_str();
                 }
                 if(shots && i==24 && t==340) view.capture="xamel-approach.bmp";
@@ -2744,6 +3330,8 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     int requestedChoice=0,answer=-1;
     auto storyTalk=[&](unsigned file,int first,int last,BattleMenu* aftermath=nullptr) {
         auto text=load_asset(archive,mods,file);
+        Bytes broadcastDirectory;
+        if(file==25615 && first>=2491 && last<=2552) broadcastDirectory=load_asset(archive,mods,2).bytes;
         auto oldPos=player.pos;
         auto oldCount=room.objects.size();
         auto oldFacing=player.facing;
@@ -2752,6 +3340,9 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         bool bedroom=first==204;
         Bytes pirateScript,systemScript;
         std::string keyName;
+        if(file==25495 || (file==25640 && first>=1888 && first<=2025))
+            systemScript=file==25640?worldScript:load_asset(archive,mods,
+                first==1897?17258:first==1909 || first==1930?17259:first==1968?17261:17140).bytes;
         if(file==25483) systemScript=load_asset(archive,mods,first==1583?17256:first==1603?17191:17137).bytes;
         if(file==25567) systemScript=load_asset(archive,mods,first==1236?17249:first==1230?17248:17158).bytes;
         if(file==25523 && first>=832) systemScript=load_asset(archive,mods,first==896?17242:first==902?17243:first==879?17195:17147).bytes;
@@ -2762,8 +3353,9 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             auto data=load_asset(archive,mods,14);
             auto offset=uint32_t(data.bytes.at(20)) | uint32_t(data.bytes.at(21))<<8 |
                         uint32_t(data.bytes.at(22))<<16 | uint32_t(data.bytes.at(23))<<24;
-            for(unsigned j=0;j<30 && data.bytes.at(offset+40*936+j);++j)
-                keyName+=char(data.bytes.at(offset+40*936+j));
+            unsigned card=lostCity(room.area)?938:tunnel(room.area)?937:936;
+            for(unsigned j=0;j<30 && data.bytes.at(offset+40*card+j);++j)
+                keyName+=char(data.bytes.at(offset+40*card+j));
         }
         if(file==25487) pirateScript=load_asset(archive,mods,first>=501?17189:17138).bytes;
         bool supplies=file==25587 && first==523;
@@ -2892,6 +3484,33 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     if(obj.id==4 && id>=1089) obj.idleFile=id<1091?20996:20987;
                     if(obj.id==5 && id==1093) obj.idleFile=21071;
                     if(obj.id==3 && id==1094) obj.idleFile=20900;
+                }
+                room.worldCell=id;
+                view.staged.reset();
+            }
+            if(file==25632 && id>=2586 && id<=2607) {
+                // Scripttm member 2. Only replace the pose changed by this line.
+                struct Pose { int line,actor,clip; };
+                constexpr Pose poses[]={{2586,12,21659},{2589,12,21659},{2593,12,21681},
+                    {2594,3,20902},{2595,12,21678},{2596,11,21584},{2599,12,21659},
+                    {2601,12,21659},{2602,4,20986},{2603,2,20846},{2605,12,21676},{2607,12,21686}};
+                for(auto pose:poses) if(id==pose.line)
+                    for(auto& obj:room.objects) if(obj.id==pose.actor) obj.idleFile=pose.clip;
+                if(id==2599) sound::music(46);
+                room.worldCell=id;
+                view.staged.reset();
+            }
+            if(file==25632 && id>=2576 && id<=2584) {
+                // Scripttm 5005..5263. Retain the previous pose across page breaks.
+                constexpr unsigned actor[]={2,3,4,3,4,10,11,11,10};
+                constexpr unsigned clip[]={20846,20920,20984,20917,21000,21491,21574,21578,21491};
+                for(auto& obj:room.objects) {
+                    if(obj.id==actor[id-2576]) obj.idleFile=clip[id-2576];
+                    if(id==2582 && obj.id==4) obj.yaw=-DirectX::XM_PIDIV2;
+                    if((id==2578 && obj.id==4) || (id==2582 && obj.id==11)) {
+                        for(auto& target:room.objects) if(target.id==(id==2578?3:10))
+                            obj.yaw=std::atan2(target.pos.x-obj.pos.x,target.pos.z-obj.pos.z);
+                    }
                 }
                 room.worldCell=id;
                 view.staged.reset();
@@ -3062,8 +3681,47 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 room.worldCell=id;
                 view.staged.reset();
             }
+            if(!broadcastDirectory.empty()) {
+                // Scriptti and the A13 script set these motions immediately before each message.
+                constexpr int motions[][3]={{2491,17,7120},{2495,17,7111},{2497,17,7125},
+                    {2500,50,9769},{2502,50,9766},{2503,50,9791},
+                    {2522,11,6670},{2523,2,5926},{2524,3,5984},{2526,10,6604},
+                    {2529,3,5999},{2530,11,6682},{2531,10,6593},{2532,4,6070},{2533,2,5912},
+                    {2534,50,9786},{2535,50,9768},{2536,11,6690},{2537,50,9769},
+                    {2539,50,9791},{2541,50,9766},{2543,50,9769},
+                    {2544,50,9769},{2545,50,9791},{2547,50,9784},{2549,50,9766},
+                    {2550,50,9786},{2552,50,9791}};
+                if(id==2527) sound::music(17);
+                if(id==2492 || id==2494 || id==2501 || id==2528 || id==2548) {
+                    room.worldCell=id;
+                    view.staged.reset();
+                }
+                for(auto [line,actor,motion]:motions) if(id==line) {
+                    auto it=std::find_if(room.objects.begin(),room.objects.end(),[&](auto& o){return o.id==actor;});
+                    if(it==room.objects.end()) throw std::runtime_error("Missing broadcast actor");
+                    size_t p=0x88224+2*(motion-10670);
+                    it->idleFile=broadcastDirectory.at(p)+256*broadcastDirectory.at(p+1);
+                    room.worldCell=id;
+                    view.staged.reset();
+                }
+            }
+            if(file==25615 && room.area==17905 && id>=2427 && id<=2456) {
+                // Scriptti 0x0d actor 50, motion files resolved via the BMAP directory.
+                constexpr unsigned clips[][2]={{2428,24601},{2430,24596},{2434,24606},{2435,24621},
+                    {2437,24599},{2440,24614},{2442,24621},{2444,24596},{2445,24599},{2446,24598},
+                    {2449,24596},{2451,24614},{2453,24623},{2454,24598},{2456,24616}};
+                for(auto& obj:room.objects) if(obj.id==50) {
+                    for(auto& clip:clips) if(clip[0]==unsigned(id)) {
+                        obj.idleFile=clip[1];
+                        room.worldCell=id;
+                        view.staged.reset();
+                    }
+                }
+            }
             auto pages=DungeonEvents::townMessage(text.bytes,id,pilot,keyName);
             if(pages.empty()) throw std::runtime_error("Missing story dialogue");
+            if(file==25615 && id==2546 && pages.size()!=2)
+                throw std::runtime_error("Missing Hyaku Shiki receipt");
             for(auto& page:pages) {
                 if(file==25483 && id>=1522 && id!=1544 && id!=1630) DungeonEvents::ravineCue(systemScript,page);
                 if(file==25567) DungeonEvents::dn24Cue(systemScript,page);
@@ -3081,6 +3739,23 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     page.camera.angle=id<=407?9:id==408?18:21;
                     page.stage.motion=id==406?6024:id==407?6031:answer==0?5864:5852;
                 }
+                if((id>=2026 && id<=2028) || (id>=2122 && id<=2143 && id!=2126 && id!=2142)) {
+                    constexpr int cast[]={2,1,2,1,0,4,1,1,4,2,4,4,4,4,1,4,2,4,4,4,0,4};
+                    int actor=id<2122?(id==2026?4:id==2027?1:2):cast[id-2122];
+                    page.actor=actor;
+                    page.stage.motion=actor==4?6110:actor==2?5938:5852;
+                    page.camera.angle=actor==2?17:9;
+                }
+                if(file==25619) {
+                    if(id>=2029 && id<=2041) page.camera={1,4753,28,100,270};
+                    if(id>=2042 && id<=2048) page.camera={1,4760,28,100,270};
+                    if(id>=2049 && id<=2062) page.camera={1,4753,28,100,270};
+                    if(id>=2063 && id<=2067) page.camera={1,4758,28,100,270};
+                    if(id>=2112 && id<=2120) page.camera={1,4758,28,100,270};
+                    if(id>=2069 && id<=2091) page.camera={1,4761,12,100,200};
+                }
+                if(id>=1869 && id<=2025 && !aftermath && id!=2004 && id!=2007)
+                    DungeonEvents::allianceCue(systemScript,page);
                 if(id>=1847 && id<=1868) {
                     // Scriptwa 9260, E1540101 559-884 and Scriptdf 224-335.
                     constexpr int speakers[]{9,8,9,25,25,9,25,25,1,25,1,25,1,25,25,8,25,1,2,9,5,9};
@@ -3143,11 +3818,27 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     camp.refresh();
                     sound::play(0x10b);
                 }
-                std::string name=std::string(room.area==18651 && id>=4753?"dn24-":"story")+std::to_string(id)+".bmp";
+                std::string name=std::string(lostCity(room.area) && id>=4751 && id<=4760?"city-":tunnel(room.area)?"tunnel-":room.area==18663 && id>=4753?"dn25-":room.area==18651 && id>=4753?"dn24-":"story")+std::to_string(id)+".bmp";
                 if(natalie && id>=112) {
                     for(auto& mark:room.markers) if(mark.id==4754) player.pos=mark.pos;
                     player.facing=std::atan2(room.objects.back().pos.x-player.pos.x,room.objects.back().pos.z-player.pos.z);
                 }
+                if(file==25503 && (id==2469 || id==2470)) page.camera={1,4754,284,100,30};
+                if(file==25503 && (id==2471 || id==2472)) page.camera={1,4755,260,100,20};
+                if(file==25503 && id==2485) page.camera={1,4756,411,90,-200};
+                if(file==25615 && id>=2491 && id<=2498) page.camera={1,4757,4,100,70};
+                if(file==25615 && id>=2500 && id<=2503) page.camera={1,4773,316,100,160};
+                if(file==25615 && id>=2521 && id<=2543) {
+                    page.camera={1,4769,308,100,190};
+                    if(id==2534 || id==2535) page.camera={1,4769,367,100,15};
+                }
+                if(file==25615 && id>=2427 && id<=2456) {
+                    if(id==2427) page.camera={1,4753,316,100,270};
+                    else if(id<=2430) page.camera={1,4754,4,100,110};
+                    else page.camera={1,4753,28,100,270};
+                }
+                if(file==25615 && id>=2418 && id<=2420) page.camera={1,4759,252,100,220};
+                if(file==25635 && id>=2361 && id<=2405) page.camera={1,4760,388,100,140};
                 if(id>=1464 && id<=1472) page.camera={1,4762,20,100,-50};
                 if(id>=1473 && id<=1483) {
                     int mark=id==1475 || id==1478 || id==1481?49:id>=1476 && id<=1480?4756:4759;
@@ -3180,6 +3871,12 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 }
                 if(id>=1097 && id<=1185) page.camera={1,4753,0,0,0};
                 if(id>=1082 && id<=1096) page.camera={1,id<=1087?4755:4770,0,0,0};
+                if(file==25632 && id>=2586 && id<=2607) {
+                    if(id<2590) page.camera={1,4774,12,90,20};
+                    else if(id<2596 || id>=2601) page.camera={1,4779,48,70,110};
+                    else page.camera={1,11,55,70,107};
+                }
+                if(file==25632 && id>=2576 && id<=2584) page.camera={1,4766,20,100,280};
                 if(id>=1017 && id<=1073) page.camera={1,id>=1056?4762:id>=1048?4758:4769,57,85,120};
                 if(id>=907 && id<=925) page.camera={1,id<=910 || id>=921?4784:id<=912?4786:4787,id<=910 || id>=921?468:460,100,100};
                 if(id>=945 && id<=1000) {
@@ -3217,10 +3914,78 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 if(!page.choices.empty() && smoke) {
                     if(page.choices.size()!=2) throw std::runtime_error("Ox choices");
                     if(requestedChoice) page.moveChoice(1);
-                    if(shots) view.capture=id==1830?(requestedChoice?"falldust-repeat.bmp":"falldust-accept.bmp"):id==3953?(requestedChoice?"inn-decline.bmp":"inn-accept.bmp"):
+                    if(shots) view.capture=id==2423?(requestedChoice?"lyra-leave.bmp":"lyra-accept.bmp"):id==1830?(requestedChoice?"falldust-repeat.bmp":"falldust-accept.bmp"):id==3953?(requestedChoice?"inn-decline.bmp":"inn-accept.bmp"):
                         id==1762?(requestedChoice?"briefing-more.bmp":"briefing-skip.bmp"):id==1636?(requestedChoice?"gaw-pirates.bmp":"gaw-eisengrad.bmp"):id==1494?(requestedChoice?"child-friend.bmp":"child-fight.bmp"):id==1343?(requestedChoice?"flight-wait.bmp":"flight-go.bmp"):id==1179?(requestedChoice?"vargas-decline.bmp":"vargas-join.bmp"):id==1097?(requestedChoice?"prison-second.bmp":"prison-first.bmp"):id==1082?(requestedChoice?"market-leave.bmp":"market-ticket.bmp"):id==997?(requestedChoice?"palace-gyan.bmp":"palace-gelgoog.bmp"):id==851?(requestedChoice?"rezner-refuse.bmp":"rezner-accept.bmp"):id==852?"rezner-reconsider.bmp":id==630?(requestedChoice?"tremmie-objection.bmp":"tremmie-accept.bmp"):id==406?(requestedChoice?"marley-radio.bmp":"marley-charge.bmp"):
                         id==420?(requestedChoice?"constable-no.bmp":"constable-yes.bmp"):id==323?(requestedChoice?"eisengrad-no.bmp":"eisengrad-yes.bmp"):id==268?"hal-choice.bmp":requestedChoice?"ox-refuse.bmp":"ox-accept.bmp";
                 }
+                if(file==25619 && id==2072) sound::music(56);
+                if(shots && id==2029) view.capture="village-graves.bmp";
+                if(shots && id==2049) view.capture="village-hall.bmp";
+                if(shots && id==2069) view.capture="village-helmsworth.bmp";
+                if(shots && id==2094) view.capture="village-aeon.bmp";
+                if(shots && id==2116) view.capture="village-key.bmp";
+                if(id==2154 && file==25499) sound::music(48);
+                if(shots && id==2144) view.capture="tunnel-entry.bmp";
+                if(shots && id==2156) view.capture="tunnel-contact.bmp";
+                if(id==2198) sound::music(65);
+                if(id==2206) sound::music(46);
+                if(id==2220) sound::music(55);
+                if(id==2235 || id==2265) sound::music(0);
+                if(id==2246) sound::music(66);
+                if(id==2281) sound::music(48);
+                if(id==2294 || id==2310) sound::music(53);
+                if(id==2322) sound::music(17);
+                if(id==2336) sound::music(62);
+                if(shots && id==2284) view.capture="escape-akter.bmp";
+                if(shots && id==2302) view.capture="escape-radio.bmp";
+                if(shots && id==2307) view.capture="escape-surface.bmp";
+                if(id==2386) sound::music(46);
+                if(id==2404) sound::music(71);
+                if(shots && id==2406) view.capture="diggins-call.bmp";
+                if(shots && id==2414) view.capture="diggins-gate.bmp";
+                if(shots && id==2457) view.capture="city-radio.bmp";
+                if(shots && id==2544) view.capture="hyaku-astona.bmp";
+                if(shots && id==2546) view.capture=&page==&pages.front()?"hyaku-receipt.bmp":"hyaku-guide.bmp";
+                if(shots && id==2552) view.capture="hyaku-wait.bmp";
+                if(shots && id==2609) view.capture="arrival-decision.bmp";
+                if(shots && id==2621) view.capture="arrival-instructions.bmp";
+                if(shots && id==2558) view.capture="arrival-aboard.bmp";
+                if(shots && id==2560) view.capture="arrival-barrier.bmp";
+                if(shots && id==2568) view.capture="arrival-crew.bmp";
+                if(shots && id==2586) view.capture="arrival-brief.bmp";
+                if(shots && id==2590) view.capture="arrival-reverse.bmp";
+                if(shots && id==2596) view.capture="arrival-forts.bmp";
+                if(shots && id==2576) view.capture="arrival-yard.bmp";
+                if(shots && id==2553) view.capture="arrival-call.bmp";
+                if(shots && id==2555) view.capture="arrival-landed.bmp";
+                if(shots && id==2491) view.capture="emergency-lyra.bmp";
+                if(shots && id==2501) view.capture="emergency-monitor.bmp";
+                if(shots && id==2521) view.capture="emergency-group.bmp";
+                if(shots && id==2534) view.capture="emergency-prof.bmp";
+                if(shots && id==2490) view.capture="city-data.bmp";
+                if(shots && id==2468) view.capture="city-bridge.bmp";
+                if(shots && id==2469) view.capture="city-altron.bmp";
+                if(shots && id==2471) view.capture="city-boy.bmp";
+                if(shots && id==2474) view.capture="city-split.bmp";
+                if(shots && id==2485) view.capture="city-wide.bmp";
+                if(shots && id==2427) view.capture="lab-door.bmp";
+                if(shots && id==2428) view.capture="lab-professor.bmp";
+                if(shots && id==2438) view.capture="lab-key.bmp";
+                if(shots && id==2456) view.capture="lab-end.bmp";
+                if(shots && id==2418) view.capture="diggins-entry.bmp";
+                if(shots && id==2361) view.capture="gaw-reunion.bmp";
+                if(shots && id==2404) view.capture="gaw-vargas.bmp";
+                if(shots && id==2327) view.capture="fritz-return.bmp";
+                if(shots && id==2332) view.capture="akter-retreat.bmp";
+                if(shots && id==2353) view.capture="akter-followup.bmp";
+                if(shots && id==2267) view.capture="system04-entry.bmp";
+                if(shots && id==2271) view.capture="system04-built.bmp";
+                if(shots && id==2207) view.capture="unicorn-entry.bmp";
+                if(shots && id==2255) view.capture="unicorn-briefing.bmp";
+                if(shots && id==2193) view.capture="america-arrival.bmp";
+                if(shots && id==2188) view.capture="tunnel-recruit.bmp";
+                if(shots && id==2132) view.capture="village-snow.bmp";
+                if(shots && id==2142) view.capture="village-return.bmp";
                 bool advance=false;
                 do {
                     view.render(r,room,player,pilot,frame,nullptr,&page);
@@ -3240,6 +4005,11 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     }
                     if(!advance) SDL_Delay(16);
                 } while(!advance);
+                if(file==25615 && id==2546 && &page==&pages.front()) {
+                    int slotNo=camp.storeHyaku(broadcastDirectory);
+                    script.hyakuAward(load_asset(archive,mods,17170).bytes,slotNo);
+                    std::cout<<"Hyaku stored "<<script.story.stage<<" "<<slotNo<<std::endl;
+                }
                 if(!page.choices.empty()) answer=int(page.selection);
                 sound::play(0x13c);
             }
@@ -3274,18 +4044,21 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         roaming.canSwitch=camp.joined() && !script.story.fritzAway();
         roaming.resetWheel();
         roaming.seed=encounterSeed;
+        roaming.previewEnemies();
         roaming.target=4;
         roaming.cycle(1);
     };
     bool guardianBattle=false,verdeBoss=false;
-    Bytes battleMap;
+    Bytes battleMap,battleLogic;
     int fieldSong=0,battleSong=0,resultSong=0;
     auto startBattle=[&](const WorldEncounters& roll,unsigned attr,bool directArena=false) {
         constexpr unsigned terrain[]{0,1,2,3,4,5,6,7,1,2,5,6};
         std::array<unsigned,5> roster;
         std::copy(roll.members.begin(),roll.members.end(),roster.begin());
         battleRoster=roster;
-        initialTeam=firstBattle(script.gameData(),{},roster,script.durability,directArena?attr:attr==41?41:attr>=12?attr-4:terrain[attr],&script.story,&camp.exclusions);
+        if(battleLogic.empty()) battleLogic=load_asset(archive,mods,4).bytes;
+        initialTeam=firstBattle(script.gameData(),battleLogic,roster,script.durability,directArena?attr:attr==41?41:attr>=12?attr-4:terrain[attr],&script.story,&camp.exclusions);
+        initialTeam.modelFlags=modelFlags;
         if(battleMap.empty()) battleMap=load_asset(archive,mods,2).bytes;
         // D_00595E60 pairs the switch effect with its sound_dll stream.
         size_t switchRow=0x595e60-0x516a80+4*initialTeam.switchIndex;
@@ -3332,7 +4105,105 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
     };
     // The movement limit is a radial check, not a HIT face. Reject the complete
     // movement before dispatching event 4743, as in func_00526A58 and func_005272D0.
+    // FMAP func_00522720, states 1..3. Keep the 30 Hz movement tick
+    // independent of the presentation rate, including the one-unit ascent.
+    enum class Flight { Ground, Climb, Cruise, Descend };
+    Flight flight=Flight::Ground;
+    float flightTicks=0;
+    Point touchdown{};
+    auto shipHeight=[&](const std::vector<Face>& surfaces,Point pos) {
+        float p[]={pos.x,pos.y,pos.z};
+        std::optional<float> best;
+        for(auto& surface:surfaces) {
+            auto face=Player::convert(surface);
+            if(!player.controls.func_00521B88(p,&face)) continue;
+            float y=player.controls.func_00521B50(p,&face);
+            if(!best || y>*best) best=y;
+        }
+        return best;
+    };
+    auto airCell=[&](Point p) {
+        int cell=cellAt(p.x,p.z);
+        if(room.gawFlight && room.worldCell==cell) return;
+        auto next=field::load_overworld(archive,mods,cell,3546,nullptr,nullptr,nullptr,true);
+        placeDigginsGaw(next,archive,mods,true);
+        room=std::move(next);
+    };
+    auto boardShip=[&] {
+        script.verifyFreeFlight(worldScript);
+        auto p=room.gawPosition;
+        airCell(p);
+        player.pos=p;
+        player.motion=0; player.facing=0; player.distanceMoved=0;
+        active=0; encounters={}; notice=nullptr;
+        sound::hover(false);
+        flightTicks=0;
+        flight=Flight::Climb;
+    };
+    auto flyTick=[&](uint16_t buttons) {
+        auto& p=player.pos;
+        auto turn=[&](float target,float rate) {
+            float delta=std::remainder(target-player.facing,DirectX::XM_2PI);
+            player.facing=std::remainder(player.facing+std::clamp(delta,-rate,rate),DirectX::XM_2PI);
+        };
+        if(flight==Flight::Cruise) {
+            player.controls.D_003C98A8=buttons;
+            float v[4]{};
+            constexpr float speed=2.9622855f;
+            float length=player.controls.FMAP_getHoukouKeyVector(0,v,1.4811428f,speed,speed);
+            if(length<=0) return;
+            float angle=player.yaw-DirectX::XM_PI;
+            float dx=v[0]*std::cos(angle)-v[2]*std::sin(angle);
+            float dz=v[0]*std::sin(angle)+v[2]*std::cos(angle);
+            auto wrap=[](float x,float span) { return x<0?x+span:x>=span?x-span:x; };
+            // Preserve the truncated displacement seen in FMAP_glb_player.
+            // Nearest rounding adds one extra ULP per eastward tick past 2048.
+            auto advance=[](float from,float delta) {
+                double sum=double(from)+delta;
+                float result=float(sum);
+                if((delta>0 && result>sum) || (delta<0 && result<sum))
+                    result=std::nextafter(result,from);
+                return result;
+            };
+            Point to{wrap(advance(p.x,dx),8400),p.y,wrap(advance(p.z,dz),4800)};
+            airCell(to);
+            if(auto height=shipHeight(room.airspace,to)) {
+                p={to.x,*height,to.z};
+                turn(std::atan2(dx,dz),length/speed*DirectX::XM_PIDIV4);
+            } else airCell(p);
+            return;
+        }
+        bool descending=flight==Flight::Descend;
+        auto altitude=descending?std::optional<float>(touchdown.y):shipHeight(room.airspace,p);
+        if(!altitude) throw std::runtime_error("Missing flight surface");
+        if(descending) turn(0,.083f);
+        p.y+=std::clamp(*altitude-p.y,-1.f,1.f);
+        if(std::abs(p.y-*altitude)>.0001f) return;
+        p.y=*altitude;
+        if(!descending) { flight=Flight::Cruise; return; }
+        // FMAP_IventSetOriru places model 1100 nineteen units south.
+        Point exit{p.x,p.y,p.z+19.f};
+        if(exit.z>=4800) exit.z-=4800;
+        script.story.gawBerth={p.x,p.y,p.z};
+        auto next=load_overworld(archive,mods,cellAt(exit.x,exit.z),3546);
+        next.start=exit;
+        Player walker(next);
+        walker.facing=0;
+        walker.yaw=player.yaw;
+        room=std::move(next);
+        player=std::move(walker);
+        flight=Flight::Ground;
+        active=player.trigger(room);
+    };
     auto moveField=[&](uint16_t buttons,float dt) {
+        if(flight!=Flight::Ground) {
+            flightTicks+=dt*30;
+            while(flightTicks>=1 && flight!=Flight::Ground) {
+                flightTicks-=1;
+                flyTick(buttons);
+            }
+            return false;
+        }
         auto before=player.pos;
         auto terrain=player.terrain;
         player.move(buttons,dt);
@@ -3672,19 +4543,22 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         return false;
     };
     int smokeFloor=0;
-    auto marketLift=[&](unsigned gate) {
+    auto selectLift=[&](unsigned gate)->int {
+        bool dg=gate>=3407 && gate<=3410;
         // TN06 cabin files lack a walkable floor. Resolve the selected MAP row directly.
         constexpr unsigned eventByDoor[]={3401,3402,3403,3400};
-        auto tf=load_asset(archive,mods,17167);
-        auto floors=DungeonEvents::liftFloors(load_asset(archive,mods,2).bytes,tf.bytes,eventByDoor[gate-2894]);
+        auto tf=load_asset(archive,mods,dg?17141:17167);
+        auto floors=DungeonEvents::liftFloors(load_asset(archive,mods,2).bytes,tf.bytes,dg?gate:eventByDoor[gate-2894]);
         Page menu{};
         menu.messageId=3400;
-        menu.lines={"R","2F","1F","B1F","Cancel"};
+        if(dg) menu.lines={"1F","B1F","Cancel"};
+        else menu.lines={"R","2F","1F","B1F","Cancel"};
         for(unsigned i=0;i<floors.size();++i) if(floors[i]!=-9999) menu.choices.push_back(i);
         if(smoke) {
             while(menu.selection<menu.choices.size() && floors[menu.choices[menu.selection]]!=smokeFloor)
                 ++menu.selection;
             if(menu.selection>=menu.choices.size()) throw std::runtime_error("Disabled lift floor");
+            if(shots && gate==3410 && smokeFloor==-1) view.capture="tunnel-lift.bmp";
             if(shots && gate==2894 && smokeFloor==2) view.capture="lift-b1.bmp";
         }
         bool done=false,cancel=false;
@@ -3693,7 +4567,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             if(smoke) break;
             SDL_Event e;
             while(prefs::poll(&e)) {
-                if(e.type==SDL_EVENT_QUIT) { quit=true; return; }
+                if(e.type==SDL_EVENT_QUIT) { quit=true; return 0; }
                 if(e.type!=SDL_EVENT_KEY_DOWN || e.key.repeat) continue;
                 auto k=e.key.key;
                 if(k==SDLK_ESCAPE || k==SDLK_Z) { cancel=true; done=true; break; }
@@ -3706,6 +4580,11 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             if(!done) SDL_Delay(16);
         } while(!done);
         int floor=cancel?0:floors[menu.choices[menu.selection]];
+        return floor;
+    };
+    auto marketLift=[&](unsigned gate) {
+        auto floor=selectLift(gate);
+        if(quit) return;
         auto cabin=load_asset(archive,mods,17795+2*(gate-2894));
         auto [area,marker]=DungeonEvents::liftDestination(cabin.bytes,floor);
         std::cout<<"Market lift "<<gate<<" "<<floor<<" "<<area<<" "<<marker<<std::endl;
@@ -3728,7 +4607,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             storyTalk(25603,1148,1178);
             if(quit) return;
             sound::music(0);
-            script.controlRoomStage(tf.bytes);
+            script.controlRoomStage(load_asset(archive,mods,17167).bytes);
             room=load_room(archive,mods,{17793,2896},true,0,0,105);
             player=Player(room);
             cellHero(4758);
@@ -3800,6 +4679,13 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         view.staged.reset();
         camp.refresh();
         std::cout<<"Morning briefing "<<answer<<" "<<script.story.stage<<" "<<room.area<<" "<<script.story.credits<<std::endl;
+    };
+    auto roadStation=[&] {
+        sound::play(0x104);
+        auto& page=prompt.emplace();
+        page.speaker="Save Point";
+        page.lines={"Records","Cancel"};
+        page.choices={0,1};
     };
     auto events = [&] {
         if(room.area==4 && script.story.stage==151) {
@@ -3876,11 +4762,153 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             room=std::move(next);
             player=std::move(moved);
         }
-        if(room.area==4) room.contact=script.story.stage==153?room.allianceApproach:Contact{};
+        if(room.area==4) room.contact=script.story.stage==153?room.allianceApproach:
+            script.story.stage==169?room.allianceReturn:script.story.stage==183?room.unicornBoundary:
+            script.story.stage==194?room.akterFollowup:Contact{};
         unsigned id = player.trigger(room);
         if (id == active) return false;
         active = id;
         if (!id) return false;
+        if(room.area==4 && script.story.stage==194 && id==1891) {
+            storyTalk(25641,2353,2360);
+            if(!quit) {
+                script.akterPhase(worldScript,195);
+                room.contact={};
+                active=0;
+            }
+            return true;
+        }
+        if(room.area==4 && script.story.stage==183 && id==1892) {
+            storyTalk(25641,2195,2195);
+            player.pos=room.unicornReturn.pos;
+            player.facing=room.unicornReturn.yaw;
+            active=0;
+            return true;
+        }
+        if(lostCity(room.area) && id==3037 && !(script.story.cityWins&Story::cityCard)) {
+            // Scriptdh member 2, 2049..2056 and 2243..2300. Neither branch spends the key.
+            const bool key=view.inventory.items.at(938)!=0;
+            int line=key?4752:4751;
+            storyTalk(25470,line,line);
+            if(!key || quit) return true;
+            script.story.cityWins|=Story::cityCard;
+        }
+        if(tunnel(room.area) && id==3028 && !script.story.tunnelDoor) {
+            bool key=view.inventory.items.at(937)!=0;
+            int line=key?4752:4751;
+            storyTalk(25470,line,line);
+            if(!key || quit) return true;
+            script.story.tunnelDoor=1;
+        }
+        if(room.area==18167 && id==1407 && script.story.stage==204) {
+            auto dh=load_asset(archive,mods,17142);
+            int priorMusic=sound::currentMusic();
+            sound::music(25);
+            storyTalk(25503,2468,2468);
+            if(quit) return true;
+            // BMAP unit 934 -> LDMS model 255 -> enemy template 184.
+            // Use the six parts from the US global table, not the player's suit.
+            SuitBuild enemy{};
+            constexpr unsigned unit=934-0x2a7-0x47;
+            for(int k=0;k<6;++k)
+                enemy.parts[k]=camp.half(script.gameData(),camp.table(10)+100*unit+58+2*k);
+            auto cut=field::load_room(archive,mods,{18167,4753},true,0,0,204,true,&enemy);
+            cut.worldCell=1407;
+            auto prior=player;
+            std::swap(room,cut);
+            cellHero(4753);
+            storyTalk(25503,2469,2472);
+            std::swap(room,cut);
+            player=std::move(prior);
+            if(quit) return true;
+            storyTalk(25503,2473,2484);
+            if(quit) return true;
+            // Scriptdh hides the two encounter markers during the wide shot.
+            auto wide=load_room(archive,mods,{18167,3031},true,0,0,204,true);
+            wide.worldCell=2485;
+            std::swap(room,wide);
+            storyTalk(25503,2485,2485);
+            std::swap(room,wide);
+            if(quit) return true;
+            storyTalk(25503,2486,2487);
+            if(quit) return true;
+            sound::music(priorMusic);
+            script.lostCityBridge(dh.bytes);
+            room.contact={};
+            active=player.trigger(room);
+            std::cout<<"Lost City bridge "<<script.story.stage<<" "<<room.area<<" "<<room.contact.id<<std::endl;
+            return true;
+        }
+        if(room.area==18083 && id==1377 && script.story.stage==180) {
+            auto dg=load_asset(archive,mods,17141);
+            // Scriptdg 103, EVENT_funcM CHARAUNIT_COPY(4,9) precedes the first line.
+            auto& state=script.story;
+            auto inherited=camp.pilotBuild(4);
+            auto colors=state.paint[4];
+            bool customized=camp.suit(4).present();
+            state.added[9]=state.added[4];
+            state.layout[9]=state.layout[4];
+            for(int i=0;i<2;++i) if(state.owner[i]==Story::ownerCode(4)) {
+                state.owner[i]=Story::ownerCode(9);
+                state.layout[4][4+i]=0;
+            }
+            auto copied=starter(script.gameData(),9,&inherited,&state.added[9],&fieldRules,&state);
+            camp.commitTemplate(9,inherited,copied);
+            if(customized) state.paint[9]=colors;
+            state.suitNames[9]=state.suitNames[4];
+            storyTalk(25499,2149,2149);
+            if(quit) return true;
+            // Scriptdg places unit 1034 at 4753 and runs it to 4754 before 2150.
+            auto extras=suitExtras(script.gameData(),inherited.parts.data()+6,&copied);
+            auto approach=field::load_room(archive,mods,{18083,4753},true,0,0,180,false,
+                                           &inherited,&state.paint[9],&extras);
+            approach.worldCell=1377;
+            auto prior=player;
+            std::swap(room,approach);
+            auto from=prisonMark(4753),to=prisonMark(4754);
+            player.facing=from.yaw;
+            player.motion=2;
+            int steps=smoke?1:42;
+            Uint64 startWalk=SDL_GetTicksNS();
+            for(int k=1;k<=steps;++k) {
+                float t=float(k)/steps;
+                player.pos={std::lerp(from.pos.x,to.pos.x,t),to.pos.y,std::lerp(from.pos.z,to.pos.z,t)};
+                player.animation_time=t*std::hypot(to.pos.x-from.pos.x,to.pos.z-from.pos.z)/22.f;
+                if(!smoke) {
+                    if(interrupted()) { player.pos=to.pos; break; }
+                    view.render(r,room,player,pilot,frame);
+                    auto untilWalk=startWalk+Uint64(k)*1000000000ull/30;
+                    auto now=SDL_GetTicksNS();
+                    if(now<untilWalk) SDL_DelayNS(untilWalk-now);
+                }
+            }
+            player.motion=0; player.animation_time=0;
+            if(!quit) storyTalk(25499,2150,2176);
+            std::swap(room,approach);
+            player=std::move(prior);
+            if(quit || !playScene(45)) return true;
+            storyTalk(25499,2177,2187);
+            if(quit) return true;
+            auto& s=script.story;
+            script.tunnelPhase(dg.bytes,181);
+            s.bazuliHp=camp.bazuli.maxHp(s.bazuliUpgrade);
+            camp.refresh();
+            sound::music(71);
+            storyTalk(25499,2188,2188);
+            room.contact={};
+            std::cout<<"Tunnel recruited "<<s.stage<<" "<<s.bazuliHp<<" "<<camp.switchRows()<<std::endl;
+            return true;
+        }
+        if(room.area==4 && id==1884 && script.story.stage==169) {
+            sound::hover(false);
+            storyTalk(25640,2013,2025);
+            if(quit) return true;
+            script.alliancePhase(worldScript,170);
+            room.contact={};
+            active=0;
+            std::cout<<"Alliance return "<<script.story.stage<<" "<<room.worldCell<<std::endl;
+            return true;
+        }
         if(room.area==4 && id==1883 && script.story.stage==153) {
             sound::hover(false);
             storyTalk(25640,1847,1848);
@@ -3952,6 +4980,12 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             std::cout<<"Gaw return "<<script.story.stage<<" "<<room.area<<" "<<player.pos.x<<" "<<player.pos.z<<std::endl;
             return true;
         }
+        if(tunnel(room.area) && id>=3407 && id<=3410) {
+            int floor=selectLift(id);
+            if(quit || floor==0) return true;
+            sound::play(0x13c);
+            std::cout<<"DN07 lift "<<id<<" "<<floor<<std::endl;
+        }
         if(blackMarket(room.area) && id>=2894 && id<=2897 && script.story.stage>=104) {
             marketLift(id);
             return true;
@@ -3959,6 +4993,77 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         if((room.area==17779 && id==2893 && script.story.stage==100) ||
            (room.area==17787 && id==2894 && (script.story.stage==101 || script.story.stage==102))) {
             prisonEvent(id);
+            return true;
+        }
+        if(room.area==17895 && id==3637 && script.story.stage==208) {
+            // Scriptti member 2 stops the exit trigger until the lab visit.
+            storyTalk(25615,2557,2557);
+            return true;
+        }
+        if(room.area==17899 && (id==1953 || id==2927) && script.story.stage<=201) {
+            // The proximity target surrounds the HIT door. Do not bypass it on a long step.
+            auto ti=load_asset(archive,mods,17170);
+            auto lyra=std::find_if(room.objects.begin(),room.objects.end(),[](auto& o){return o.id==17;});
+            if(lyra==room.objects.end()) throw std::runtime_error("Missing Lyra");
+            lyra->yaw=std::atan2(player.pos.x-lyra->pos.x,player.pos.z-lyra->pos.z);
+            lyra->idleFile=22003;
+            room.worldCell=2421;
+            view.staged.reset();
+            answer=-1;
+            if(script.story.stage<201) storyTalk(25615,2421,2421);
+            else {
+                storyTalk(25615,2422,2423);
+                if(!quit && answer==0) {
+                    lyra->idleFile=21992;
+                    room.worldCell=2424;
+                    view.staged.reset();
+                    storyTalk(25615,2424,2426);
+                }
+            }
+            if(quit) return true;
+            if(!script.lyraDoor(ti.bytes,answer)) {
+                cellHero(4754);
+                auto mark=prisonMark(4753);
+                lyra->pos=mark.pos;
+                lyra->yaw=mark.yaw;
+                lyra->idleFile=21978;
+                room.worldCell=0;
+                view.staged.reset();
+                active=player.trigger(room);
+                std::cout<<"Lyra return "<<script.story.stage<<" "<<answer<<" "<<active<<std::endl;
+                return true;
+            }
+            room=load_room(archive,mods,{17905,2927},true,0,0,202);
+            player=Player(room);
+            cellHero(4757);
+            cellActor(17,4758,19801,22007);
+            room.worldCell=2427;
+            view.staged.reset();
+            sound::music(44);
+            storyTalk(25615,2427,2430);
+            if(quit) return true;
+            auto professor=std::find_if(room.objects.begin(),room.objects.end(),[](auto& o){return o.id==50;});
+            if(professor==room.objects.end()) throw std::runtime_error("Missing Astona");
+            professor->pos=prisonMark(4756).pos;
+            professor->yaw=std::atan2(player.pos.x-professor->pos.x,player.pos.z-professor->pos.z);
+            room.worldCell=2431;
+            view.staged.reset();
+            storyTalk(25615,2431,2437);
+            if(quit) return true;
+            sound::music(70);
+            storyTalk(25615,2438,2438);
+            if(quit) return true;
+            script.astonaKey(ti.bytes,view.inventory);
+            std::cout<<"Astona key "<<script.story.stage<<" "<<room.area<<" "<<int(view.inventory.items.at(938))<<std::endl;
+            sound::music(44);
+            storyTalk(25615,2439,2456);
+            if(quit) return true;
+            script.astonaEnd(ti.bytes);
+            room=load_room(archive,mods,{17905,2927},true,0,0,203);
+            player=Player(room);
+            cellHero(4757);
+            view.staged.reset();
+            active=player.trigger(room);
             return true;
         }
         if(room.area==17773 && id==1938 && script.story.stage==98) {
@@ -4095,12 +5200,22 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             storyTalk(25483,1520,1527);
             if(quit) return true;
         }
-        if((wyvern(room.area) && ravineFight(id)) || (miningBase(room.area) && mineFight(id)) || (room.area==18653 && dn24Fight(id))) {
+        if(room.area==18661 && id==1778 && script.story.stage==189) {
+            storyTalk(25571,2279,2298);
+            if(quit) return true;
+            script.system04Phase(load_asset(archive,mods,17159).bytes,190);
+            room=load_room(archive,mods,{18661,3273},true,0,0,190);
+            active=0;
+            std::cout<<"Escape ambush "<<script.story.stage<<" "<<room.defenders.size()<<std::endl;
+            return true;
+        }
+        if((lostCity(room.area) && cityFight(id) && script.story.stage>=205) || (dn25(room.area) && dn25Fight(id)) || (allianceBase(room.area) && allianceFight(id)) || (wyvern(room.area) && ravineFight(id)) || (miningBase(room.area) && mineFight(id)) || (room.area==18653 && dn24Fight(id))) {
             WorldEncounters fixed;
             fixed.members=DungeonEvents::defenderTeam(load_asset(archive,mods,2).bytes,
                                                        load_asset(archive,mods,room.area+1).bytes,id);
             fixedContact=id;
             startBattle(fixed,player.defenderTerrain());
+            if(cityFight(id)) std::erase_if(room.defenders,[&](auto& c){return c.id==id;});
             return true;
         }
         if(taiga(room.area) && id==3070 && !script.story.taigaDoor) {
@@ -4108,6 +5223,36 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             script.unlockTaiga(load_asset(archive,mods,17146).bytes);
             storyTalk(25470,4750,4750);
             if(quit) return true;
+        }
+        if(dn11(room.area) && id==2727) {
+            roadStation();
+            return true;
+        }
+        if(room.area==4 && id==3515 && script.story.stage!=247) return false;
+        if(dn11(room.area) && id==1497 && !script.story.dkProgress) {
+            sound::hover(false);
+            storyTalk(25515,2704,2708);
+            // CHECK_PTMEMBER checks the field party. The native front two
+            // are Tristan and Fritz, with the selectable pilot in slot 3.
+            if(!quit && script.story.thirdId()==6) storyTalk(25515,2709,2709);
+            else if(!quit && script.story.thirdId()==9) storyTalk(25515,2710,2710);
+            if(!quit) storyTalk(25515,2711,2711);
+            if(!quit) {
+                script.roadWarning(load_asset(archive,mods,17145).bytes);
+                room=load_room(archive,mods,{18189,3515},true,0,0,247);
+                active=player.trigger(room);
+            }
+            return true;
+        }
+        if(dn11(room.area) && dn11Fight(id)) {
+            WorldEncounters fixed;
+            fixed.members=DungeonEvents::defenderTeam(load_asset(archive,mods,2).bytes,
+                                                       load_asset(archive,mods,18190).bytes,id);
+            // Scriptdk 72..96: hide the target before the SENTO handoff.
+            std::erase_if(room.defenders,[&](const auto& contact){return contact.id==id;});
+            fixedContact=id;
+            startBattle(fixed,player.defenderTerrain());
+            return true;
         }
         if(dn10(room.area) && id==3067 && script.story.stage<61) {
             if(script.story.stage!=60) {
@@ -4130,6 +5275,10 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             if(!key || quit) return true;
             script.story.system02|=Story::CardDoor;
             room.system02Flags=script.story.system02;
+        }
+        if(room.area==18663 && id==3274 && !script.story.system04Switch) {
+            storyTalk(25470,4753,4753);
+            return true;
         }
         if(room.area==18651 && id==3272 && !script.story.dn24Switch) {
             storyTalk(25470,4753,4753);
@@ -4451,7 +5600,8 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             return true;
         }
         // BMAP D_00596210, HIT type 4. 1256 and 1260 are excluded by func_00553FF8.
-        if(room.area==18645 && id==1257 && script.story.stage>=57) {
+        if((room.area==18645 && id==1257 && script.story.stage>=57) ||
+           (room.area==18665 && id==1259 && script.story.stage>=188)) {
             sound::hover(false); camp.load(archive,mods); camp.openSystem(); return true;
         }
         if(room.area<=3) script.enter(id, pilot);
@@ -4475,6 +5625,62 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         }
         for (auto route : room.routes) {
             if (route.id != id) continue;
+            if(room.area==4 && id==3527 && script.story.stage==203) {
+                storyTalk(25641,2457,2467);
+                if(quit) return true;
+                script.lostCityGate(worldScript);
+            }
+            if(room.area==4 && id==3541 && script.story.stage>=198) {
+                if(script.story.worldVisits&2) storyTalk(25641,2413,2413);
+                else storyTalk(25641,2406,2412);
+                if(!quit) script.digginsGate(worldScript,id);
+                return true;
+            }
+            if(room.area==4 && id==3542 && !(script.story.worldVisits&1)) {
+                storyTalk(25641,2414,2417);
+                if(quit) return true;
+                script.digginsGate(worldScript,id);
+            }
+            if(room.area==4 && id==3541 && script.story.stage==183) {
+                storyTalk(25641,2196,2203);
+                if(quit) return true;
+                script.unicornPhase(worldScript,184);
+                std::cout<<"Headquarters approach 184"<<std::endl;
+            }
+            if(room.area==4 && id==3543 && script.story.stage==170) {
+                storyTalk(25640,2026,2028);
+                if(quit) return true;
+                script.villagePhase(worldScript,171);
+            }
+            if(room.area==17921) {
+                if(script.story.stage==174 && (id==2933 || id==2934)) {
+                    int line=id==2933?2111:2092;
+                    storyTalk(25619,line,line);
+                    return true;
+                }
+                if(script.story.stage==178 && id==2934) {
+                    storyTalk(25619,2121,2121);
+                    return true;
+                }
+                if(script.story.stage==174 && id==2935) {
+                    storyTalk(25619,2093,2093);
+                    if(quit) return true;
+                }
+            }
+            if(room.area==18063 && id==3697 && script.story.stage==165) {
+                storyTalk(25495,1966,1966);
+                return true;
+            }
+            if(room.area==18063 && id==3019 && script.story.stage==165) {
+                storyTalk(25495,1967,1967);
+                if(quit) return true;
+            }
+            if(room.area==18049 && id==3019 && script.story.stage>=168) {
+                if(script.firstSealedDoor()) storyTalk(25495,2001,2003);
+                else storyTalk(25495,2004,2004);
+                return true;
+            }
+            if(room.area==4 && id==3507 && script.story.stage<168) return false;
             if(room.area==4 && id==3506) {
                 if(script.story.stage<154) {
                     storyTalk(25640,1846,1846);
@@ -4555,6 +5761,76 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             }
             if(route.destination.area==4) {
                 enterWorld(room.area==18197 && id==3518?3536:route.destination.marker);
+                if(id==3542 && script.story.stage==209) {
+                    storyTalk(25641,2553,2554);
+                    if(quit) return true;
+                    sound::music(0);
+                    if(!playScene(script.gawArrival(worldScript,load_asset(archive,mods,17264).bytes))) return true;
+                    sound::music(45);
+                    placeDigginsGaw(room,archive,mods);
+                    if(room.gawLanded) player.addGawObstacle(room);
+                    storyTalk(25641,2555,2556);
+                    if(!quit) script.gawLanded(worldScript);
+                    return true;
+                }
+                if(id==3531 && script.story.stage==192) {
+                    script.verifySortie(load_asset(archive,mods,17181).bytes);
+                    storyTalk(25641,2308,2320);
+                    // Both visits to BT06 are scripted cutaways. Only contact
+                    // 1885 starts combat, with a fixed terrain argument of 6.
+                    if(!quit) storyTalk(25641,2321,2321);
+                    if(quit) return true;
+                    camp.returnPilot(load_asset(archive,mods,2).bytes,2);
+                    storyTalk(25641,2322,2326);
+                    if(!quit) storyTalk(25641,2327,2331);
+                    if(quit) return true;
+                    WorldEncounters fixed;
+                    fixed.members=DungeonEvents::defenderTeam(load_asset(archive,mods,2).bytes,
+                                                               load_asset(archive,mods,17356).bytes,1885);
+                    script.akterPhase(worldScript,193);
+                    camp.refresh();
+                    fixedContact=1885;
+                    startBattle(fixed,6);
+                    return true;
+                }
+                if(id==3508 && script.story.stage==181) {
+                    storyTalk(25641,2189,2194);
+                    if(quit) return true;
+                    script.tunnelPhase(worldScript,183);
+                    std::cout<<"America arrival "<<script.story.stage<<" "<<room.area<<std::endl;
+                }
+                if(id==3543 && script.story.stage==178) {
+                    storyTalk(25640,2122,2126);
+                    if(quit) return true;
+                    auto build=camp.pilotBuild(3);
+                    auto extras=suitExtras(script.gameData(),build.parts.data()+6,&camp.tremmie);
+                    auto snow=load_village_snow(archive,mods,build,script.story.paint[3],extras);
+                    auto prior=player;
+                    std::swap(room,snow);
+                    player.pos=room.start;
+                    player.facing=room.yaw;
+                    player.motion=0;
+                    sound::music(57);
+                    storyTalk(25640,2127,2141);
+                    std::swap(room,snow);
+                    player=std::move(prior);
+                    sound::music(71);
+                    if(quit) return true;
+                    storyTalk(25640,2142,2142);
+                    if(quit) return true;
+                    script.villagePhase(worldScript,179);
+                    sound::music(1);
+                    storyTalk(25640,2143,2143);
+                    std::cout<<"Village reunion "<<script.story.stage<<" "<<room.area<<" "<<int(view.inventory.items.at(937))<<std::endl;
+                }
+                if(id==3506 && script.story.stage>=156 && script.story.stage<=160) {
+                    script.allianceExit(true);
+                    storyTalk(25640,1888,1890);
+                }
+                if(id==3507 && script.story.stage==168) {
+                    storyTalk(25640,2005,2012);
+                    if(!quit) script.alliancePhase(worldScript,169);
+                }
                 if(id==3538 && script.story.stage==126) {
                     storyTalk(25640,1506,1515);
                     if(!quit) script.ravineStage(worldScript,128);
@@ -4606,6 +5882,26 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     storyTalk(25639,395,405);
                     if(!quit) script.leaveEisengrad(worldScript);
                 }
+                if(id==3546 && script.story.stage==214) {
+                    // Scriptwa 13075..13431. Only the second choice loops.
+                    answer=-1;
+                    storyTalk(25641,2608,2609);
+                    if(quit) return true;
+                    if(answer<0) throw std::runtime_error("Missing fort decision");
+                    if(answer==1) storyTalk(25641,2610,2610);
+                    if(quit) return true;
+                    storyTalk(25641,2611,2617);
+                    if(quit) return true;
+                    do {
+                        answer=-1;
+                        storyTalk(25641,2618,2621);
+                        if(quit) return true;
+                        if(answer<0) throw std::runtime_error("Missing Gaw instructions");
+                        if(smoke) requestedChoice=0;
+                    } while(answer==1);
+                    storyTalk(25641,2622,2622);
+                    if(!quit) script.fortressDeparture(worldScript);
+                }
                 if(id==3546 && script.story.stage==8) {
                     storyTalk(25639,92,99);
                     if(!quit) script.finishMarie(archive,mods);
@@ -4630,7 +5926,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             // FMAP_IventOpenDoor / CloseDoor use rates +4 and -4. The last
             // moving key is at one second in both DN23 door animations.
             auto animateDoor=[&](bool opening) {
-                if(!(dn24(room.area) && id>=3270 && id<=3272) && !(dn23(room.area) && (id==3267 || id==3268)) && !(taiga(room.area) && (id==3070 || id==3071)) && !(dn10(room.area) && (id==3066 || id==3067))) return;
+                if(!((lostCity(room.area) && id>=3029 && id<=3043) || (dn24(room.area) && id>=3270 && id<=3272) || (dn25(room.area) && (id==3273 || id==3274))) && !(dn23(room.area) && (id==3267 || id==3268)) && !(taiga(room.area) && (id==3070 || id==3071)) && !(dn10(room.area) && (id==3066 || id==3067))) return;
                 room.movingDoor=id;
                 auto start=SDL_GetTicksNS();
                 for(int n=0;n<=8;++n) {
@@ -4671,7 +5967,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 playScene(script.beginBedroom(load_asset(archive,mods,17174).bytes,load_asset(archive,mods,17236).bytes));
                 if(quit) return false;
             }
-            auto next = load_room(archive, mods, route.destination,contactCleared(route.destination.area,script.story.stage),script.story.verdeWins,dn13(route.destination.area)?script.story.siegeWins:pirateBase(route.destination.area) && script.story.stage>=52?128u:0u,script.story.stage);
+            auto next = load_room(archive, mods, route.destination,contactCleared(route.destination.area,script.story.stage),script.story.verdeWins,lostCity(route.destination.area)?script.story.cityWins:dn25(route.destination.area)?script.story.system04Wins:dn13(route.destination.area)?script.story.siegeWins:pirateBase(route.destination.area) && script.story.stage>=52?128u:0u,script.story.stage);
             if(dn23(next.area)) next.system02Flags=script.story.system02;
             if(next.area==17673) {
                 if(script.story.samniaSeen || script.story.stage<65 || script.story.stage>84) next.contact={};
@@ -4698,12 +5994,291 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             player = std::move(arriving);
             view.rig.arm = player.distance;
             active = player.trigger(room);
-            if((dn24(room.area) && id>=3270 && id<=3272) || (dn23(room.area) && (id==3267 || id==3268)) || (taiga(room.area) && (id==3070 || id==3071)) || (dn10(room.area) && (id==3066 || id==3067))) {
+            if(((lostCity(room.area) && id>=3029 && id<=3043) || (dn24(room.area) && id>=3270 && id<=3272) || (dn25(room.area) && (id==3273 || id==3274))) || (dn23(room.area) && (id==3267 || id==3268)) || (taiga(room.area) && (id==3070 || id==3071)) || (dn10(room.area) && (id==3066 || id==3067))) {
                 room.movingDoor=id;
                 room.doorTime=1.f;
             }
             fade(false);
             animateDoor(false);
+            if(room.area==17895 && script.story.stage==206) {
+                auto ti=load_asset(archive,mods,17170);
+                auto transfer=[&](unsigned area,unsigned marker) {
+                    room=load_room(archive,mods,{area,0},true,0,0,script.story.stage);
+                    player=Player(room);
+                    cellHero(marker);
+                    view.staged.reset();
+                    active=player.trigger(room);
+                };
+                cellHero(4758);
+                std::erase_if(room.objects,[](auto& o){return o.id==277;});
+                cellActor(17,4761,19801,21978);
+                sound::music(52);
+                storyTalk(25615,2491,2498);
+                if(quit) return true;
+                fade(true);
+                script.digginsHandoff(ti.bytes,view.inventory);
+                std::cout<<"Broadcast handoff "<<script.story.stage<<" "<<int(view.inventory.items.at(911))<<std::endl;
+                transfer(17897,4759);
+                std::erase_if(room.objects,[](auto& o){return o.id==283;});
+                cellActor(50,4767,19832,24582);
+                room.worldCell=2499;
+                fade(false);
+                storyTalk(25615,2499,2499);
+                if(quit) return true;
+                fade(true);
+                cellHero(4761);
+                fade(false);
+                storyTalk(25615,2500,2500);
+                if(quit) return true;
+                cellHero(4762);
+                storyTalk(25615,2501,2503);
+                if(quit) return true;
+                sound::music(0);
+                fade(true);
+                if(!playScene(script.digginsFeed(ti.bytes,load_asset(archive,mods,17263).bytes))) return true;
+                transfer(17917,4763);
+                cellActor(2,4764,19787,20802);
+                cellActor(3,4765,19788,20886);
+                cellActor(4,4766,19789,20970);
+                cellActor(10,4771,19795,21474);
+                cellActor(11,4772,19796,21558);
+                cellActor(50,4767,19832,24582);
+                player.facing=1.570796327f;
+                for(auto& actor:room.objects) {
+                    if(actor.id==4) actor.yaw=3.141592654f;
+                    if(actor.id==10) actor.yaw=-1.570796327f;
+                    if(actor.id==50) actor.yaw=0;
+                    if(actor.id==2) {
+                        auto peer=prisonMark(4772).pos;
+                        actor.yaw=std::atan2(peer.x-actor.pos.x,peer.z-actor.pos.z);
+                    }
+                }
+                room.worldCell=2521;
+                fade(false);
+                storyTalk(25615,2521,2543);
+                if(quit) return true;
+                fade(true);
+                script.digginsReturn(ti.bytes,load_asset(archive,mods,17283).bytes);
+                transfer(17897,4763);
+                // Scriptti 1214 PLAY_BGM -2 resolves to TMAP CMMV_hbgm_map.
+                sound::music(12);
+                player.facing=1.570796327f;
+                fade(false);
+                return true;
+            }
+            if(room.area==17893 && script.story.stage==199) {
+                // Scriptti member 1, entrance at TN09A01.
+                cellHero(4753);
+                cellActor(2,4754,19787,20802);
+                cellActor(3,4755,19788,20886);
+                cellActor(4,4756,19789,20970);
+                cellActor(10,4757,19795,21474);
+                cellActor(11,4758,19796,21558);
+                room.worldCell=199;
+                view.staged.reset();
+                storyTalk(25615,2418,2420);
+                if(quit) return true;
+                script.digginsArrival(load_asset(archive,mods,17170).bytes);
+                view.staged.reset();
+                room=load_room(archive,mods,{17893,3542},true,0,0,201);
+                player=Player(room);
+                cellHero(4753);
+                active=player.trigger(room);
+                return true;
+            }
+            if(room.area==17945 && script.story.stage==195) {
+                // Scripttn loads six actors at 4753..4758 before the first line.
+                cellHero(4753);
+                cellActor(2,4754,19787,20802);
+                cellActor(3,4755,19788,20886);
+                cellActor(4,4756,19789,20970);
+                cellActor(10,4757,19795,21474);
+                // 0x07 takes actor 11 to 4759, then 0x0d selects 6672.
+                cellActor(11,4759,19796,21574);
+                // The arrival fade cached this area before the scene actors
+                // were placed. Rebuild the cast here and on the same-map reload.
+                room.worldCell=195; // D3D11 upload key for the scripted cast.
+                view.staged.reset();
+                storyTalk(25635,2361,2390);
+                if(quit || !playCard(2391)) return true;
+                storyTalk(25635,2392,2403);
+                if(quit) return true;
+                camp.returnPilot(load_asset(archive,mods,2).bytes,10);
+                camp.refresh();
+                storyTalk(25635,2404,2405);
+                if(quit) return true;
+                script.gawReunion(load_asset(archive,mods,17175).bytes);
+                view.staged.reset();
+                room=load_room(archive,mods,{17945,3547},true,0,0,198);
+                player=Player(room);
+                cellHero(4753);
+                active=player.trigger(room);
+                std::cout<<"Gaw reunion "<<script.story.stage<<" "<<room.area<<" "<<script.story.vargasHp<<std::endl;
+                return true;
+            }
+            if(room.area==18659 && script.story.stage==190) {
+                storyTalk(25571,2299,2300);
+                if(quit) return true;
+                script.system04Phase(load_asset(archive,mods,17159).bytes,191);
+                room=load_room(archive,mods,{18659,id},true,0,script.story.system04Wins,191);
+                active=0;
+                std::cout<<"Escape reinforcements "<<script.story.stage<<" "<<room.defenders.size()<<std::endl;
+                return true;
+            }
+            if(room.area==18657 && script.story.stage==187) {
+                storyTalk(25571,2267,2269);
+                if(quit) return true;
+                script.system04Phase(load_asset(archive,mods,17159).bytes,188);
+                std::cout<<"System04 entry "<<script.story.stage<<" "<<room.area<<std::endl;
+                return true;
+            }
+            if(room.area==17829 && script.story.stage==184) {
+                auto th=load_asset(archive,mods,17169);
+                auto cast=[&](unsigned hero,unsigned host) {
+                    room.objects.clear();
+                    cellHero(hero);
+                    cellActor(2,hero+1,19787,20802);
+                    cellActor(4,hero+2,19789,20970);
+                    cellActor(10,hero+3,19795,21474);
+                    cellActor(19,host,19803,22146);
+                    room.worldCell=int(hero);
+                    view.staged.reset();
+                };
+                cast(4753,4758);
+                storyTalk(25611,2204,2228);
+                if(quit) return true;
+                cellHero(4766);
+                room.objects.clear();
+                cellActor(4,4767,19789,20970);
+                room.worldCell=4766;
+                view.staged.reset();
+                storyTalk(25611,2229,2235);
+                if(quit) return true;
+                script.unicornPhase(th.bytes,185);
+                fade(true);
+                room=load_room(archive,mods,{17881,2915},true,0,0,185);
+                player=Player(room);
+                cast(4754,19);
+                fade(false);
+                std::cout<<"Headquarters briefing "<<script.story.stage<<" "<<room.area<<std::endl;
+                storyTalk(25611,2236,2262);
+                if(quit) return true;
+                for(auto id:{910,892}) {
+                    auto& item=view.inventory.items.at(id);
+                    item=uint8_t(std::min(99,int(item)+(id==910?50:1)));
+                }
+                storyTalk(25611,2263,2265);
+                if(quit) return true;
+                script.unicornPhase(th.bytes,187);
+                room=load_room(archive,mods,{17881,2915},true,0,0,187);
+                player=Player(room);
+                cellHero(4754);
+                view.staged.reset();
+                active=player.trigger(room);
+                std::cout<<"Headquarters complete "<<script.story.stage<<" "<<room.area<<std::endl;
+                return true;
+            }
+            if(tunnel(room.area) && script.story.stage==179) {
+                storyTalk(25499,2144,2148);
+                if(quit) return true;
+                script.tunnelPhase(load_asset(archive,mods,17141).bytes,180);
+                std::cout<<"Tunnel entry "<<script.story.stage<<" "<<room.area<<std::endl;
+                return true;
+            }
+            if(village(room.area) && script.story.stage>=171 && script.story.stage<=176) {
+                auto tj=load_asset(archive,mods,17171);
+                auto resetCast=[&](unsigned hero) {
+                    // Keep chest indices intact for the animated lid rig.
+                    std::erase_if(room.objects,[](auto& obj){return !obj.chest();});
+                    cellHero(hero);
+                    room.worldCell=int(hero);
+                    view.staged.reset();
+                };
+                if(room.area==17919 && script.story.stage==171) {
+                    // The three 0x07 moves finish before message 2029.
+                    resetCast(4757);
+                    cellActor(2,4758,19787,20802);
+                    cellActor(4,4759,19789,20970);
+                    storyTalk(25619,2029,2041);
+                    if(quit) return true;
+                    sound::music(13);
+                    script.villagePhase(tj.bytes,172);
+                    resetCast(4762);
+                    cellActor(2,4763,19787,20802);
+                    cellActor(4,4761,19789,20970);
+                    storyTalk(25619,2042,2048);
+                    if(quit) return true;
+                    room=load_room(archive,mods,{17921,2933},true);
+                    player=Player(room);
+                    resetCast(4755);
+                    cellActor(2,4756,19787,20802);
+                    cellActor(4,4754,19789,20970);
+                    cellActor(46,4757,19828,24246);
+                    storyTalk(25619,2049,2062);
+                    if(quit) return true;
+                    resetCast(4760);
+                    cellActor(46,4757,19828,24246);
+                    storyTalk(25619,2063,2067);
+                    if(quit || !playCard(2068)) return true;
+                    resetCast(4762);
+                    cellActor(46,4763,19828,24251);
+                    storyTalk(25619,2069,2091);
+                    if(quit) return true;
+                    sound::music(13);
+                    script.villagePhase(tj.bytes,174);
+                    room=load_room(archive,mods,{17921,2933},true);
+                    player=Player(room);
+                    cellHero(4768);
+                    view.staged.reset();
+                    active=player.trigger(room);
+                    std::cout<<"Village night "<<script.story.stage<<" "<<room.area<<std::endl;
+                    return true;
+                }
+                if(room.area==17925 && script.story.stage==174 && id==2935) {
+                    cellHero(4753);
+                    sound::music(0);
+                    storyTalk(25619,2094,2107);
+                    if(quit || !playCard(2108)) return true;
+                    sound::music(69);
+                    // Scripttj 0x5d calls TownNaibu_ShukuhakuShuri(0) before removing Tremmie.
+                    auto& s=script.story;
+                    s.spentTp[0]=s.spentTp[1]=s.spentTp[3]=s.spentTp[8]=0;
+                    s.hp=camp.maxFor(0);
+                    s.aeonHp=camp.aeon.maxHp(s.aeonUpgrade);
+                    s.tremmieHp=camp.tremmie.maxHp(s.tremmieUpgrade);
+                    s.halHp=camp.hal.maxHp(s.halUpgrade);
+                    script.villagePhase(tj.bytes,176);
+                    camp.refresh();
+                    storyTalk(25619,2109,2109);
+                    if(quit) return true;
+                    sound::music(13);
+                    storyTalk(25619,2110,2110);
+                    active=player.trigger(room);
+                    std::cout<<"Village dawn "<<script.story.stage<<" "<<room.area<<" "<<script.story.tremmieJoined()<<std::endl;
+                    return true;
+                }
+                if(room.area==17921 && script.story.stage==176) {
+                    resetCast(4764);
+                    cellActor(46,4766,19828,24246);
+                    storyTalk(25619,2112,2115);
+                    if(quit) return true;
+                    sound::music(70);
+                    storyTalk(25619,2116,2116);
+                    if(quit) return true;
+                    sound::music(13);
+                    view.inventory.items.at(937)=1;
+                    storyTalk(25619,2117,2120);
+                    if(quit) return true;
+                    script.villagePhase(tj.bytes,178);
+                    room=load_room(archive,mods,{17921,2935},true);
+                    player=Player(room);
+                    cellHero(4764);
+                    view.staged.reset();
+                    active=player.trigger(room);
+                    std::cout<<"Village key "<<script.story.stage<<" "<<room.area<<" "<<int(view.inventory.items.at(937))<<std::endl;
+                    return true;
+                }
+            }
             if(room.area==17733 && script.story.stage==124) {
                 auto residents=std::move(room.objects);
                 room.objects.clear();
@@ -4832,6 +6407,46 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             }
             if(room.area==17939 && script.story.stage==95) {
                 blackTicket();
+                return true;
+            }
+            if(room.area==18041 && id==3506 && script.story.stage>=156 && script.story.stage<=160) {
+                storyTalk(25495,1891,1893);
+                script.allianceExit(false);
+                return true;
+            }
+            if(room.area==18061 && script.story.stage==157) {
+                storyTalk(25495,1877,1887);
+                if(!quit) script.alliancePhase(load_asset(archive,mods,17140).bytes,160);
+                return true;
+            }
+            if(room.area==18065 && script.story.stage==160) {
+                storyTalk(25495,1894,1896);
+                if(quit || !playScene(41)) return true;
+                storyTalk(25495,1897,1904);
+                if(quit) return true;
+                WorldEncounters fixed;
+                fixed.members=script.allianceTeam(load_asset(archive,mods,17258).bytes,
+                                                  load_asset(archive,mods,18066).bytes);
+                fixedContact=907;
+                startBattle(fixed,18,true);
+                storyTalk(25469,1905,1908,&roaming);
+                return true;
+            }
+            if(room.area==18049 && id==3019 && script.story.stage==165) {
+                if(!playScene(44)) return true;
+                storyTalk(25495,1968,1968);
+                storyTalk(25495,1969,1979);
+                if(quit) return true;
+                auto door=load_room(archive,mods,{18063,3019},true);
+                room=std::move(door);
+                player=Player(room);
+                storyTalk(25495,1980,1988);
+                if(quit) return true;
+                room=load_room(archive,mods,{18049,3019},true);
+                player=Player(room);
+                active=player.trigger(room);
+                storyTalk(25495,1989,2000);
+                if(!quit) script.alliancePhase(load_asset(archive,mods,17140).bytes,168);
                 return true;
             }
             if(room.area==18041 && script.story.stage==155 && id==3506) {
@@ -5137,7 +6752,111 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             if(saveMenu.step!=SaveMenu::Closed) throw std::runtime_error("Save file selection failed");
         }
     };
+    auto flyToMarie=[&] {
+        script.departDiggins(worldScript);
+        encounters={};
+        player.motion=0;
+        auto ship=[&](Point position,float heading) {
+            int cell=cellAt(position.x,position.z);
+            if(!room.gawFlight || cell!=room.worldCell) {
+                auto next=field::load_overworld(archive,mods,cell,3542);
+                placeDigginsGaw(next,archive,mods,true);
+                room=std::move(next);
+            }
+            player.pos=position;
+            player.facing=heading;
+        };
+        auto animate=[&](Point end,int ticks,float heading,bool fadeOut=false,bool fadeIn=false) {
+            auto from=player.pos;
+            auto start=SDL_GetTicksNS();
+            for(int t=1;t<=ticks;++t) {
+                if(smoke && t!=ticks && t!=ticks/2) continue;
+                SDL_Event event;
+                while(!smoke && prefs::poll(&event)) if(event.type==SDL_EVENT_QUIT) { quit=true; return; }
+                float f=float(t)/ticks;
+                ship({from.x+(end.x-from.x)*f,from.y+(end.y-from.y)*f,from.z+(end.z-from.z)*f},heading);
+                int fade=fadeOut?std::max(0,t-ticks+10):fadeIn?std::max(0,10-t):0;
+                view.render(r,room,player,pilot,1.f/30,nullptr,nullptr,Uint8(255*fade/10));
+                if(!smoke) {
+                    auto next=start+t*1000000000ull/30,now=static_cast<unsigned long long>(SDL_GetTicksNS());
+                    if(next>now) SDL_DelayNS(next-now);
+                }
+            }
+        };
+        auto travel=[&](float x,float z) {
+            float dx=x-player.pos.x,dz=z-player.pos.z;
+            // NPC 741 move speed at 0x595d00 in the flight captures.
+            animate({x,37,z},int(std::ceil(std::hypot(dx,dz)/2.9622856f)),std::atan2(dx,dz));
+        };
+        ship(Room::digginsGaw,0);
+        sound::music(0);
+        animate({6328,37,1066},36,0);
+        if(quit) return;
+        storyTalk(25641,2558,2559);
+        if(quit) return;
+        // Scriptwa 12880 starts toward 6000, waits 60 ticks and cuts
+        // across the map with 0x7e before the blocking 0x5b legs.
+        animate({6328-60*2.9622856f,37,1066},60,-DirectX::XM_PIDIV2,true);
+        if(quit) return;
+        ship({1642,37,958},-DirectX::XM_PIDIV2);
+        animate({1371,37,958},92,-DirectX::XM_PIDIV2,false,true);
+        if(quit) return;
+        storyTalk(25641,2560,2575);
+        if(quit) return;
+        travel(290,1072);
+        if(quit) return;
+        animate({290,1.3f,1072},36,0,true);
+        if(quit) return;
+        script.returnToMarie(worldScript);
+        room=load_room(archive,mods,{5,0},true,0,0,211);
+        player=Player(room);
+        view.rig={}; view.rig.fixed=true; view.staged.reset();
+        cellHero(4764);
+        room.objects.clear();
+        cellActor(2,4758,19787,20802);
+        cellActor(3,4759,19788,20886);
+        cellActor(4,4760,19789,20970);
+        cellActor(10,4761,19795,21474);
+        cellActor(11,4765,19796,21558);
+        room.objects[0].yaw=0;
+        room.objects[1].yaw=-3*DirectX::XM_PI/4;
+        room.objects[2].yaw=-DirectX::XM_PIDIV2;
+        sound::music(44);
+        storyTalk(25632,2576,2584);
+        if(quit) return;
+        script.marieYard(load_asset(archive,mods,17174).bytes);
+        room=load_room(archive,mods,{5,0},true,0,0,213);
+        player=Player(room);
+        cellHero(4764);
+        view.staged.reset();
+        active=player.trigger(room);
+        notice=nullptr;
+    };
+    // BMAP box steps 1/3/4. Keep the prompt separate from the award:
+    // the player may decline, and a failed grant must preserve the tool.
+    std::deque<Page> boxPages;
+    unsigned protectedBox=0;
+    auto showBoxPages=[&](std::deque<Page> pages) {
+        prompt=std::move(pages.front());
+        pages.pop_front();
+        boxPages=std::move(pages);
+    };
     auto field_key = [&](SDL_Keycode key) {
+        if(flight!=Flight::Ground) {
+            if(flight==Flight::Cruise && key==SDLK_Z) {
+                if(auto y=shipHeight(room.landing,player.pos)) {
+                    // func_0051D948 tests kind 1 to authorize landing (8),
+                    // then takes the higher of kind 0 and kind 1 (10).
+                    if(auto ground=shipHeight(room.floor,player.pos); ground && *ground<=player.pos.y+2)
+                        *y=std::max(*y,*ground);
+                    touchdown={player.pos.x,*y,player.pos.z};
+                    flight=Flight::Descend;
+                }
+            }
+            // During Scriptwa PC 394 the scripted descent owns input.
+            // func_00522720 only accepts Cross outside mode 1.
+            return false;
+        }
         if(saveMenu.step!=SaveMenu::Closed) {
             fileInput(key==SDLK_Z || key==SDLK_ESCAPE?0x20:
                       key==SDLK_RETURN || key==SDLK_SPACE || key==SDLK_X?0x40:
@@ -5152,7 +6871,8 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 switching=false;
                 camp.mode=Camp::Closed;
                 if(oldReserve!=script.story.reserve || oldThird!=script.story.thirdSlot) {
-                    auto team=firstBattle(script.gameData(),{},battleRoster,script.durability,initialTeam.terrain,&script.story,&camp.exclusions);
+                    auto team=firstBattle(script.gameData(),battleLogic,battleRoster,script.durability,initialTeam.terrain,&script.story,&camp.exclusions);
+                    team.modelFlags=modelFlags;
                     team.player.hp=initialTeam.player.hp;
                     team.balance=initialTeam.balance;
                     team.stock=initialTeam.stock;
@@ -5213,7 +6933,13 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                                 storyTalk(25507,262,279,menu);
                                 if(!quit) script.finishGouf(load_asset(archive,mods,17195).bytes);
                             }
-                            if(fixedContact==1462) {
+                            if(fixedContact==1885) {
+                                storyTalk(25641,2332,2352);
+                                if(!quit) {
+                                    script.akterPhase(worldScript,194);
+                                    sound::music(45);
+                                }
+                            } else if(fixedContact==1462) {
                                 storyTalk(25469,603,606,menu);
                                 if(!quit) {
                                     room=load_room(archive,mods,{18183,3067},true);
@@ -5255,6 +6981,32 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                                     storyTalk(25483,1630,1634);
                                 }
                                 if(!quit) enterWorld(3502);
+                            } else if(allianceFight(fixedContact)) {
+                                unsigned removed=unsigned(room.worldCell)|allianceBit(fixedContact);
+                                room=load_room(archive,mods,{room.area,0},true,0,removed,state.stage);
+                                active=player.trigger(room);
+                                if(fixedContact==1369 && state.stage==156) {
+                                    storyTalk(25495,1869,1876);
+                                    if(!quit) script.alliancePhase(load_asset(archive,mods,17140).bytes,157);
+                                }
+                            } else if(fixedContact==907) {
+                                script.alliancePhase(load_asset(archive,mods,17282).bytes,162);
+                                storyTalk(25495,1909,1929);
+                                if(!quit && playScene(42)) storyTalk(25495,1930,1947);
+                                if(!quit && playScene(43)) {
+                                    storyTalk(25495,1948,1961);
+                                    if(!quit) {
+                                        auto df=load_asset(archive,mods,17140);
+                                        script.alliancePhase(df.bytes,163);
+                                        room=load_room(archive,mods,{18067,3698},true);
+                                        player=Player(room);
+                                        storyTalk(25495,1962,1965);
+                                        if(!quit) script.alliancePhase(df.bytes,165);
+                                        room=load_room(archive,mods,{18063,3697},true);
+                                        player=Player(room);
+                                        active=player.trigger(room);
+                                    }
+                                }
                             } else if(ravineFight(fixedContact)) {
                                 auto dc=load_asset(archive,mods,17137);
                                 script.ravineVictory(dc.bytes,fixedContact);
@@ -5270,6 +7022,21 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                                 unsigned removed=(unsigned(room.worldCell)&1023u) | (1u<<(fixedContact-1338));
                                 room=load_room(archive,mods,{room.area,0},false,0,removed,state.stage);
                                 active=player.trigger(room);
+                            } else if(cityFight(fixedContact)) {
+                                // Scriptdh 1958 clears the active marker on battle entry.
+                                // Commit it to the saved story only after a successful return.
+                                state.cityWins|=cityBit(fixedContact);
+                                room=load_room(archive,mods,{room.area,0},true,0,state.cityWins,state.stage);
+                                active=player.trigger(room);
+                            } else if(dn25Fight(fixedContact)) {
+                                auto dy=load_asset(archive,mods,17159);
+                                script.system04Victory(dy.bytes,fixedContact);
+                                room=load_room(archive,mods,{room.area,0},true,0,state.system04Wins,state.stage);
+                                active=0;
+                                if(state.stage==191 && (state.system04Wins&0x780u)==0x780u) {
+                                    storyTalk(25571,2301,2307);
+                                    if(!quit) script.system04Phase(dy.bytes,192);
+                                }
                             } else if(dn24Fight(fixedContact)) {
                                 // Scriptdx member 2 @91 hides only this target after battle.
                                 unsigned removed=unsigned(room.worldCell) | (1u<<(fixedContact-1764));
@@ -5278,6 +7045,10 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                             } else if(mineFight(fixedContact)) {
                                 unsigned removed=(unsigned(room.worldCell)&0x3fffu) | mineBit(fixedContact);
                                 room=load_room(archive,mods,{room.area,0},contactCleared(room.area,state.stage),0,removed);
+                                active=player.trigger(room);
+                            } else if(dn11Fight(fixedContact)) {
+                                state.dkProgress|=roadBit(fixedContact);
+                                room=load_room(archive,mods,{18189,3515},true,0,0,state.stage);
                                 active=player.trigger(room);
                             } else if(taigaFight(fixedContact)) {
                                 unsigned removed=(unsigned(room.worldCell)&63u) | (1u<<(fixedContact-1503));
@@ -5385,7 +7156,46 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         }
         bool accept=key==SDLK_RETURN || key==SDLK_SPACE || key==SDLK_X;
         if(prompt) {
-            if(room.area==18645 && prompt->speaker=="G System" && !prompt->choices.empty()) {
+            if(protectedBox) {
+                if(key==SDLK_UP || key==SDLK_DOWN) prompt->moveChoice(key==SDLK_UP?-1:1);
+                if(!accept && key!=SDLK_Z && key!=SDLK_ESCAPE) return false;
+                auto id=protectedBox;
+                protectedBox=0;
+                bool remove=accept && prompt->selection==0;
+                prompt.reset();
+                if(!remove) return false;
+                auto it=std::find_if(room.objects.begin(),room.objects.end(),[&](const auto& o){return o.id==id;});
+                if(it==room.objects.end() || view.inventory.opened(id)) return false;
+                auto& tool=view.inventory.items.at(it->key);
+                if(!tool) showBoxPages(script.itemPages(4727));
+                else if(!camp.collectBox(*it)) showBoxPages(script.itemPages(4726,it->name,it->quantity));
+                else {
+                    --tool;
+                    camp.refresh();
+                    sound::play(0x10a);
+                    view.opening=id;
+                    view.lidTime=0;
+                    showBoxPages(script.itemPages(it->message,it->name,it->quantity));
+                }
+                return false;
+            }
+            if(!boxPages.empty()) {
+                if(accept || key==SDLK_Z || key==SDLK_ESCAPE) {
+                    prompt=std::move(boxPages.front());
+                    boxPages.pop_front();
+                }
+                return false;
+            }
+            if(dn11(room.area) && prompt->speaker=="Save Point" && !prompt->choices.empty()) {
+                if(key==SDLK_UP || key==SDLK_DOWN) prompt->moveChoice(key==SDLK_UP?-1:1);
+                if(accept || key==SDLK_ESCAPE || key==SDLK_Z) {
+                    bool records=accept && prompt->selection==0;
+                    prompt.reset();
+                    if(records) chooseFile();
+                }
+                return false;
+            }
+            if((room.area==18645 || room.area==18665) && prompt->speaker=="G System" && !prompt->choices.empty()) {
                 if(key==SDLK_UP || key==SDLK_DOWN) prompt->moveChoice(key==SDLK_UP?-1:1);
                 if(accept || key==SDLK_ESCAPE || key==SDLK_Z) {
                     auto choice=prompt->selection;
@@ -5397,23 +7207,30 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             }
             if(isTown(room.area)) {
                 if(visit.inn) {
-                    if(accept && visit.service[prompt->selection]==4) {
+                    if(accept && visit.innStep==TownVisit::InnStep::Menu && visit.service[prompt->selection]==4) {
                         visit={}; prompt.reset(); camp.load(archive,mods); camp.openGarage();
                         return false;
                     }
-                    if(accept && visit.service[prompt->selection]==2) {
-                        visit={};
-                        prompt.reset();
+                    if(visit.innInput(key,accept,camp,script,prompt)) {
                         chooseFile();
                         return false;
                     }
-                    visit.innInput(key,accept,camp,script,prompt);
                     if(!prompt && room.area==17611 && script.story.stage==142 && script.stayedAtInn())
                         eisengradMorning();
                 }
                 else if(accept && visit.afterDialogue && visit.lines.empty())
                     visit.openInn(archive,*prompt,facilityRow(room.area));
                 else visit.input(key,accept,camp,prompt);
+                return false;
+            }
+            // OPEN_TBOX awards 911 immediately. Finish Scriptdh only after the player
+            // dismisses the receipt, including when they use the back button.
+            if(pendingCityData && (accept || key==SDLK_Z || key==SDLK_ESCAPE)) {
+                pendingCityData=false;
+                prompt.reset();
+                sound::play(0x13c);
+                storyTalk(25503,2488,2490);
+                if(!quit) script.lostCityData(load_asset(archive,mods,17142).bytes);
                 return false;
             }
             if(key==SDLK_Z || key==SDLK_ESCAPE) { sound::play(0xfe); prompt.reset(); confirmSave=false; }
@@ -5429,12 +7246,74 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             sound::hover(false);
             camp.load(archive,mods);
             camp.input(key);
+            if(room.area==18665 && script.story.stage==188 && camp.fabricatedItem==910) {
+                camp.fabricatedItem=0;
+                camp.mode=Camp::Closed;
+                storyTalk(25571,2270,2278);
+                if(!quit) {
+                    script.system04Phase(load_asset(archive,mods,17159).bytes,189);
+                    std::cout<<"System04 fabricated "<<script.story.stage<<" "<<room.area<<std::endl;
+                }
+            }
             return false;
         }
         if(accept) {
+            if(script.fortsReady() && player.facingGaw(room)) {
+                boardShip();
+                return false;
+            }
+            if(script.gawReady() && player.facingGaw(room)) {
+                flyToMarie();
+                return false;
+            }
             auto obj=player.nearby(room);
             if(!obj) return false;
             sound::hover(false);
+            if(room.area==17939 && obj->id==12 && script.story.stage==213) {
+                cellHero(4765);
+                cellActor(2,4757,19787,20802);
+                cellActor(3,4771,19788,20886);
+                cellActor(4,4767,19789,20970);
+                cellActor(10,4773,19795,21474);
+                cellActor(11,4772,19796,21558);
+                storyTalk(25632,2586,2607);
+                if(quit) return false;
+                script.marieBriefing(load_asset(archive,mods,17174).bytes);
+                room=load_room(archive,mods,{17939,2938},true,0,0,script.story.stage);
+                player=Player(room);
+                cellHero(4765);
+                view.staged.reset();
+                active=player.trigger(room);
+                sound::music(44);
+                return false;
+            }
+            if(room.area==17905 && obj->id==50 && script.story.stage==208) {
+                // TMAP 0x691ca8 loops at 0x691e10 when all 45 slots are occupied.
+                // Leave the conversation retryable instead of hanging or losing the suit.
+                if(!camp.freeStock()) {
+                    notice="Storage full."; until=SDL_GetTicks()+2500;
+                    return false;
+                }
+                auto index=size_t(obj-room.objects.data());
+                auto previous=*obj;
+                auto cell=room.worldCell;
+                player.facing=std::atan2(obj->pos.x-player.pos.x,obj->pos.z-player.pos.z);
+                room.objects[index].yaw=std::atan2(player.pos.x-obj->pos.x,player.pos.z-obj->pos.z);
+                storyTalk(25615,2544,2545);
+                if(!quit) {
+                    sound::music(70);
+                    storyTalk(25615,2546,2546);
+                }
+                if(!quit) {
+                    sound::music(12);
+                    storyTalk(25615,2547,2552);
+                }
+                if(!quit) script.hyakuEnd(load_asset(archive,mods,17170).bytes);
+                room.objects[index]=previous;
+                room.worldCell=cell;
+                view.staged.reset();
+                return false;
+            }
             if(room.area==17611 && obj->id==112 && script.story.stage==142) {
                 answer=-1;
                 storyTalk(25589,3952,3953);
@@ -5451,6 +7330,18 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     storyTalk(25599,1495,1505);
                     if(!quit) script.tohaiClue(load_asset(archive,mods,17166).bytes,false);
                 }
+                return false;
+            }
+            if(room.area==18135 && obj->id==1203) {
+                int line=(script.story.cityWins&Story::citySwitch)?4758:4756;
+                script.story.cityWins|=Story::citySwitch;
+                storyTalk(25470,line,line);
+                return false;
+            }
+            if(room.area==18663 && obj->id==1231) {
+                int line=script.story.system04Switch?4758:4756;
+                storyTalk(25470,line,line);
+                if(!quit) script.story.system04Switch=1;
                 return false;
             }
             if(room.area==18651 && obj->id==1230) {
@@ -5487,8 +7378,9 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 view.staged.reset();
                 return false;
             }
+            if(dn11(room.area) && obj->id==2727) { roadStation(); return false; }
             auto& page=prompt.emplace();
-            if(isTown(room.area)) {
+            if(isTown(room.area) && !obj->chest()) {
                 if(obj->garage>=0) {
                     visit={}; prompt.reset(); camp.load(archive,mods); camp.openGarage();
                     return false;
@@ -5497,7 +7389,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 visit.open(archive,mods,*obj,room.area,camp,page,marie?202:0);
                 return false;
             }
-            if(room.area==18645 && obj->id==2761) {
+            if((room.area==18645 && obj->id==2761) || (room.area==18665 && obj->id==2766)) {
                 page.speaker="G System"; page.lines={"Garage","Save","Cancel"}; page.choices={0,1,2};
                 return false;
             }
@@ -5507,6 +7399,11 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 confirmSave=true;
                 page.lines={"Save your game?", "Confirm to save. Cancel to go back."};
             } else if(view.inventory.opened(obj->id)) page.lines={"The chest is empty."};
+            else if(obj->key==941) {
+                bool hasTool=view.inventory.items.at(obj->key)!=0;
+                protectedBox=hasTool?obj->id:0;
+                showBoxPages(script.itemPages(hasTool?4728:4727));
+            }
             else if(obj->key && !view.inventory.items.at(obj->key)) page.lines={"The chest is locked."};
             else if(obj->message==4724) {
                 auto& money=script.story.credits;
@@ -5528,6 +7425,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 view.lidTime=0;
                 camp.refresh();
                 page=script.itemMessage(obj->message,obj->name,obj->quantity);
+                pendingCityData=room.area==18135 && obj->id==2249 && script.story.stage==205;
             } else page=script.itemMessage(4726,obj->name,obj->quantity);
             return false;
         }
@@ -5975,6 +7873,15 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             throw std::runtime_error("World checkpoint failed");
         // Exercise both directions of each route with a point inside its retail HIT face.
         auto crossGate=[&](unsigned gate,unsigned dest) {
+            if(gate==3541 && room.area==4) {
+                // The HIT centroid is inside a solid building in another tile.
+                // Walk from the return marker to the southern trigger edge.
+                for(int i=0;i<32 && !player.trigger(room);++i)
+                    if(!player.step(0,-.25f)) throw std::runtime_error("Unicorn approach blocked");
+                if(player.trigger(room)!=gate || !events() || room.area!=dest)
+                    throw std::runtime_error("Unicorn entrance");
+                return;
+            }
             for(auto& t:room.triggers) if(t.id==gate) {
                 auto& v=t.face.vertices;
                 auto& p=t.face.plane;
@@ -5987,6 +7894,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             }
             throw std::runtime_error("Gate transfer failed "+std::to_string(gate));
         };
+        unsigned digginsChests=0;
         int facilities=0,residents=0,merchants=0,rooms=0,transfers=0,garages=0;
         for(unsigned file=17489;file<=17943;file+=2) {
             unsigned area=file==17669?6:file==17937?5:file;
@@ -6015,6 +7923,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             ++rooms;
             for(auto route:test.routes) {
                 if(route.destination.area==4 || (area==17569 && route.id==3518)) continue;
+                if(unicorn(area) && route.id>=2919 && route.id<=2921) continue; // TN08 lift cabins
                 // TN06A13-A16 are script-only lift cabins with no HIT floors.
                 if(blackMarket(area) && route.id>=2894 && route.id<=2897) continue;
                 Player arrival(load_room(archive,mods,route.destination,true));
@@ -6028,14 +7937,22 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                         guest.pos={obj.center.x-d*std::sin(guest.facing),obj.center.y,obj.center.z-d*std::cos(guest.facing)};
                         reachable=guest.step(0,0) && guest.nearby(test)==&obj;
                     }
+                if(diggins(area) && obj.chest()) {
+                    // TN09A02 shows chest 2111 across the room boundary.
+                    // Its pickup point is in A03. Track all ten distinct pickups.
+                    if(obj.id<2105 || obj.id>2114) throw std::runtime_error("Diggins chest ID");
+                    if(reachable) digginsChests|=1u<<(obj.id-2105);
+                    if(area==17895 && obj.id==2111) continue;
+                }
                 if(!reachable) throw std::runtime_error("No interaction point for "+std::to_string(obj.id));
+                if(obj.chest()) continue;
                 if(obj.garage>=0) { ++garages; continue; }
                 TownVisit probe;
                 Page page;
                 probe.open(archive,mods,obj,area,camp,page);
                 if(probe.inn || probe.afterDialogue) {
                     if(probe.afterDialogue) probe.openInn(archive,page,facilityRow(area));
-                    if(std::find(page.lines.begin(),page.lines.end(),"Save")==page.lines.end())
+                    if(std::find(page.lines.begin(),page.lines.end(),area==17907?"Records":"Save")==page.lines.end())
                         throw std::runtime_error("Missing facility save command");
                     auto c=checkpoint();
                     c.area=area; c.x=guest.pos.x; c.y=guest.pos.y; c.z=guest.pos.z;
@@ -6050,12 +7967,13 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             }
         }
 
+        if(digginsChests!=1023) throw std::runtime_error("Missing Diggins pickup");
         if(garages!=6) throw std::runtime_error("Garage count "+std::to_string(garages));
-        if(facilities!=9 || rooms!=160 || residents!=232 || merchants!=4 || transfers!=302) throw std::runtime_error("Town coverage "+std::to_string(rooms)+" "+std::to_string(residents)+" "+std::to_string(transfers));
+        if(facilities!=12 || rooms!=206 || residents!=296 || merchants!=4 || transfers!=390) throw std::runtime_error("Town coverage "+std::to_string(facilities)+" "+std::to_string(rooms)+" "+std::to_string(residents)+" "+std::to_string(transfers));
         std::cout<<"Facility saves "<<facilities<<std::endl;
         std::cout<<"Town audit "<<rooms<<" "<<residents<<" "<<merchants<<" "<<transfers<<std::endl;
         auto routes=room.routes;
-        for(auto route:routes) if(route.destination.area>=5 && route.id!=3506 && route.id!=3539 && route.id!=3538 && route.id!=3502 && route.id!=3501 && route.id!=3540 && route.id!=3516 && route.id!=3517 && route.id!=3512 && route.id!=3513 && route.id!=3529 && route.id!=3503 && route.id!=3534 && route.id!=3535 && route.id!=3536 && route.id!=3500 && route.id!=3510 && route.id!=3511) {
+        for(auto route:routes) if(route.destination.area>=5 && route.id!=3527 && route.id!=3542 && route.id!=3547 && route.id!=3531 && route.id!=3541 && route.id!=3508 && route.id!=3504 && route.id!=3543 && route.id!=3506 && route.id!=3507 && route.id!=3539 && route.id!=3538 && route.id!=3502 && route.id!=3501 && route.id!=3540 && route.id!=3516 && route.id!=3517 && route.id!=3515 && route.id!=3512 && route.id!=3513 && route.id!=3529 && route.id!=3503 && route.id!=3534 && route.id!=3535 && route.id!=3536 && route.id!=3500 && route.id!=3510 && route.id!=3511) {
             enterWorld(route.id);
             crossGate(route.id,route.destination.area);
             std::cout<<"Visit "<<room.area<<" gate "<<route.id<<std::endl;
@@ -6159,7 +8077,14 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     }
                     if(!found) throw std::runtime_error("Missing interaction position "+std::to_string(id));
                     field_key(SDLK_RETURN);
-                    if(!prompt && !(room.area==17611 && id==112 && answer==1) && !(room.area==17763 && id==184) && !(room.area==17549 && id==97) && id!=1229 && id!=1230) throw std::runtime_error("Missing interaction prompt");
+                    if(room.area==17905 && id==50 && !prompt) return;
+                    if(room.area==18135 && id==1203) {
+                        // Like the other door switches, 1203 completes its dialogue synchronously.
+                        if(prompt || quit || !(script.story.cityWins&Story::citySwitch))
+                            throw std::runtime_error("City switch interaction");
+                        return;
+                    }
+                    if(!prompt && !(room.area==17611 && id==112 && answer==1) && !(room.area==17763 && id==184) && !(room.area==17549 && id==97) && id!=1229 && id!=1230 && id!=1231 && id!=2766) throw std::runtime_error("Missing interaction prompt");
                 };
                 interactDungeon(2700);
                 if(!confirmSave) throw std::runtime_error("Moon Ark station");
@@ -6179,7 +8104,10 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 crossGate(3002,17959); crossGate(3003,17961); crossGate(3004,17967);
                 crossGate(3007,17969);
                 interactDungeon(2161);
-                if(view.inventory.opened(2161)) throw std::runtime_error("Locked chest");
+                if(view.inventory.opened(2161) || !prompt || prompt->messageId!=4727 || boxPages.size()!=1)
+                    throw std::runtime_error("Locked chest");
+                field_key(SDLK_RETURN);
+                if(!prompt || prompt->lines.size()!=2) throw std::runtime_error("Protection explanation");
                 field_key(SDLK_RETURN);
                 crossGate(3009,17975); crossGate(3010,17977); crossGate(3011,17979);
                 auto moneyBefore=script.story.credits;
@@ -6304,7 +8232,15 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 view.render(r,room,player,pilot,frame);
                 auto loot=[&](unsigned id,unsigned item,unsigned quantity) {
                     unsigned before=view.inventory.items.at(item);
+                    auto tools=view.inventory.items.at(941);
                     interactDungeon(id);
+                    if(protectedBox) {
+                        if(protectedBox!=id || !tools || prompt->messageId!=4728 || prompt->choices.size()!=2)
+                            throw std::runtime_error("Protected box prompt");
+                        field_key(SDLK_RETURN);
+                        if(view.inventory.items.at(941)!=tools-1) throw std::runtime_error("Tool cost");
+                        while(!boxPages.empty()) field_key(SDLK_RETURN);
+                    }
                     if(!view.inventory.opened(id) || view.inventory.items.at(item)!=before+quantity)
                         throw std::runtime_error("Verde chest "+std::to_string(id));
                     field_key(SDLK_RETURN);
@@ -6615,24 +8551,22 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     throw std::runtime_error("Guardian contact "+std::to_string(steps));
                 if(shots) view.capture="guardian-fight.bmp";
                 view.render(r,room,player,pilot,frame,nullptr,&script.pages.front());
-                // Smoke only. Preview legal orders on copies, then issue the best round through the UI.
+                // Smoke only. Plan legal orders on copies and replay them through the UI.
+                constexpr int roundLimit=110;
                 using Orders=std::array<int,3>;
                 auto visitOrders=[&](const BattleMenu& start,auto&& visit) {
                     Orders orders{};
                     auto search=[&](auto&& self,const BattleMenu& m)->void {
                         if(m.step==BattleMenu::Playback) {
                             int score=0;
-                            for(auto& e:m.turn.enemies) if(e.id!=0xffff && e.hp>0) score-=3*e.hp+550;
-                            for(auto& a:{m.turn.player,m.turn.partner,m.turn.third}) if(a.hp>0) score+=a.hp+180;
+                            for(auto& e:m.turn.enemies) if(e.id!=0xffff && e.hp>0) score-=6*e.hp+900;
+                            for(auto& a:{m.turn.player,m.turn.partner,m.turn.third}) if(a.hp>0) score+=a.hp+300+15*a.charge;
                             visit(m,orders,score);
                             return;
                         }
                         int a=m.actor;
-                        // Fritz no longer has the displaced zero-EN fist.
-                        // Include the legal Defend and Charge orders on these routes.
-                        bool deathArmy=dn24Fight(fixedContact) && fixedContact!=1768;
-                        int first=(fixedContact==1467 || fixedContact==1335 || deathArmy)?-5:-3;
-                        for(int index=first;index<m.setup.count[a];++index) {
+                        // Include Charge, Defend, kits and all equipped attacks.
+                        for(int index=-5;index<m.setup.count[a];++index) {
                             int j=leadOrder(m.setup,a,index);
                             auto trial=m;
                             auto& cmd=trial.command;
@@ -6667,22 +8601,13 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     };
                     search(search,start);
                 };
-                auto planOrders=[&](const BattleMenu& start) {
-                    Orders best{};
-                    int high=-100000000;
-                    visitOrders(start,[&](const BattleMenu&,const Orders& orders,int score) {
-                        if(score>high) { high=score; best=orders; }
-                    });
-                    return best;
-                };
-                // DN24 smoke only. A greedy round can leave the team unable to
-                // recover. Keep a bounded set of alternative legal order sequences.
+                // Keep several routes through healing, EN recovery and lethal volleys.
                 // Never assign a preview back to the game. Replay through field_key.
-                auto planDeathArmy=[&](const BattleMenu& start) {
+                auto planTeamBattle=[&](const BattleMenu& start) {
                     struct Route { BattleMenu menu; std::vector<Orders> inputs; int score; };
                     std::vector<Route> frontier{{start,{},0}};
-                    constexpr size_t width=24;
-                    for(int round=0;round<50 && !frontier.empty();++round) {
+                    constexpr size_t width=6;
+                    for(int round=0;round<roundLimit && !frontier.empty();++round) {
                         std::vector<Route> next;
                         for(const auto& path:frontier) {
                             visitOrders(path.menu,[&](const BattleMenu& m,const Orders& orders,int score) {
@@ -6714,51 +8639,31 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                             auto& m=route.menu;
                             m.step=BattleMenu::Pending;
                             if(m.won()) {
-                                std::cout<<"DN24 planned "<<fixedContact<<" rounds "<<route.inputs.size()<<std::endl;
+                                std::cout<<(fixedContact==1335?"Xamel planned ":dn24Fight(fixedContact)?"DN24 planned ":dn11Fight(fixedContact)?"DN11 planned ":"Campaign planned ")<<fixedContact<<" rounds "<<route.inputs.size()<<std::endl;
                                 return route.inputs;
                             }
                             m.advanceRound();
                         }
                         frontier=std::move(next);
                     }
-                    throw std::runtime_error("No DN24 route within search limits");
+                    throw std::runtime_error("No battle route for contact "+std::to_string(fixedContact));
                 };
-                auto fightContact=[&](bool retryBoss=false) {
-                // Separate deterministic smoke fixture for the five-enemy team.
-                // Deterministic smoke input for the three all-Death Army teams.
-                if(dn24Fight(fixedContact) && fixedContact!=1768) roaming.seed+=642u*0x10dcdu;
-                if(fixedContact==1467) roaming.seed+=3+0x10dcdu;
-                if(fixedContact==1538) roaming.seed+=0x10dcdu;
-                if(fixedContact==1535) roaming.seed+=3; // Smoke fixture for the five-unit siege team.
-                if(fixedContact==1335) roaming.seed+=6+0x10dcdu; // Deterministic smoke input for team 904.
-                // Deterministic inputs for the passive-shield formations, smoke only.
-                if(fixedContact==1329) roaming.seed+=8u*0x10dcdu;
-                if(fixedContact==1325) roaming.seed+=44u*0x10dcdu;
-                if(fixedContact==1334) roaming.seed+=0x10dcdu;
-                if(fixedContact==1347) roaming.seed+=2u*0x10dcdu;
-                // Fixed Apsalus retry inputs for the smoke test. Negative orders
-                // select kits (-1 to -3), Defend (-4) or Charge (-5).
-                constexpr Orders replay[]={
-                    {20,0,-4},{-4,0,-3},{-3,0,20},{-1,0,20},{-4,0,20},{-3,0,-4},{-3,0,-3},{-3,0,20},
-                    {-1,0,20},{-4,0,20},{-4,0,-1},{-4,0,-1},{-4,0,-1},{-4,0,-1},{21,0,20},{-5,0,20},
-                    {0,0,-1},{-3,0,-3},{-3,0,-3},{-3,0,-4},{-4,0,-1},{-4,0,-1},{-3,0,-4},{-4,0,-1},
-                    {-4,0,-1},{-3,0,-4},{-3,0,-4},{-5,0,-3},{0,0,-1},{-1,0,-3},{20,0,20},{-3,0,0},
-                    {-4,0,-3},{-1,0,-3},{-4,0,20},{-4,0,-1},{-3,0,-3},{20,0,-3},{-3,0,-3},{-1,0,20},
-                    {-4,0,20},{-3,0,20},{-3,0,20},{-1,0,20},{-4,0,20},{-5,0,20},{0,0,20},
-                };
-                std::vector<Orders> planned;
-                if(dn24Fight(fixedContact) && fixedContact!=1768) planned=planDeathArmy(roaming);
-                for(int round=0;round<110;++round) {
-                    auto orders=!planned.empty()?planned.at(round):(guardianBattle || ravineFight(fixedContact) || fixedContact==1337 || fixedContact==1335 || mineFight(fixedContact) || fixedContact>=1462)?planOrders(roaming):std::array<int,3>{};
-                    if(retryBoss) {
-                        if(round>=int(std::size(replay))) throw std::runtime_error("Apsalus replay length");
-                        orders=replay[round];
-                        if(orders[0]>=0) orders[0]=orders[0]/10*10+leadOrder(roaming.setup,0,orders[0]%10);
-                    }
-                    for(int i=0;i<3 && roaming.step!=BattleMenu::Playback;++i) {
-                        roaming.tick(.2f);
-                        if(guardianBattle || ravineFight(fixedContact) || fixedContact==1337 || fixedContact==1335 || mineFight(fixedContact) || fixedContact>=1462) {
-                            int j=orders[roaming.actor];
+                auto fightContact=[&](bool exerciseRetry=false) {
+                    if(!roaming.setup.logic) throw std::runtime_error("Missing campaign SENTO AI");
+                    std::vector<Orders> planned;
+                    if(exerciseRetry) {
+                        // Start the loss probe wounded. Leave initialTeam and the enemies
+                        // untouched so the retry must restore the full encounter.
+                        for(auto* ally:{&roaming.setup.player,&roaming.setup.partner,&roaming.setup.third})
+                            if(ally->hp>0) ally->hp=1;
+                        roaming.previewEnemies();
+                    } else planned=planTeamBattle(roaming);
+                    for(int round=0;round<roundLimit;++round) {
+                        // Deliberately leave the enemy unopposed on the loss/restart path.
+                        auto orders=exerciseRetry?Orders{-5,-5,-5}:planned.at(round);
+                        for(int i=0;i<3 && roaming.step!=BattleMenu::Playback;++i) {
+                            roaming.tick(.2f);
+                            int j=orders.at(roaming.actor);
                             if(j<=-4) {
                                 field_key(SDLK_RIGHT);
                                 roaming.tick(.25f);
@@ -6779,37 +8684,29 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                                 for(int k=0;k<5 && roaming.target!=j/10;++k) field_key(SDLK_RIGHT);
                             }
                             field_key(SDLK_RETURN);
-                            continue;
                         }
-                        if(fixedContact && i==0 && roaming.available(0)>0) {
-                            int weakest=-1;
-                            for(int n=0;n<3;++n) if(roaming.eligible(0,n) && roaming.setup.ally(n).hp<155 &&
-                                (weakest<0 || roaming.setup.ally(n).hp<roaming.setup.ally(weakest).hp)) weakest=n;
-                            if(weakest>=0) {
-                                arkKeys({SDLK_UP,SDLK_RETURN,SDLK_RETURN});
-                                for(int n=0;n<3 && roaming.recipient!=weakest;++n) field_key(SDLK_RIGHT);
-                                field_key(SDLK_RETURN);
-                                continue;
-                            }
-                        }
-                        field_key(SDLK_RETURN);
-                        for(int j=0;j<roaming.setup.count[roaming.actor] && roaming.step==BattleMenu::Attack;++j) {
-                            field_key(leadOrder(roaming.setup,roaming.actor,2)==1?SDLK_DOWN:SDLK_UP);
+                        if(roaming.step!=BattleMenu::Playback || !roaming.setup.logic || roaming.turn.hits.empty())
+                            throw std::runtime_error("Campaign command playback "+std::to_string(fixedContact));
+                        for(int t=0;t<1800 && roaming.step==BattleMenu::Playback;++t) roaming.tick(.1f);
+                        if(exerciseRetry && roaming.step==BattleMenu::Pending && roaming.defeated()) {
                             field_key(SDLK_RETURN);
+                            for(int n=0;n<3;++n)
+                                if(roaming.setup.ally(n).hp!=initialTeam.ally(n).hp)
+                                    throw std::runtime_error("Campaign retry HP");
+                            for(int n=0;n<5;++n)
+                                if(roaming.setup.opponents[n].hp!=initialTeam.opponents[n].hp)
+                                    throw std::runtime_error("Campaign retry opponents");
+                            return;
                         }
-                        if(roaming.step!=BattleMenu::Target) throw std::runtime_error("Guardian order");
+                        if(roaming.step!=BattleMenu::Pending || roaming.defeated()) throw std::runtime_error("Contact "+std::to_string(fixedContact)+" battle round "+std::to_string(round)+" step "+std::to_string(roaming.step)+" lost "+std::to_string(roaming.defeated()));
+                        bool won=roaming.won();
                         field_key(SDLK_RETURN);
+                        if(won) {
+                            if(round+1!=int(planned.size())) throw std::runtime_error("Campaign route diverged");
+                            return;
+                        }
                     }
-                    for(int t=0;t<1800 && roaming.step==BattleMenu::Playback;++t) roaming.tick(.1f);
-                    if((taigaFight(fixedContact) || fixedContact==1337 || fixedContact==1768 || fixedContact==1338 || fixedContact==1341) && roaming.step==BattleMenu::Pending && roaming.defeated()) {
-                        field_key(SDLK_RETURN);
-                        return;
-                    }
-                    if(roaming.step!=BattleMenu::Pending || roaming.defeated()) throw std::runtime_error("Contact "+std::to_string(fixedContact)+" battle round "+std::to_string(round)+" step "+std::to_string(roaming.step)+" lost "+std::to_string(roaming.defeated()));
-                    bool won=roaming.won();
-                    field_key(SDLK_RETURN);
-                    if(won) break;
-                }
+                    throw std::runtime_error("Campaign round limit "+std::to_string(fixedContact));
                 };
                 fightContact();
                 if(!script.pages.empty() || script.story.stage!=33 || guardianBattle || room.contact.id ||
@@ -6939,12 +8836,13 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 view.inventory.items[852]=80;
                 camp.refresh();
                 auto fightDefender=[&](unsigned id) {
-                    if(taigaFight(id) || id==1337 || ravineFight(id) || dn24Fight(id) || siegeFight(id) || id==1335 || mineFight(id)) {
+                    if(dn11Fight(id) || cityFight(id) || dn25Fight(id) || allianceFight(id) || taigaFight(id) || id==1337 || ravineFight(id) || dn24Fight(id) || siegeFight(id) || id==1335 || mineFight(id)) {
                         view.inventory.items[852]=99;
                         view.inventory.items[858]=50;
                         camp.refresh();
                     }
-                    if(id!=1358) for(int who=0;who<3;++who) if(who!=1 || !script.story.fritzAway()) for(int kitNo=0;kitNo<5 && camp.health(who)<camp.maxFor(who);++kitNo) {
+                    // Each Repair Kit restores 150 HP. Larger builds can need more than five.
+                    if(id!=1358) for(int who=0;who<3;++who) if(who!=1 || !script.story.fritzAway()) for(int kitNo=0;kitNo*150<camp.maxFor(who) && camp.health(who)<camp.maxFor(who);++kitNo) {
                         camp.cmd=0;
                         arkKeys({SDLK_M,SDLK_RETURN});
                         auto kit=std::find(camp.order.begin(),camp.order.end(),852u);
@@ -6961,11 +8859,18 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                         player.pos=it->center;
                         // The A02 trigger origin is 2.31 units below its walkable surface.
                         if(id==1329) player.pos.y+=2.31f;
+                        // DN25A01's last two origins are 2.05 units below the HIT floor.
+                        if(id==1788 || id==1789) player.pos.y=99.748f;
                         // The northern siege markers sit two units below the street.
                         if(id>=1532 && id<=1534) player.pos.y=0;
                         player.pos.x+=.7f*it->reach*std::sin(j*.19634954f);
                         player.pos.z+=.7f*it->reach*std::cos(j*.19634954f);
-                        reached=player.step(0,0) && player.trigger(room)==id && (!taigaFight(id) || player.defenderTerrain()==26) && (!dn24Fight(id) || player.defenderTerrain()==46) && (id==1337 || ravineFight(id) || id==1335 || (mineFight(id) && player.defenderTerrain()!=1) || id>=1462 || id==1358 || player.defenderTerrain()==17 || j>=24);
+                        // PCSX2 dhupper2, the bridge floor is three units above the NPC origin.
+                        // Contacts captured in dy-dk20 and dy-dkclear11.
+                        if(id==1498) player.pos={319.95554f,.382086f,-20.968317f};
+                        if(id==1499) player.pos={249.22015f,.382086f,-16.178028f};
+                        if(id==1413) player.pos={-99.799385f,24.736099f,-78.461594f};
+                        reached=player.step(0,0) && player.trigger(room)==id && (!allianceFight(id) || player.defenderTerrain()==(room.area==18057?50:21)) && (!taigaFight(id) || player.defenderTerrain()==26) && (!dn24Fight(id) || player.defenderTerrain()==46) && (!dn25Fight(id) || player.defenderTerrain()==50) && (!cityFight(id) || player.defenderTerrain()==(id==1413?29:id==1411?35:32)) && (cityFight(id) || allianceFight(id) || id==1337 || ravineFight(id) || id==1335 || (mineFight(id) && player.defenderTerrain()!=1) || id>=1462 || id==1358 || player.defenderTerrain()==17 || j>=24);
                     }
                     active=0;
                     if(!reached || !events()) throw std::runtime_error("Defender trigger "+std::to_string(id));
@@ -6973,7 +8878,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     if(id==1337 || ravineFight(id)) std::cout<<"Ravine arena "<<id<<" "<<initialTeam.terrain<<" "<<initialTeam.credits<<" "<<initialTeam.experience<<std::endl;
                     if(taigaFight(id)) std::cout<<"Taiga arena "<<id<<" "<<initialTeam.terrain<<" "<<initialTeam.credits<<" "<<initialTeam.experience<<std::endl;
                     if(siegeFight(id)) std::cout<<"Siege arena "<<id<<" "<<initialTeam.terrain<<std::endl;
-                    if(fixedContact!=id || (id==1337?initialTeam.terrain!=16:ravineFight(id)?!initialTeam.terrain:dn24Fight(id)?initialTeam.terrain!=42:siegeFight(id)?!initialTeam.terrain:id==1335?initialTeam.terrain!=12:mineFight(id)?(initialTeam.terrain!=11 && initialTeam.terrain!=48 && initialTeam.terrain!=1):taigaFight(id)?initialTeam.terrain!=22:id>=1462?initialTeam.terrain!=21:id==1352?initialTeam.terrain!=14:(initialTeam.terrain!=13 && !(id==1355 && initialTeam.terrain==1)))) throw std::runtime_error("Pirate arena "+std::to_string(initialTeam.terrain));
+                    if(fixedContact!=id || (cityFight(id)?initialTeam.terrain!=(id==1413?25:id==1411?31:28):id==1337?initialTeam.terrain!=16:ravineFight(id)?!initialTeam.terrain:dn25Fight(id)?initialTeam.terrain!=46:dn24Fight(id)?initialTeam.terrain!=42:siegeFight(id)?!initialTeam.terrain:id==1335?initialTeam.terrain!=12:mineFight(id)?(initialTeam.terrain!=11 && initialTeam.terrain!=48 && initialTeam.terrain!=1):allianceFight(id)?initialTeam.terrain!=(room.area==18057?46:17):taigaFight(id)?initialTeam.terrain!=22:dn11Fight(id)?initialTeam.terrain!=20:id>=1462?initialTeam.terrain!=21:id==1352?initialTeam.terrain!=14:(initialTeam.terrain!=13 && !(id==1355 && initialTeam.terrain==1)))) throw std::runtime_error("Pirate arena "+std::to_string(initialTeam.terrain));
                     if(dn24Fight(id)) {
                         if(initialTeam.credits!=375 || initialTeam.experience!=(id==1768?1100:750))
                             throw std::runtime_error("DN24 rewards");
@@ -6983,11 +8888,26 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                                 throw std::runtime_error("DN24 roster");
                         }
                     }
-                    std::string image=taigaFight(id)?"taiga-"+std::to_string(id)+".bmp":(id==1337 || ravineFight(id))?"ravine-fight-"+std::to_string(id)+".bmp":dn24Fight(id)?"dn24-"+std::to_string(id)+".bmp":siegeFight(id)?"siege-"+std::to_string(id)+".bmp":id==1335?"xamel-battle.bmp":script.story.thirdSlot==2?"gavenger-battle.bmp":script.story.thirdSlot==1 && !mineFight(id)?"tremmie-battle.bmp":
+                    if(cityFight(id)) {
+                        constexpr std::array<unsigned,5> expected[]={
+                            {107,107,107,107,107},{37,37,107,107,65535},
+                            {65535,107,108,107,65535},{65535,106,38,106,65535},{106,37,37,37,65535},{37,37,37,37,37}};
+                        if(battleRoster!=expected[id-1408] || std::any_of(room.defenders.begin(),room.defenders.end(),
+                            [&](auto& c){return c.id==id;})) throw std::runtime_error("City battle setup");
+                    }
+                    if(dn11Fight(id)) {
+                        constexpr std::array<unsigned,5> teams[]={
+                            {65535,37,38,37,65535},{106,116,116,106,65535}};
+                        // SentoNaibu_NigeruCmdChk: START_BATTLE2 sets GLB_DATA+12F5E.
+                        if(roaming.wheel.cmdOk[7]!=-1) throw std::runtime_error("DN11 retreat enabled");
+                        if(battleRoster!=teams[id-1498] || std::any_of(room.defenders.begin(),room.defenders.end(),
+                           [&](const auto& d){return d.id==id;})) throw std::runtime_error("DN11 team setup");
+                    }
+                    std::string image=dn11Fight(id)?"road-fight-"+std::to_string(id)+".bmp":cityFight(id)?"city-fight-"+std::to_string(id)+".bmp":dn25Fight(id)?"system04-fight-"+std::to_string(id)+".bmp":allianceFight(id)?"alliance-patrol-"+std::to_string(id)+".bmp":taigaFight(id)?"taiga-"+std::to_string(id)+".bmp":(id==1337 || ravineFight(id))?"ravine-fight-"+std::to_string(id)+".bmp":dn24Fight(id)?"dn24-"+std::to_string(id)+".bmp":siegeFight(id)?"siege-"+std::to_string(id)+".bmp":id==1335?"xamel-battle.bmp":script.story.thirdSlot==2?"gavenger-battle.bmp":script.story.thirdSlot==1 && !mineFight(id)?"tremmie-battle.bmp":
                         (mineFight(id)?"mine-":id>=1462?"dn10-":"pirate-")+std::to_string(id)+".bmp";
                     if(shots) view.capture=image.c_str();
                     view.render(r,room,player,pilot,frame,nullptr,&script.pages.front());
-                    if(script.story.thirdSlot==1 && !ravineFight(id) && !mineFight(id) && !siegeFight(id) && !dn24Fight(id)) {
+                    if(script.story.thirdSlot==1 && !ravineFight(id) && !mineFight(id) && !siegeFight(id) && !dn24Fight(id) && !dn25Fight(id) && !cityFight(id)) {
                         if(initialTeam.count[2]!=5 || initialTeam.choice(2,0).item!=531 ||
                            initialTeam.choice(2,1).item!=480 || initialTeam.choice(2,2).item!=447 ||
                            initialTeam.choice(2,3).item!=447 || initialTeam.choice(2,4).item!=574 ||
@@ -7008,19 +8928,35 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                         restartBattle();
                     }
                     auto beforeFight=script.story;
-                    fightContact();
-                    if(taigaFight(id) && fixedContact==id) {
-                        if(roaming.step!=BattleMenu::Commands || roaming.rounds || script.story!=beforeFight ||
+                    fightContact(id==1374 || taigaFight(id) || id==1337 || id==1338 || id==1341 || id==1768 || id==1408 || id==1498);
+                    if(id==1408) {
+                        if(fixedContact!=id || roaming.step!=BattleMenu::Commands || roaming.rounds ||
+                           script.story!=beforeFight || roaming.setup.stock!=initialTeam.stock ||
+                           room.defenders.size()!=1 || room.defenders.front().id!=1409)
+                            throw std::runtime_error("City retry");
+                        fightContact();
+                    }
+                    if(id==1498) {
+                        if(fixedContact!=id || roaming.step!=BattleMenu::Commands || roaming.rounds ||
+                           script.story!=beforeFight || roaming.setup.stock!=initialTeam.stock ||
+                           room.defenders.size()!=1 || room.defenders.front().id!=1499)
+                            throw std::runtime_error("DN11 retry");
+                        fightContact();
+                    }
+                    if(dn11Fight(id) && (script.story.credits!=beforeFight.credits+initialTeam.credits ||
+                       script.story.dkProgress!=(beforeFight.dkProgress|roadBit(id)) || script.story.stage!=247))
+                        throw std::runtime_error("DN11 settlement");
+                    if(cityFight(id) && (script.story.credits!=beforeFight.credits+initialTeam.credits ||
+                       script.story.cityWins!=(beforeFight.cityWins|cityBit(id)) || script.story.stage!=205))
+                        throw std::runtime_error("City settlement");
+                    if(id==1374 || taigaFight(id)) {
+                        if(fixedContact!=id || roaming.step!=BattleMenu::Commands || roaming.rounds || script.story!=beforeFight ||
                            roaming.setup.stock!=initialTeam.stock || script.pages.size()!=1 || script.pages.front().menu!=&roaming)
                             throw std::runtime_error("Taiga retry");
-                        // Exercise the last hit and settlement independently after a normal defeat.
-                        // Only this disposable smoke replay starts the retry at the final opponent.
-                        std::cout<<"Taiga retry fixture "<<id<<" "<<script.story.credits<<std::endl;
-                        roaming.target=id==1507?0:2;
-                        for(int j=0;j<5;++j) roaming.setup.opponents[j].hp=j==roaming.target?1:0;
+                        std::cout<<(id==1374?"Alliance retry ":"Taiga retry ")<<id<<" "<<script.story.credits<<std::endl;
                         fightContact();
                         if(fixedContact || script.story.credits!=beforeFight.credits+initialTeam.credits)
-                            throw std::runtime_error("Taiga isolated settlement "+std::to_string(id));
+                            throw std::runtime_error("Taiga settlement "+std::to_string(id));
                     }
                     if(id==1337) {
                         if(fixedContact!=id || roaming.step!=BattleMenu::Commands || roaming.rounds ||
@@ -7029,8 +8965,11 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                            initialTeam.credits!=2000 || initialTeam.experience!=5000 || script.story.stage!=134)
                             throw std::runtime_error("Apsalus retry");
                         std::cout<<"Apsalus retry "<<script.story.stage<<" "<<script.story.credits<<" "<<roaming.setup.opponents[2].hp<<std::endl;
-                        roaming.seed+=3503u*0x10dcdu;
-                        fightContact(true);
+                        fightContact();
+                        // XP is settled before a defeated pilot is raised to 1 HP.
+                        if(initialTeam.third.id!=6 || script.story.liFangExp!=beforeFight.liFangExp+
+                           (roaming.turn.third.hp?initialTeam.experience:0))
+                            throw std::runtime_error("Apsalus Li Fang experience");
                         if(fixedContact || script.story.credits!=beforeFight.credits+2000 ||
                            script.story.stage!=135 || room.area!=4) throw std::runtime_error("Apsalus settlement");
                     }
@@ -7041,29 +8980,26 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                            script.pages.size()!=1 || script.pages.front().menu!=&roaming)
                             throw std::runtime_error("Ravine retry settlement");
                         std::cout<<"Ravine retry "<<id<<" "<<script.story.stage<<" "<<script.story.credits<<std::endl;
-                        // Deterministic retry inputs for the smoke replay only.
-                        roaming.seed+=(id==1338?524u:1u)*0x10dcdu;
                         fightContact();
                         if(fixedContact || script.story.credits!=beforeFight.credits+initialTeam.credits ||
                            script.story.stage!=(id==1341?133:132) || !slot.write(checkpoint()) ||
                            slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Ravine victory checkpoint");
                     }
                     if(id==1768) {
-                        // Check a real loss and retry, then discard only this smoke fixture.
+                        // Verify the intact formation before replaying the SP patrol.
                         if(fixedContact!=id || roaming.step!=BattleMenu::Commands || roaming.rounds ||
                            roaming.setup.opponents[2].hp!=740 || roaming.setup.stock!=initialTeam.stock ||
                            script.story!=beforeFight || room.defenders.size()!=1 || room.defenders.front().id!=id ||
                            script.pages.size()!=1 || script.pages.front().menu!=&roaming)
                             throw std::runtime_error("DN24 SP retry");
                         std::cout<<"DN24 retry "<<id<<" "<<script.story.stage<<" "<<script.story.credits<<std::endl;
-                        script.pages.pop_front();
-                        fixedContact=0;
-                        view.arena.reset();
-                        return;
+                        fightContact();
+                        if(script.story.credits!=beforeFight.credits+initialTeam.credits)
+                            throw std::runtime_error("DN24 SP settlement");
                     }
                     if(fixedContact || !script.pages.empty() || std::any_of(room.defenders.begin(),room.defenders.end(),
                         [&](auto& c){return c.id==id;})) throw std::runtime_error("Pirate settlement");
-                    std::cout<<(taigaFight(id)?"Taiga settlement ":(id==1337 || ravineFight(id))?"Ravine win ":dn24Fight(id)?"DN24 win ":siegeFight(id)?"Siege win ":id==1335?"Xamel win ":script.story.thirdSlot==2?"Gavenger win ":mineFight(id)?"Mine win ":script.story.thirdSlot?"Tremmie win ":id>=1462?"DN10 win ":"Pirate win ")<<id<<" "<<script.story.stage<<" "<<script.story.credits<<" "
+                    std::cout<<(dn11Fight(id)?"DN11 win ":cityFight(id)?"City win ":dn25Fight(id)?"Escape win ":allianceFight(id)?"Alliance settlement ":taigaFight(id)?"Taiga settlement ":(id==1337 || ravineFight(id))?"Ravine win ":dn24Fight(id)?"DN24 win ":siegeFight(id)?"Siege win ":id==1335?"Xamel win ":script.story.thirdSlot==2?"Gavenger win ":mineFight(id)?"Mine win ":script.story.thirdSlot?"Tremmie win ":id>=1462?"DN10 win ":"Pirate win ")<<id<<" "<<script.story.stage<<" "<<script.story.credits<<" "
                              <<script.story.hp<<" "<<script.story.fritzHp<<" "<<script.story.thirdHp()<<std::endl;
                 };
                 crossGate(3678,18027);
@@ -7762,11 +9698,28 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                         throw std::runtime_error("DN24 scene return "+std::to_string(target));
                 };
                 dxEvent(1767,111);
+                // Supply tuning kits in the test inventory and apply them through camp.
+                auto tuneForReplay=[&](unsigned kit,int member) {
+                    view.inventory.items.at(kit)=8;
+                    camp.refresh();
+                    for(int level=camp.tuning(kit,member);level<8;++level) {
+                        camp.cmd=0;
+                        arkKeys({SDLK_M,SDLK_RETURN});
+                        auto it=std::find(camp.order.begin(),camp.order.end(),kit);
+                        if(it==camp.order.end()) throw std::runtime_error("Missing tuning kit");
+                        camp.cursor=int(it-camp.order.begin());
+                        field_key(SDLK_RETURN);
+                        for(int i=0;i<3 && camp.who!=member;++i) field_key(SDLK_DOWN);
+                        arkKeys({SDLK_RETURN,SDLK_M});
+                        if(camp.tuning(kit,member)!=level+1) throw std::runtime_error("Campaign tuning");
+                    }
+                };
+                tuneForReplay(889,0);
+                tuneForReplay(890,0);
                 fightDefender(1768);
-                if(room.defenders.size()!=1 || party60.stage!=111) throw std::runtime_error("DN24 settlement");
-                // Separate contact probe beyond the SP patrol. No victory or reward is synthesized.
+                if(!room.defenders.empty() || party60.stage!=111) throw std::runtime_error("DN24 settlement");
                 dxEvent(1769,112);
-                if(room.contact.id || room.defenders.size()!=1) throw std::runtime_error("DN24 core replay");
+                if(room.contact.id || !room.defenders.empty()) throw std::runtime_error("DN24 core replay");
                 crossGate(3272,18653);
                 if(party60.stage!=113 || room.contact.id) throw std::runtime_error("DN24 exit replay");
                 crossGate(3272,18651);
@@ -7805,13 +9758,13 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 crossGate(2892,17785);
                 party60.fritzHp=0;
                 interactDungeon(219);
-                arkKeys({SDLK_DOWN,SDLK_RETURN});
+                arkKeys({SDLK_DOWN,SDLK_RETURN,SDLK_RETURN,SDLK_RETURN});
                 if(prompt || party60.fritzHp || party60.credits!=beforeInn.credits-50 || !script.stayedAtInn())
                     throw std::runtime_error("Inn rest");
                 script.restoreStory(beforeInn);
                 party60.fritzHp=0;
                 interactDungeon(219);
-                field_key(SDLK_RETURN);
+                arkKeys({SDLK_RETURN,SDLK_RETURN,SDLK_RETURN});
                 if(prompt || party60.fritzHp!=camp.maxFor(1) || party60.credits!=beforeInn.credits-150 ||
                    !script.stayedAtInn()) throw std::runtime_error("Inn repairs");
                 crossGate(2891,17775);
@@ -7903,6 +9856,15 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 field_key(SDLK_RETURN);
                 if(slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Ravine station save");
                 field_key(SDLK_RETURN);
+                // Smoke fixture for the two-pilot chapters. The accelerated route
+                // skips suit acquisition. Use GLB ZZ Gundam parts and normal tuning.
+                auto& suit=party60.garage.pilot[0];
+                suit.source=0;
+                suit.parts={27,207,254,105,154,66,365,408,408,408};
+                for(auto part:suit.parts) ++view.inventory.items.at(part);
+                camp.refresh();
+                if(!camp.restoreSavedBuilds(archive,mods)) throw std::runtime_error("Ravine equipment");
+                party60.hp=camp.maxFor(0);
                 fightDefender(1347);
                 if(!party60.liFangJoined() || !party60.fritzAway() || !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
                     throw std::runtime_error("Li Fang recruitment checkpoint");
@@ -7959,19 +9921,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 if(slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Ravine upper save");
                 field_key(SDLK_RETURN);
                 ravineRoom(3677,18023);
-                // Smoke inventory. Apply attack kits through the normal camp
-                // path so the boss fixture exercises tuning and persistence.
-                view.inventory.items[889]=16;
-                camp.refresh();
-                for(int member:{0,2}) for(int level=0;level<8;++level) {
-                    camp.cmd=0;
-                    arkKeys({SDLK_M,SDLK_RETURN});
-                    camp.cursor=int(std::find(camp.order.begin(),camp.order.end(),889u)-camp.order.begin());
-                    field_key(SDLK_RETURN);
-                    for(int i=0;i<3 && camp.who!=member;++i) field_key(SDLK_DOWN);
-                    arkKeys({SDLK_RETURN,SDLK_M});
-                    if(camp.tuning(889,member)!=level+1) throw std::runtime_error("Attack tuning before Apsalus");
-                }
+                tuneForReplay(889,2);
                 fightDefender(1337);
                 if(party60.stage!=135 || room.area!=4 || party60.liFangJoined() || party60.thirdSlot==4 ||
                    !party60.fritzAway() || !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
@@ -8064,7 +10014,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                     interactDungeon(112);
                     requestedChoice=reply;
                     if(reply) field_key(SDLK_DOWN);
-                    field_key(SDLK_RETURN);
+                    arkKeys({SDLK_RETURN,SDLK_RETURN});
                     if(prompt || party60.stage!=144 || room.area!=17609 || answer!=reply ||
                        party60.credits!=curfew.credits-(reply?10:30) || !party60.fritzAway() ||
                        player.pos.x!=prisonMark(4760).pos.x) throw std::runtime_error("Eisengrad briefing");
@@ -8193,13 +10143,1011 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
                 crossGate(3506,18041);
                 if(party60.stage!=156) throw std::runtime_error("Alliance reentry");
                 std::cout<<"Alliance station 2713 "<<party60.stage<<" "<<room.area<<std::endl;
+                crossGate(3688,18043);
+                crossGate(3690,18045);
+                if(shots) view.capture="alliance-west.bmp";
+                view.render(r,room,player,pilot,frame);
+                for(unsigned id=1374;id<=1376;++id) fightDefender(id);
+                loot(2208,356,1);
+                crossGate(3691,18047);
+                loot(2205,908,10); loot(2206,452,1); loot(2207,403,1);
+                crossGate(3691,18045);
+                crossGate(3690,18043);
+                crossGate(3688,18041);
+                crossGate(3689,18051);
+                crossGate(3693,18053);
+                if(shots) view.capture="alliance-east.bmp";
+                view.render(r,room,player,pilot,frame);
+                for(unsigned id=1362;id<=1366;++id) fightDefender(id);
+                crossGate(3694,18055);
+                for(unsigned id=1367;id<=1369;++id) fightDefender(id);
+                if(party60.stage!=157) throw std::runtime_error("Alliance patrol report");
+                loot(2209,237,1); loot(2210,909,7);
+                crossGate(3020,18057);
+                fightDefender(1370); fightDefender(1371);
+                loot(2211,872,1);
+                crossGate(3021,18059);
+                fightDefender(1372); fightDefender(1373);
+                loot(2212,859,1); loot(2213,855,3);
+                interactDungeon(2712);
+                if(!confirmSave) throw std::runtime_error("Alliance summit station");
+                field_key(SDLK_RETURN);
+                if(slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Alliance summit checkpoint");
+                field_key(SDLK_RETURN);
+                // Accelerated route skips acquisition. Equip Hal for the boss
+                // with GLB Master Gundam parts, keeping his handheld mounts.
+                auto& melee=party60.garage.pilot[8];
+                melee.source=8;
+                melee.parts={37,217,264,115,164,76,366,374,374,408};
+                for(auto item:melee.parts) ++view.inventory.items.at(item);
+                camp.refresh();
+                if(!camp.restoreSavedBuilds(archive,mods) || party60.thirdId()!=8)
+                    throw std::runtime_error("Alliance boss equipment");
+                tuneForReplay(889,2);
+                tuneForReplay(890,2);
+                party60.hp=camp.maxFor(0);
+                party60.halHp=camp.maxFor(2);
+                crossGate(3695,18061);
+                if(party60.stage!=160) throw std::runtime_error("Alliance summit");
+                crossGate(3696,18065);
+                if(fixedContact!=907 || initialTeam.terrain!=18 || party60.stage!=161 ||
+                   initialTeam.opponents[2].hp!=7000) throw std::runtime_error("Big Zam encounter");
+                if(shots) view.capture="alliance-big-zam.bmp";
+                view.render(r,room,player,pilot,frame,nullptr,&script.pages.front());
+                auto bossCredits=party60.credits;
+                fightContact(true);
+                if(party60.credits!=bossCredits || fixedContact!=907 || party60.stage!=161)
+                    throw std::runtime_error("Big Zam retry");
+                fightContact();
+                if(party60.stage!=165 || room.area!=18063 || party60.reznerJoined() ||
+                   party60.credits!=bossCredits+initialTeam.credits) throw std::runtime_error("Big Zam victory");
+                std::cout<<"Big Zam victory "<<party60.stage<<" "<<party60.credits<<std::endl;
+                crossGate(3697,18063);
+                crossGate(3019,18049);
+                if(party60.stage!=168 || party60.gavengerJoined()) throw std::runtime_error("Alliance escape");
+                crossGate(3019,18049);
+                crossGate(3019,18049);
+                interactDungeon(2714);
+                if(!confirmSave) throw std::runtime_error("Alliance escape station");
+                field_key(SDLK_RETURN);
+                if(slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Alliance escape checkpoint");
+                field_key(SDLK_RETURN);
+                crossGate(3507,4);
+                if(party60.stage!=169 || !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                    throw std::runtime_error("Alliance world return");
+                std::cout<<"Alliance escape "<<party60.stage<<" "<<room.area<<" "<<party60.credits<<std::endl;
+                script.restoreStory(slot.read(worldStatus)->story);
+                player.pos=room.allianceReturn.center;
+                active=0;
+                if(!events() || quit || party60.stage!=170 || !slot.write(checkpoint()) ||
+                   slot.read(worldStatus)!=checkpoint() || events())
+                    throw std::runtime_error("Alliance follow-up checkpoint");
+                enterWorld(3507);
+                crossGate(3507,18049);
+                crossGate(3507,4);
+                if(party60.stage!=170 || party60.credits!=bossCredits+initialTeam.credits)
+                    throw std::runtime_error("Alliance exit replay");
+                enterWorld(3543);
+                crossGate(3543,17921);
+                if(party60.stage!=174 || room.area!=17921 || !party60.tremmieJoined())
+                    throw std::runtime_error("Village night checkpoint");
+                auto villageCredits=party60.credits;
+                party60.thirdSlot=1;
+                party60.spentTp[1]=2;
+                party60.tremmieHp=0;
+                loot(2117,880,3);
+                crossGate(2933,17921);
+                crossGate(2934,17921);
+                crossGate(2935,17925);
+                if(party60.stage!=176 || party60.tremmieJoined() ||
+                   party60.credits!=villageCredits || party60.spentTp[1] || party60.hp!=camp.maxFor(0) ||
+                   party60.tremmieHp!=camp.tremmie.maxHp(party60.tremmieUpgrade) || camp.switchRows()!=4 ||
+                   !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                    throw std::runtime_error("Village morning checkpoint");
+                script.restoreStory(slot.read(worldStatus)->story);
+                crossGate(2935,17921);
+                if(party60.stage!=178 || view.inventory.items.at(937)!=1)
+                    throw std::runtime_error("Village key award");
+                crossGate(2934,17921);
+                crossGate(2933,17919);
+                loot(2115,858,3); loot(2116,853,3);
+                crossGate(3543,4);
+                if(party60.stage!=179 || !party60.tremmieJoined() || !slot.write(checkpoint()) ||
+                   slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Village departure checkpoint");
+                crossGate(3543,17919);
+                crossGate(2933,17921);
+                crossGate(2934,17923);
+                auto conversation=[&](unsigned actor,unsigned message) {
+                    auto found=std::find_if(room.objects.begin(),room.objects.end(),[&](auto& o){
+                        return o.id==actor && o.message==message;
+                    });
+                    if(found==room.objects.end() || DungeonEvents::townMessage(load_asset(archive,mods,25707).bytes,message,pilot).empty())
+                        throw std::runtime_error("Village party dialogue");
+                };
+                conversation(4,6301);
+                loot(2118,891,1);
+                crossGate(2934,17921);
+                crossGate(2935,17925);
+                conversation(2,6300);
+                crossGate(2935,17921);
+                crossGate(2933,17919);
+                crossGate(3543,4);
+                if(party60.stage!=179 || view.inventory.items.at(937)!=1 || !view.inventory.opened(2117))
+                    throw std::runtime_error("Village revisit");
+                enterWorld(3504);
+                crossGate(3504,18099);
+                if(party60.stage!=180 || !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                    throw std::runtime_error("Tunnel entry save");
+                view.inventory.items.at(937)=0;
+                crossGate(3028,18099);
+                if(party60.tunnelDoor) throw std::runtime_error("Tunnel door bypass");
+                view.inventory.items.at(937)=1;
+                crossGate(3028,18097);
+                if(!party60.tunnelDoor) throw std::runtime_error("Tunnel key flag");
+                smokeFloor=0; crossGate(3410,18097);
+                smokeFloor=-1; crossGate(3410,18095);
+                smokeFloor=1; crossGate(3409,18097);
+                smokeFloor=-1; crossGate(3410,18095);
+                crossGate(3027,18093);
+                crossGate(3709,18091); crossGate(3708,18089);
+                loot(2222,941,1); loot(2223,855,3);
+                crossGate(3707,18087); crossGate(3706,18083);
+                player.pos=room.contact.center; active=0;
+                if(!events() || quit || party60.stage!=181 || !party60.bazuliJoined() || room.contact.id)
+                    throw std::runtime_error("Tunnel recruitment");
+                party60.thirdSlot=camp.switchSlot(5);
+                if(camp.pilotBuild(4).parts!=camp.pilotBuild(9).parts || camp.bazuli.tp!=120)
+                    throw std::runtime_error("Tunnel unit inheritance");
+                if(party60.thirdId()!=9 || camp.pilotName(2)!="Bazuli") throw std::runtime_error("Tunnel party");
+                auto bazuliBattle=firstBattle(script.gameData(),{},{0xffff,0xffff,2,0xffff,0xffff},
+                                             script.durability,1,&party60,&camp.exclusions);
+                if(bazuliBattle.third.id!=9 || bazuliBattle.thirdMax!=party60.bazuliHp ||
+                   party60.bazuliHp!=camp.gavenger.maxHp(party60.gavengerUpgrade))
+                    throw std::runtime_error("Tunnel battle setup");
+                auto factory=starter(script.gameData(),4);
+                std::cout<<"Bazuli template "<<factory.maxHp(0)<<" "<<camp.bazuli.tp<<" "
+                         <<party60.bazuliUpgrade<<std::endl;
+                crossGate(3026,18085);
+                // Assisted route visits all six locked chests without shopping.
+                if(view.inventory.items.at(941)!=1) throw std::runtime_error("Tunnel tool stock");
+                view.inventory.items.at(941)+=5;
+                std::cout<<"Tunnel supplied tools 5"<<std::endl;
+                loot(2224,353,1); loot(2225,892,1); loot(2226,425,1);
+                loot(2227,919,10); loot(2228,891,3); loot(2229,390,1);
+                crossGate(3026,18083);
+                crossGate(3705,18081); crossGate(3704,18079);
+                loot(2220,173,1); loot(2221,891,1);
+                crossGate(3703,18077); crossGate(3702,18075);
+                crossGate(3025,18073);
+                smokeFloor=1; crossGate(3408,18071);
+                smokeFloor=-1; crossGate(3407,18073);
+                smokeFloor=1; crossGate(3408,18071);
+                crossGate(3024,18069);
+                if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                    throw std::runtime_error("Tunnel exit save");
+                std::cout<<"Tunnel exit "<<party60.stage<<" "<<room.area<<" "<<party60.thirdId()<<std::endl;
+                crossGate(3508,4);
+                if(party60.stage!=183 || !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                    throw std::runtime_error("America save");
+                player.pos=room.unicornBoundary.center; active=0;
+                if(!events() || player.pos.x!=room.unicornReturn.pos.x) throw std::runtime_error("Unicorn route");
+                enterWorld(3541);
+                auto hqItems=view.inventory.items;
+                hqItems[910]=uint8_t(std::min(99,hqItems[910]+50));
+                hqItems[892]=uint8_t(std::min(99,hqItems[892]+1));
+                crossGate(3541,17881);
+                if(party60.stage!=187 || view.inventory.items!=hqItems) throw std::runtime_error("Unicorn awards");
+                crossGate(2915,17847);
+                crossGate(3633,17845);
+                if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint() || !Player(room).restore(*slot.read(worldStatus)))
+                    throw std::runtime_error("Unicorn save");
+                crossGate(2906,17829);
+                crossGate(3541,4);
+                crossGate(3541,17829);
+                crossGate(3541,4);
+                if(party60.stage!=187 || view.inventory.items!=hqItems || !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                    throw std::runtime_error("Unicorn re-entry");
+                std::cout<<"Headquarters return "<<party60.stage<<" "<<room.area<<std::endl;
+                enterWorld(3531);
+                crossGate(3531,18657);
+                crossGate(3756,18659);
+                auto save04=[&]() {
+                    interactDungeon(2765);
+                    if(!confirmSave) throw std::runtime_error("System04 station");
+                    field_key(SDLK_RETURN);
+                    auto saved=slot.read(worldStatus);
+                    if(saved!=checkpoint() || !Player(room).restore(*saved))
+                        throw std::runtime_error("System04 station restore");
+                    field_key(SDLK_RETURN);
+                    std::cout<<"System04 save "<<party60.stage<<" "<<int(party60.system04Switch)<<std::endl;
+                };
+                save04();
+                loot(2565,357,1); loot(2566,880,2);
+                crossGate(3757,18661);
+                loot(2567,408,1); loot(2568,888,1);
+                crossGate(3273,18663);
+                crossGate(3274,18663);
+                if(party60.system04Switch) throw std::runtime_error("System04 lock");
+                interactDungeon(1231); interactDungeon(1231);
+                crossGate(3273,18661);
+                crossGate(3757,18659);
+                save04();
+                crossGate(3757,18661);
+                crossGate(3273,18663);
+                crossGate(3274,18665);
+                interactDungeon(2766);
+                if(!prompt || prompt->choices.size()!=3) throw std::runtime_error("System04 terminal");
+                field_key(SDLK_RETURN);
+                if(!camp.limitedBay || camp.mode!=Camp::GarageMenu) throw std::runtime_error("System04 garage");
+                field_key(SDLK_Z);
+                auto core04=[&]() {
+                    for(auto& t:room.triggers) if(t.id==1259) {
+                        auto& v=t.face.vertices;
+                        float x=(v[0][0]+v[1][0]+v[2][0])/3,z=(v[0][1]+v[1][1]+v[2][1])/3;
+                        auto& p=t.face.plane;
+                        player.pos={x,-(p[0]*x+p[2]*z+p[3])/p[1],z};
+                        active=0;
+                        if(player.trigger(room)==1259 && events() && camp.bay==Camp::Bay::Fabricate) {
+                            auto rows=camp.garageRows();
+                            for(auto& row:rows) {
+                                if(row.first==910) return;
+                                field_key(SDLK_DOWN);
+                            }
+                        }
+                    }
+                    throw std::runtime_error("System04 core");
+                };
+                auto stock04=view.inventory.items;
+                core04();
+                field_key(SDLK_RETURN); field_key(SDLK_Z); field_key(SDLK_Z);
+                if(camp.mode!=Camp::Closed || party60.stage!=188 || stock04!=view.inventory.items)
+                    throw std::runtime_error("System04 cancel");
+                core04();
+                int built04=camp.freeStock();
+                if(!built04) throw std::runtime_error("System04 storage");
+                field_key(SDLK_RETURN); field_key(SDLK_DOWN); field_key(SDLK_RETURN);
+                if(party60.stage!=189 || camp.mode!=Camp::Closed || stock04[892]!=view.inventory.items[892]+1 ||
+                   stock04[910]!=view.inventory.items[910]+50 || camp.suit(built04).parts!=camp.recipes[17].parts)
+                    throw std::runtime_error("System04 fabrication");
+                crossGate(3274,18663);
+                crossGate(3273,18661);
+                if(room.contact.id!=1778) throw std::runtime_error("System04 ambush");
+                std::cout<<"System04 contact "<<room.contact.id<<std::endl;
+                // Preserve the independent pre-ambush save probe.
+                crossGate(3757,18659);
+                save04();
+                crossGate(3757,18661);
+                player.pos=room.contact.center;
+                active=0;
+                if(!player.step(0,0) || !events() || party60.stage!=190 || room.defenders.size()!=4)
+                    throw std::runtime_error("System04 ambush activation");
+                for(unsigned enemy=1779;enemy<=1782;++enemy) fightDefender(enemy);
+                crossGate(3757,18659);
+                if(party60.stage!=191 || room.defenders.size()!=3) throw std::runtime_error("System04 reinforcements");
+                for(unsigned enemy=1783;enemy<=1785;++enemy) fightDefender(enemy);
+                save04();
+                crossGate(3757,18661);
+                if(!room.defenders.empty() || room.contact.id) throw std::runtime_error("System04 defenders repeated");
+                crossGate(3757,18659);
+                if(!room.defenders.empty()) throw std::runtime_error("System04 reinforcements repeated");
+                crossGate(3756,18657);
+                for(unsigned enemy=1786;enemy<=1789;++enemy) {
+                    if(party60.stage!=191) throw std::runtime_error("System04 early advance");
+                    fightDefender(enemy);
+                }
+                if(party60.stage!=192 || party60.system04Wins!=0x7ff) throw std::runtime_error("System04 surface");
+                crossGate(3756,18659);
+                save04();
+                crossGate(3756,18657);
+                if(!room.defenders.empty()) throw std::runtime_error("System04 surface repeated");
+                std::cout<<"Escape surface "<<party60.stage<<" "<<party60.system04Wins<<std::endl;
+                auto beforeFritz=view.inventory.items;
+                if(!party60.fritzAway()) throw std::runtime_error("Fritz premature return");
+                crossGate(3531,4);
+                auto storedFritz=camp.pilotBuild(2);
+                std::cout<<"Fritz return "<<party60.fritzHp;
+                for(auto item:camp.fritz.mounts) std::cout<<" "<<item;
+                std::cout<<std::endl;
+                for(int item:{5,179,226,83,132,44,453,465})
+                    if(view.inventory.items[item]!=std::min(99,beforeFritz[item]+1))
+                        throw std::runtime_error("Fritz equipment grant");
+                if(party60.stage!=193 || fixedContact!=1885 || party60.fritzAway() ||
+                   storedFritz.parts!=std::array<uint16_t,10>{5,179,226,83,132,44,65535,65535,65535,65535} ||
+                   storedFritz.hp!=3 || storedFritz.attack!=3 || storedFritz.mobility!=3 ||
+                   party60.fritzHp!=759 || !roaming.canSwitch ||
+                   camp.fritz.mounts!=std::array<uint16_t,6>{609,453,465,577,65535,65535} ||
+                   battleRoster!=std::array<unsigned,5>{65535,62,178,62,65535} || initialTeam.terrain!=6)
+                    throw std::runtime_error("Akter battle setup");
+                auto beforeAkter=party60;
+                fightContact(true);
+                if(party60!=beforeAkter || fixedContact!=1885 || roaming.step!=BattleMenu::Commands ||
+                   roaming.rounds || roaming.setup.stock!=initialTeam.stock) throw std::runtime_error("Akter retry");
+                std::cout<<"Akter retry "<<party60.stage<<" "<<initialTeam.terrain<<std::endl;
+                fightContact();
+                if(party60.stage!=194 || fixedContact || party60.credits!=beforeAkter.credits+initialTeam.credits ||
+                   !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Akter victory");
+                script.restoreStory(slot.read(worldStatus)->story);
+                if(!camp.restoreSavedBuilds(archive,mods) || !Player(room).restore(*slot.read(worldStatus)) ||
+                   party60.fritzAway() || camp.pilotBuild(2)!=storedFritz || camp.nextPilot(0,1)!=1)
+                    throw std::runtime_error("Fritz restore");
+                std::cout<<"Akter victory "<<party60.stage<<" "<<party60.credits<<std::endl;
+                player.pos=room.akterFollowup.center; active=0;
+                if(!events() || party60.stage!=195 || room.contact.id || events() ||
+                   !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                    throw std::runtime_error("Akter followup");
+                std::cout<<"Akter followup "<<party60.stage<<" "<<room.area<<std::endl;
+                auto beforeGaw=view.inventory.items;
+                crossGate(3547,17945);
+                auto kaempfer=camp.pilotBuild(10);
+                std::cout<<"Gaw mounts";
+                for(auto item:camp.vargas.mounts) std::cout<<" "<<item;
+                std::cout<<std::endl;
+                if(party60.stage!=198 || !party60.vargasReturned() || party60.vargasHp!=615 ||
+                   camp.switchRows()!=7 || !camp.companionAvailable(10) ||
+                   kaempfer.parts!=std::array<uint16_t,10>{14,190,238,92,141,53,65535,65535,65535,65535} ||
+                   kaempfer.hp!=3 || kaempfer.attack!=3 || kaempfer.mobility!=3 ||
+                   camp.vargas.mounts!=std::array<uint16_t,6>{536,508,418,578,65535,65535})
+                    throw std::runtime_error("Gaw recruitment");
+                for(int item:{14,190,238,92,141,53,536,508,418})
+                    if(view.inventory.items[item]!=std::min(99,beforeGaw[item]+1))
+                        throw std::runtime_error("Gaw inventory");
+                camp.cmd=4;
+                arkKeys({SDLK_M,SDLK_RETURN});
+                for(int i=0;i<7 && camp.who!=6;++i) field_key(SDLK_UP);
+                if(camp.mode!=Camp::Switch || camp.who!=6) throw std::runtime_error("Gaw roster");
+                if(shots) view.capture="gaw-roster.bmp";
+                view.render(r,room,player,pilot,0.f);
+                arkKeys({SDLK_RETURN,SDLK_UP,SDLK_RETURN,SDLK_UP});
+                if(camp.mode!=Camp::Status || camp.who!=2) throw std::runtime_error("Gaw status");
+                if(shots) view.capture="gaw-status.bmp";
+                view.render(r,room,player,pilot,0.f);
+                field_key(SDLK_M);
+                camp.cmd=camp.who=0;
+                if(party60.thirdId()!=10 || camp.pilotName(2)!="Vargas") throw std::runtime_error("Gaw pilot");
+                auto gawTeam=firstBattle(script.gameData(),{},{0xffff,0xffff,2,0xffff,0xffff},
+                                          script.durability,1,&party60,&camp.exclusions);
+                if(gawTeam.third.id!=10 || gawTeam.thirdMax!=615) throw std::runtime_error("Gaw battle");
+                for(int actor:{213,3,2,4,11,10}) {
+                    auto it=std::find_if(room.objects.begin(),room.objects.end(),[&](auto& o){return o.id==actor;});
+                    if(it==room.objects.end()) throw std::runtime_error("Gaw resident "+std::to_string(actor));
+                    TownVisit probe;
+                    Page line;
+                    probe.open(archive,mods,*it,room.area,camp,line);
+                    if(line.lines.empty()) throw std::runtime_error("Gaw resident line");
+                }
+                if(shots) view.capture="gaw-camp.bmp";
+                view.render(r,room,player,pilot,frame);
+                loot(2145,881,1); loot(2146,941,1); loot(2147,891,1);
+                loot(2148,889,1); loot(2149,884,1);
+                crossGate(3547,4);
+                if(!slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint()) throw std::runtime_error("Gaw save");
+                auto gawSave=*slot.read(worldStatus);
+                script.restoreStory(gawSave.story);
+                if(!camp.restoreSavedBuilds(archive,mods) || !Player(room).restore(gawSave) ||
+                   party60.thirdId()!=10 || camp.pilotBuild(10)!=kaempfer) throw std::runtime_error("Gaw restore");
+                crossGate(3547,17945);
+                crossGate(3547,4);
+                if(party60!=gawSave.story || view.inventory!=gawSave.inventory)
+                    throw std::runtime_error("Gaw duplicate");
+                std::cout<<"Gaw restored "<<party60.stage<<" "<<party60.thirdId()<<" "<<room.area<<std::endl;
+                auto saveVisits=[&](unsigned stage,unsigned flags) {
+                    auto current=checkpoint();
+                    if(party60.stage!=stage || party60.worldVisits!=flags || !slot.write(current) ||
+                       slot.read(worldStatus)!=current) throw std::runtime_error("Diggins save");
+                    script.restoreStory(slot.read(worldStatus)->story);
+                    if(!Player(room).restore(current)) throw std::runtime_error("Diggins position");
+                    std::cout<<"Diggins restored "<<stage<<" "<<flags<<std::endl;
+                };
+                auto labApproach=[&] {
+                    crossGate(3637,17895);
+                    crossGate(3450,17897);
+                    crossGate(2926,17899);
+                };
+                auto labExit=[&] {
+                    crossGate(2926,17897);
+                    crossGate(3450,17895);
+                    crossGate(3637,17893);
+                    crossGate(3542,4);
+                };
+                auto walkToLyra=[&] {
+                    if(room.contact.id!=1953 || view.inventory.items.at(938))
+                        throw std::runtime_error("Lyra contact");
+                    cellHero(4754);
+                    active=player.trigger(room);
+                    for(int i=0;i<16 && !player.trigger(room);++i)
+                        if(!player.step(0,-.15f)) throw std::runtime_error("Lyra approach blocked");
+                    if(player.trigger(room)!=1953 || !events() || quit) throw std::runtime_error("Lyra approach");
+                };
+                for(bool oliviaFirst:{true,false}) {
+                    script.restoreStory(gawSave.story);
+                    if(!oliviaFirst) {
+                        enterWorld(3542);
+                        crossGate(3542,17893);
+                        labApproach();
+                        walkToLyra();
+                        if(party60.stage!=198 || room.area!=17899 || player.trigger(room) ||
+                           player.pos.z!=prisonMark(4754).pos.z) throw std::runtime_error("Lyra early return");
+                        labExit();
+                        saveVisits(198,1);
+                    }
+                    enterWorld(3541);
+                    crossGate(3541,4);
+                    enterWorld(3541);
+                    saveVisits(oliviaFirst?198:199,oliviaFirst?2:3);
+                    if(oliviaFirst) crossGate(3541,4);
+                    enterWorld(3542);
+                    crossGate(3542,17893);
+                    if(party60.stage!=201) throw std::runtime_error("Diggins arrival");
+                    crossGate(3542,4);
+                    saveVisits(201,3);
+                    crossGate(3542,17893);
+                    crossGate(3542,4);
+                    if(party60.stage!=201 || party60.thirdId()!=10)
+                        throw std::runtime_error("Diggins revisit");
+                }
+                crossGate(3542,17893);
+                labApproach();
+                requestedChoice=1;
+                walkToLyra();
+                if(answer!=1 || party60.stage!=201 || room.area!=17899 || player.trigger(room) ||
+                   player.pos.z!=prisonMark(4754).pos.z) throw std::runtime_error("Lyra refusal");
+                requestedChoice=0;
+                walkToLyra();
+                if(answer!=0 || party60.stage!=203 || room.area!=17905 || view.inventory.items.at(938)!=1)
+                    throw std::runtime_error("Astona lab");
+                crossGate(2927,17899);
+                if(room.contact.id) throw std::runtime_error("Lyra repeated");
+                labExit();
+                saveVisits(203,3);
+                auto labSave=*slot.read(worldStatus);
+                view.inventory=labSave.inventory;
+                crossGate(3542,17893);
+                labApproach();
+                if(room.contact.id) throw std::runtime_error("Lyra restored");
+                crossGate(2927,17905);
+                if(party60!=labSave.story || view.inventory!=labSave.inventory || view.inventory.items.at(938)!=1)
+                    throw std::runtime_error("Astona repeat");
+                std::cout<<"Astona restored "<<party60.stage<<" "<<room.area<<" "<<int(view.inventory.items.at(938))<<std::endl;
+                crossGate(2927,17899);
+                labExit();
+                crossGate(3542,17893);
+                crossGate(3637,17895);
+                crossGate(2923,17907);
+                interactDungeon(278);
+                if(!visit.inn || visit.rates!=std::array<unsigned,2>{240,80} ||
+                   prompt->choices.size()!=4 || visit.service[2]!=2) throw std::runtime_error("Diggins inn menu");
+                if(shots) view.capture="diggins-inn.bmp";
+                view.render(r,room,player,pilot,frame,nullptr,&*prompt);
+                arkKeys({SDLK_DOWN,SDLK_DOWN,SDLK_RETURN});
+                auto innSave=slot.read(worldStatus);
+                if(prompt || !innSave || *innSave!=checkpoint() || innSave->area!=17907)
+                    throw std::runtime_error("Diggins Records");
+                // Match the isolated PCSX2 slot 49 recovery fixture.
+                party60.credits=329;
+                party60.hp=party60.vargasHp=20;
+                party60.fritzHp=0;
+                party60.spentTp[0]=party60.spentTp[2]=party60.spentTp[10]=1;
+                auto injured=party60;
+                interactDungeon(278);
+                arkKeys({SDLK_DOWN,SDLK_RETURN,SDLK_DOWN,SDLK_RETURN});
+                if(!prompt || visit.innStep!=TownVisit::InnStep::Menu || prompt->selection!=1 ||
+                   party60!=injured) throw std::runtime_error("Diggins payment refusal");
+                arkKeys({SDLK_RETURN,SDLK_RETURN});
+                if(!prompt || visit.innStep!=TownVisit::InnStep::Save || prompt->selection!=1 ||
+                   party60.credits!=249 || party60.hp!=20 || party60.vargasHp!=20 || party60.fritzHp ||
+                   party60.spentTp[0] || party60.spentTp[10] || party60.spentTp[2]!=1)
+                    throw std::runtime_error("Diggins rest");
+                std::cout<<"Diggins inn rest "<<party60.credits<<" "<<party60.hp<<" "<<party60.fritzHp<<" "<<party60.vargasHp<<std::endl;
+                field_key(SDLK_RETURN);
+                if(prompt || slot.read(worldStatus)!=innSave) throw std::runtime_error("Diggins decline save");
+                interactDungeon(278);
+                arkKeys({SDLK_RETURN,SDLK_RETURN});
+                if(!prompt || visit.innStep!=TownVisit::InnStep::Save || party60.credits!=9 ||
+                   party60.hp!=camp.maxFor(0) || party60.fritzHp!=camp.maxFor(1) || party60.spentTp[2] ||
+                   party60.vargasHp!=camp.vargas.maxHp(party60.vargasUpgrade))
+                    throw std::runtime_error("Diggins repair");
+                arkKeys({SDLK_UP,SDLK_RETURN});
+                auto repaired=slot.read(worldStatus);
+                if(prompt || !repaired || *repaired!=checkpoint()) throw std::runtime_error("Diggins paid save");
+                room=load_room(archive,mods,{repaired->area,0},true,0,0,repaired->story.stage);
+                player=Player(room);
+                script.restoreStory(repaired->story);
+                view.inventory=repaired->inventory;
+                if(!player.restore(*repaired) || !camp.restoreSavedBuilds(archive,mods) ||
+                   party60!=repaired->story || view.inventory.items.at(938)!=1 || player.nearby(room)==nullptr ||
+                   player.nearby(room)->id!=278) throw std::runtime_error("Diggins resume");
+                std::cout<<"Diggins inn resume "<<party60.stage<<" "<<room.area<<" "<<party60.credits<<std::endl;
+                // Resume the campaign with the original party and funds.
+                script.restoreStory(innSave->story);
+                view.inventory=innSave->inventory;
+                if(!player.restore(*innSave) || !camp.restoreSavedBuilds(archive,mods))
+                    throw std::runtime_error("Diggins original party");
+                crossGate(2923,17895);
+                crossGate(3637,17893);
+                crossGate(3542,4);
+                enterWorld(3527);
+                auto cityVisit=[&](unsigned stage) {
+                    crossGate(3527,18171);
+                    if(party60.stage!=stage || !view.inventory.items.at(938))
+                        throw std::runtime_error("Lost City gate");
+                    crossGate(3030,18169);
+                    crossGate(3031,18167);
+                    if(room.contact.id!=(stage==204?1407u:0u)) throw std::runtime_error("Lost City trigger");
+                };
+                auto cityReturn=[&](unsigned stage) {
+                    crossGate(3031,18169);
+                    crossGate(3030,18171);
+                    crossGate(3029,4);
+                    if(party60.stage!=stage || !slot.write(checkpoint()) || slot.read(worldStatus)!=checkpoint())
+                        throw std::runtime_error("Lost City save");
+                    auto saved=*slot.read(worldStatus);
+                    script.restoreStory(saved.story);
+                    view.inventory=saved.inventory;
+                    if(!player.restore(saved) || !camp.restoreSavedBuilds(archive,mods))
+                        throw std::runtime_error("Lost City restore");
+                    std::cout<<"Lost City resume "<<party60.stage<<" "<<room.area<<" "<<int(view.inventory.items.at(938))<<std::endl;
+                };
+                cityVisit(204);
+                cityReturn(204);
+                cityVisit(204);
+                for(int i=0;i<250 && !player.trigger(room);++i)
+                    if(!player.step(0,-.5f)) throw std::runtime_error("Lost City bridge blocked");
+                if(player.trigger(room)!=1407 || !events() || quit || party60.stage!=205 || room.contact.id || events())
+                    throw std::runtime_error("Lost City encounter");
+                fightDefender(1408);
+                cityReturn(205);
+                cityVisit(205);
+                if(room.defenders.size()!=1 || room.defenders.front().id!=1409 || party60.cityWins!=1)
+                    throw std::runtime_error("City first patrol restore");
+                fightDefender(1409);
+                cityReturn(205);
+                cityVisit(205);
+                if(!room.defenders.empty() || party60.cityWins!=3)
+                    throw std::runtime_error("City second patrol restore");
+                auto cityReader=[&]() {
+                    crossGate(3034,18163);
+                    crossGate(3035,18159);
+                    if(room.objects.size()!=1 || room.objects.front().id!=2246 || room.objects.front().item!=511 ||
+                       room.objects.front().key!=941 || room.objects.front().quantity!=1)
+                        throw std::runtime_error("Lost City chest table");
+                };
+                cityReader();
+                for(unsigned id:{1410u,1411u,1412u}) fightDefender(id);
+                view.inventory.items.at(938)=0;
+                crossGate(3037,18159);
+                if(party60.cityWins!=31) throw std::runtime_error("City missing card");
+                view.inventory.items.at(938)=1;
+                crossGate(3037,18131);
+                if(party60.cityWins!=(31u|Story::cityCard) || view.inventory.items.at(938)!=1)
+                    throw std::runtime_error("City card reader");
+                crossGate(3037,18159);
+                crossGate(3035,18163);
+                crossGate(3034,18167);
+                cityReturn(205);
+                cityVisit(205);
+                cityReader();
+                if(!room.defenders.empty() || party60.cityWins!=(31u|Story::cityCard))
+                    throw std::runtime_error("City reader restore");
+                crossGate(3037,18131);
+                std::cout<<"City reader "<<room.area<<" "<<party60.stage<<" "<<view.inventory.items.at(938)+0<<std::endl;
+                crossGate(3038,18135);
+                auto saveCity=[&](unsigned stage) {
+                    interactDungeon(2719);
+                    if(!confirmSave || party60.stage!=stage) throw std::runtime_error("City station");
+                    field_key(SDLK_RETURN);
+                    auto saved=slot.read(worldStatus);
+                    if(!saved || saved!=checkpoint() || saved->area!=18135)
+                        throw std::runtime_error("City station write "+std::to_string(stage));
+                    field_key(SDLK_RETURN);
+                    script.restoreStory(saved->story);
+                    view.inventory=saved->inventory;
+                    room=load_room(archive,mods,{saved->area,0},true,0,party60.cityWins,stage);
+                    player=Player(room);
+                    if(!player.restore(*saved) || !camp.restoreSavedBuilds(archive,mods) ||
+                       !player.nearby(room) || player.nearby(room)->id!=2719)
+                        throw std::runtime_error("City station reload");
+                    std::cout<<"City station "<<stage<<" "<<int(view.inventory.items.at(911))<<" "
+                             <<view.inventory.opened(2249)<<" "<<room.defenders.size()<<" "
+                             <<bool(party60.cityWins&Story::citySwitch)<<std::endl;
+                };
+                saveCity(205);
+                fightDefender(1413);
+                loot(2245,880,2);
+                loot(2248,873,1);
+                interactDungeon(2249);
+                if(!prompt || !pendingCityData || party60.stage!=205 || !view.inventory.opened(2249) ||
+                   view.inventory.items.at(911)!=1) throw std::runtime_error("Hyaku Shiki receipt");
+                field_key(SDLK_RETURN);
+                if(party60.stage!=206 || pendingCityData || prompt) throw std::runtime_error("Hyaku Shiki call");
+                interactDungeon(1203);
+                saveCity(206);
+                if(!room.defenders.empty() || !(party60.cityWins&Story::citySwitch))
+                    throw std::runtime_error("Lost City flags");
+                interactDungeon(1203);
+                interactDungeon(2249);
+                if(!prompt || pendingCityData || view.inventory.items.at(911)!=1 ||
+                   prompt->lines.front()!="The chest is empty.") throw std::runtime_error("City duplicate data");
+                field_key(SDLK_RETURN);
+                crossGate(3038,18131);
+                crossGate(3037,18159);
+                crossGate(3043,18135);
+                if(party60.stage!=206 || !room.defenders.empty()) throw std::runtime_error("City shortcut");
+                crossGate(3043,18159);
+                crossGate(3035,18163);
+                crossGate(3034,18167);
+                crossGate(3031,18169);
+                crossGate(3030,18171);
+                crossGate(3029,4);
                 enterWorld(3534);
+                enterWorld(3542);
+                crossGate(3542,17893);
+                if(party60.stage!=206 || view.inventory.items.at(911)!=1) throw std::runtime_error("Missing city data");
+                crossGate(3637,17897);
+                if(party60.stage!=208 || player.pos.x!=prisonMark(4763).pos.x || view.inventory.items.at(911) ||
+                   view.inventory.items.at(938)!=1) throw std::runtime_error("Broadcast return");
+                crossGate(3450,17895);
+                crossGate(3637,17895);
+                crossGate(2923,17907);
+                interactDungeon(278);
+                arkKeys({SDLK_DOWN,SDLK_DOWN,SDLK_RETURN});
+                auto broadcast=slot.read(worldStatus);
+                if(prompt || !broadcast || *broadcast!=checkpoint() || broadcast->story.stage!=208)
+                    throw std::runtime_error("Broadcast Records");
+                room=load_room(archive,mods,{broadcast->area,0},true,0,0,broadcast->story.stage);
+                player=Player(room);
+                script.restoreStory(broadcast->story);
+                view.inventory=broadcast->inventory;
+                if(!player.restore(*broadcast) || !camp.restoreSavedBuilds(archive,mods))
+                    throw std::runtime_error("Broadcast resume");
+                crossGate(2923,17895);
+                crossGate(3637,17895);
+                crossGate(3450,17897);
+                crossGate(2926,17899);
+                if(room.contact.id || party60.stage!=208 || view.inventory!=broadcast->inventory)
+                    throw std::runtime_error("Broadcast replayed");
+                std::cout<<"Broadcast restored "<<party60.stage<<" "<<room.area<<" "<<int(view.inventory.items.at(911))
+                         <<" "<<int(view.inventory.items.at(938))<<std::endl;
+                crossGate(2927,17905);
+                auto beforeHyaku=party60;
+                int hyaku=camp.freeStock();
+                if(!hyaku) throw std::runtime_error("Missing reward space");
+                // Saturate only this throwaway fixture, then retry the same NPC with real stock.
+                for(auto& suit:party60.garage.stock) if(!suit.present()) suit=camp.recipes.at(18);
+                auto fullHyaku=party60;
+                interactDungeon(50);
+                if(prompt || !notice || std::string(notice)!="Storage full." || party60!=fullHyaku ||
+                   view.inventory!=broadcast->inventory) throw std::runtime_error("Full Hyaku garage");
+                notice=nullptr;
+                party60=beforeHyaku;
+                interactDungeon(50);
+                auto expectedBag=broadcast->inventory;
+                for(unsigned id:{18,195,242,96,145,57,358}) ++expectedBag.items.at(id);
+                auto reward=camp.suit(hyaku);
+                if(prompt || quit || party60.stage!=209 || party60.garage.pilot!=beforeHyaku.garage.pilot ||
+                   reward.parts!=std::array<uint16_t,10>{18,195,242,96,145,57,358,65535,65535,65535} ||
+                   reward.source!=SuitBuild::fromStock || reward.hp || reward.attack || reward.mobility ||
+                   camp.suitLabel(hyaku,18)!="Hyaku Shiki" || party60.paint.at(Story::nameIndex(hyaku))!=Story::Paint{} ||
+                   view.inventory!=expectedBag) throw std::runtime_error("Hyaku Shiki award");
+                std::cout<<"Hyaku reward "<<party60.stage<<" "<<reward.parts[0]<<" "<<reward.parts[6]<<std::endl;
+                crossGate(2927,17899);
+                crossGate(2926,17897);
+                crossGate(3450,17895);
+                crossGate(2923,17907);
+                interactDungeon(278);
+                arkKeys({SDLK_DOWN,SDLK_DOWN,SDLK_RETURN});
+                auto hyakuSave=slot.read(worldStatus);
+                if(prompt || !hyakuSave || *hyakuSave!=checkpoint() || hyakuSave->story.stage!=209)
+                    throw std::runtime_error("Hyaku Records");
+                room=load_room(archive,mods,{hyakuSave->area,0},true,0,0,hyakuSave->story.stage);
+                player=Player(room);
+                script.restoreStory(hyakuSave->story);
+                view.inventory=hyakuSave->inventory;
+                if(!player.restore(*hyakuSave) || !camp.restoreSavedBuilds(archive,mods) ||
+                   camp.suit(hyaku)!=reward || camp.suitLabel(hyaku,18)!="Hyaku Shiki")
+                    throw std::runtime_error("Hyaku resume");
+                crossGate(2923,17895);
+                crossGate(3450,17897);
+                crossGate(2926,17899);
+                crossGate(2927,17905);
+                interactDungeon(50);
+                if(!prompt || prompt->messageId!=6216 || visit.lines.size()!=1)
+                    throw std::runtime_error("Astona post-award dialogue");
+                field_key(SDLK_RETURN);
+                if(!prompt || prompt->messageId!=6216 || !visit.lines.empty())
+                    throw std::runtime_error("Astona follow-up page");
+                field_key(SDLK_RETURN);
+                if(party60!=hyakuSave->story || view.inventory!=expectedBag || prompt)
+                    throw std::runtime_error("Hyaku duplicate");
+                std::cout<<"Hyaku restored "<<party60.stage<<" "<<room.area<<" "<<camp.suitLabel(hyaku,18)<<std::endl;
+                crossGate(2927,17899);
+                labExit();
+                auto verifyLanding=[&] {
+                    if(room.area!=4 || !room.gawLanded || !script.gawReady()) throw std::runtime_error("Gaw arrival");
+                };
+                verifyLanding();
+                if(shots) view.capture="arrival-ready.bmp";
+                view.render(r,room,player,pilot,frame);
+                saveVisits(211,3);
+                auto landedSave=*slot.read(worldStatus);
+                auto restoredWorld=load_overworld(archive,mods,cellAt(landedSave.x,landedSave.z));
+                restoredWorld.start={landedSave.x,landedSave.y,landedSave.z};
+                if(!restoredWorld.gawLanded || restoredWorld.triangles.size()!=room.triangles.size() ||
+                   !Player(restoredWorld).restore(landedSave)) throw std::runtime_error("Gaw reload");
+                verifyLanding();
+                auto checkGawContact=[&](Player probe,const Room& world) {
+                    if(probe.facingGaw(world)) throw std::runtime_error("Gaw too far");
+                    // dy-board3: approached on foot, stopped facing +Z at PC 22457.
+                    probe.pos={6319.216796875f,1.29999f,1051.0406494140625f};
+                    probe.facing=0;
+                    if(!probe.facingGaw(world) || probe.trigger(world) || probe.step(0,.1f))
+                        throw std::runtime_error("Gaw hull");
+                    probe.facing=-DirectX::XM_PIDIV4;
+                    if(probe.facingGaw(world)) throw std::runtime_error("Gaw outside cone");
+                    probe.pos={6328.f,1.3f,1047.75f};
+                    probe.facing=0;
+                    if(!probe.facingGaw(world)) throw std::runtime_error("Gaw reach");
+                    probe.pos.z-=.1f;
+                    if(probe.facingGaw(world)) throw std::runtime_error("Gaw reach limit");
+                };
+                checkGawContact(player,room);
+                checkGawContact(Player(restoredWorld),restoredWorld);
+                field_key(SDLK_X);
+                if(!script.gawReady()) throw std::runtime_error("Distant Gaw boarding");
+                player.pos={6319.216796875f,1.29999f,1051.0406494140625f};
+                player.facing=0;
+                field_key(SDLK_X);
+                if(quit || room.area!=5 || party60.stage!=213 || script.gawReady() ||
+                   std::abs(player.pos.x-2.340815f)>.001f || std::abs(player.pos.z-19.967731f)>.001f)
+                    throw std::runtime_error("Gaw yard transfer");
+                saveVisits(213,3);
+                auto yardSave=*slot.read(worldStatus);
+                room=load_room(archive,mods,{yardSave.area,0},true,0,0,yardSave.story.stage);
+                player=Player(room);
+                if(worldStatus!="MARIE" || !player.restore(yardSave)) throw std::runtime_error("Marie yard resume");
+                view.staged.reset();
+                if(!yardSave.mapCamera) throw std::runtime_error("Marie yard camera");
+                if(shots) view.capture="arrival-resumed.bmp";
+                view.render(r,room,player,pilot,frame);
+                // The assisted PS2 party has only Vargas and Fritz here.
+                // Check all five eligible NPCs for the native campaign roster.
+                auto talkYard=[&](unsigned actor,unsigned message,unsigned pages,Point from,float facing) {
+                    player.pos=from; player.facing=facing;
+                    auto target=player.nearby(room);
+                    if(!target || target->id!=actor) throw std::runtime_error("Yard contact "+std::to_string(actor));
+                    field_key(SDLK_X);
+                    for(unsigned i=0;i<pages;++i) {
+                        if(!prompt || prompt->messageId!=message || prompt->lines.empty())
+                            throw std::runtime_error("Yard page "+std::to_string(message));
+                        if(shots && !i && actor==11) {
+                            view.capture="arrival-vargas.bmp";
+                            view.render(r,room,player,pilot,frame,nullptr,&*prompt);
+                        }
+                        field_key(SDLK_X);
+                    }
+                    if(prompt || party60.stage!=213) throw std::runtime_error("Yard conversation exit");
+                };
+                talkYard(11,6510,2,{2.940369f,.025355f,19.163124f},2.480543f);
+                talkYard(3,6505,4,{4.1848f,.025856f,20.19969f},.841807f);
+                for(auto [id,line,count]:std::initializer_list<std::array<unsigned,3>>{
+                      {2,6506,5},{4,6507,3},{10,6512,2}}) {
+                    auto it=std::find_if(room.objects.begin(),room.objects.end(),[&](auto& o){return o.id==id;});
+                    if(it==room.objects.end()) throw std::runtime_error("Missing yard actor "+std::to_string(id));
+                    auto p=it->pos;
+                    p.z-=.6f;
+                    talkYard(id,line,count,p,0);
+                }
+                if(!player.restore(yardSave)) throw std::runtime_error("Yard position");
+                std::cout<<"Marie yard talks 213 5 16"<<std::endl;
+                crossGate(2938,17939);
+                player.pos={-3.64120555f,.03182118f,3.83142614f};
+                player.facing=-1.928842f;
+                field_key(SDLK_X);
+                if(quit || party60.stage!=214 || prompt || std::abs(player.pos.x+2.857833f)>.001f)
+                    throw std::runtime_error("Marie briefing");
+                saveVisits(214,3);
+                auto cabinSave=*slot.read(worldStatus);
+                room=load_room(archive,mods,{17939,0},true,0,0,cabinSave.story.stage);
+                player=Player(room);
+                view.staged.reset();
+                if(worldStatus!="MARIE" || !player.restore(cabinSave)) throw std::runtime_error("Cabin resume");
+                player.pos={-3.586032f,.03182118f,3.016534f};
+                player.facing=-2.005188f;
+                auto marie=player.nearby(room);
+                if(!marie || marie->id!=12 || marie->message!=6502)
+                    throw std::runtime_error("Marie fortress reminder");
+                field_key(SDLK_X);
+                for(int i=0;i<3;++i) {
+                    if(!prompt || prompt->messageId!=6502) throw std::runtime_error("Marie reminder page");
+                    field_key(SDLK_X);
+                }
+                if(prompt || visit.inn || party60.stage!=214) throw std::runtime_error("Marie reminder exit");
+                crossGate(2938,5);
+                requestedChoice=1;
+                crossGate(3546,4);
+                if(!script.fortsReady() || !room.gawLanded || room.gawPosition.x!=290 ||
+                   room.gawPosition.z!=1072) throw std::runtime_error("Fort departure");
+                saveVisits(247,3);
+                auto fortSave=*slot.read(worldStatus);
+                auto fortWorld=load_overworld(archive,mods,cellAt(fortSave.x,fortSave.z));
+                fortWorld.start={fortSave.x,fortSave.y,fortSave.z};
+                if(!script.fortsReady() || !fortWorld.gawLanded || fortWorld.gawPosition.x!=290 ||
+                   !Player(fortWorld).restore(fortSave)) throw std::runtime_error("Fort resume");
+                if(shots) view.capture="arrival-fortworld.bmp";
+                view.render(r,room,player,pilot,frame);
+                // PCSX2 dy-fly2..6. Approach assisted, then Cross and
+                // 36 ticks north over water and 35 south to a landing face.
+                player.pos={285.411163f,1.3f,1088.71057f};
+                player.facing=DirectX::XM_PI;
+                player.yaw=DirectX::XM_PI;
+                field_key(SDLK_X);
+                auto fly=[&](uint16_t buttons,int ticks) {
+                    for(int i=0;i<ticks;++i) moveField(buttons,1.f/30);
+                };
+                fly(0,5);
+                if(flight!=Flight::Climb || std::abs(player.pos.y-6.3f)>.001f)
+                    throw std::runtime_error("Gaw takeoff");
+                fly(0,31);
+                if(flight!=Flight::Cruise || player.pos.y!=37) throw std::runtime_error("Gaw altitude");
+                fly(0x1080,36);
+                field_key(SDLK_Z);
+                if(flight!=Flight::Cruise || std::abs(player.pos.z-965.35791f)>.002f)
+                    throw std::runtime_error("Gaw water rejection");
+                if(shots) view.capture="arrival-cruise.bmp";
+                view.render(r,room,player,pilot,frame);
+                fly(0x4080,35);
+                field_key(SDLK_Z);
+                if(flight!=Flight::Descend) throw std::runtime_error("Gaw landing face");
+                fly(0,36);
+                if(flight!=Flight::Ground || !room.gawLanded || std::abs(player.pos.z-1088.03772f)>.002f ||
+                   std::abs(room.gawPosition.z-1069.03772f)>.002f) throw std::runtime_error("Gaw disembark");
+                saveVisits(247,3);
+                auto berthSave=*slot.read(worldStatus);
+                auto berthWorld=load_overworld(archive,mods,cellAt(berthSave.x,berthSave.z));
+                berthWorld.start={berthSave.x,berthSave.y,berthSave.z};
+                if(!berthWorld.gawLanded || berthWorld.gawPosition.z!=room.gawPosition.z ||
+                   !Player(berthWorld).restore(berthSave)) throw std::runtime_error("Gaw berth reload");
+                if(shots) view.capture="arrival-disembark.bmp";
+                view.render(r,room,player,pilot,frame);
+                std::cout<<"Gaw free flight 247 36 35"<<std::endl;
+                // Reboard from a freshly reconstructed room and checkpoint.
+                auto reloadShip=[&](const Checkpoint& saved) {
+                    room=load_overworld(archive,mods,cellAt(saved.x,saved.z));
+                    room.start={saved.x,saved.y,saved.z};
+                    player=Player(room);
+                    if(!player.restore(saved)) throw std::runtime_error("Gaw shore resume");
+                    player.yaw=DirectX::XM_PI;
+                    fly(0x1080,2);
+                    field_key(SDLK_X);
+                    if(flight!=Flight::Climb) throw std::runtime_error("Gaw shore reboard");
+                    fly(0,36);
+                };
+                reloadShip(berthSave);
+                // dy-edge3..6. Cross the row boundary on disembarkation.
+                fly(0x2080,288);
+                fly(0x4080,40);
+                field_key(SDLK_Z);
+                fly(0,18);
+                field_key(SDLK_X);
+                if(flight!=Flight::Descend || player.pos.y!=19.f) throw std::runtime_error("Gaw descent lock");
+                fly(0,18);
+                if(flight!=Flight::Ground || room.worldCell!=29 || !room.gawLanded ||
+                   std::abs(player.pos.x-1143.13672f)>.005f || std::abs(player.pos.z-1206.52893f)>.005f)
+                    throw std::runtime_error("Gaw sector crossing");
+                saveVisits(247,3);
+                reloadShip(*slot.read(worldStatus));
+                // dy-edge9..13. The +19 exit is outside every walking face.
+                fly(0x2080,385);
+                fly(0x4080,116);
+                field_key(SDLK_Z);
+                fly(0,36);
+                if(flight!=Flight::Ground || !player.shore || std::abs(player.pos.x-2283.60498f)>.005f ||
+                   std::abs(player.pos.z-1550.15344f)>.005f || player.step(0,.1f))
+                    throw std::runtime_error("Gaw shoreline exit "+std::to_string(player.pos.x)+" "+
+                        std::to_string(player.pos.z)+" "+std::to_string(int(flight))+" "+std::to_string(bool(player.shore)));
+                if(shots) view.capture="arrival-shore.bmp";
+                view.render(r,room,player,pilot,frame);
+                saveVisits(247,3);
+                reloadShip(*slot.read(worldStatus));
+                if(flight!=Flight::Cruise || player.pos.y!=37) throw std::runtime_error("Gaw shore ascent");
+                field_key(SDLK_Z);
+                fly(0,36);
+                if(flight!=Flight::Ground) throw std::runtime_error("Gaw shore return");
+                std::cout<<"Gaw shore 29 31 247"<<std::endl;
+                crossGate(3515,18189);
+                auto saveRoad=[&](unsigned progress) {
+                    // dy-dk5 and dy-dk7. Contact opens Records without Cross.
+                    active=0;
+                    player.pos={438.33795f,.382086f,-35.31684f};
+                    if(!events() || !prompt || prompt->choices.size()!=2) throw std::runtime_error("DN11 station");
+                    field_key(SDLK_DOWN);
+                    field_key(SDLK_RETURN);
+                    if(prompt || events()) throw std::runtime_error("DN11 station cancel");
+                    player.pos={448.f,.382086f,-35.31684f};
+                    events();
+                    player.pos={426.95813f,.382086f,-24.64654f};
+                    if(!events() || !prompt || prompt->selection!=0) throw std::runtime_error("DN11 station reentry");
+                    field_key(SDLK_RETURN);
+                    auto saved=slot.read(worldStatus);
+                    if(!saved || saved!=checkpoint() || saved->area!=18189 || saved->story.dkProgress!=progress)
+                        throw std::runtime_error("DN11 station write");
+                    script.restoreStory(saved->story);
+                    view.inventory=saved->inventory;
+                    room=load_room(archive,mods,{saved->area,0},true,0,0,247);
+                    player=Player(room);
+                    if(!player.restore(*saved) || !camp.restoreSavedBuilds(archive,mods) ||
+                       !script.fortsReady() || room.contact.id!=(progress?0:1497) ||
+                       room.defenders.size()!=(progress==1?2u:progress==3?1u:0u) || player.trigger(room)!=2727)
+                        throw std::runtime_error("DN11 station reload");
+                };
+                saveRoad(0);
+                const auto roadEffects=room.effects.size();
+                player.pos={407.80945f,.382086f,-25.04179f};
+                active=0;
+                if(player.trigger(room)!=1497 || !events() || !party60.dkProgress || room.defenders.size()!=2)
+                    throw std::runtime_error("DN11 warning");
+                if(room.effects.size()!=roadEffects+12 || room.worldCell!=4)
+                    throw std::runtime_error("DN11 diamond layers "+std::to_string(room.effects.size()-roadEffects));
+                if(shots) view.capture="arrival-warning.bmp";
+                view.render(r,room,player,pilot,frame);
+                // dy-dktool2..7: decline and retry at the same chest.
+                auto& tools=view.inventory.items.at(941);
+                auto& barrier=view.inventory.items.at(383);
+                if(tools!=1 || barrier>=99) throw std::runtime_error("DN11 chest stock "+std::to_string(tools));
+                auto beforeBarrier=barrier;
+                interactDungeon(2295);
+                if(protectedBox!=2295 || !prompt || prompt->messageId!=4728 || prompt->choices.size()!=2)
+                    throw std::runtime_error("DN11 tool choice");
+                if(shots) view.capture="arrival-protection.bmp";
+                view.render(r,room,player,pilot,frame,nullptr,&*prompt);
+                field_key(SDLK_DOWN);
+                field_key(SDLK_RETURN);
+                if(prompt || tools!=1 || view.inventory.opened(2295) || barrier!=beforeBarrier)
+                    throw std::runtime_error("DN11 tool decline");
+                barrier=99;
+                interactDungeon(2295);
+                field_key(SDLK_RETURN);
+                if(!prompt || prompt->messageId!=4726 || tools!=1 || view.inventory.opened(2295) || barrier!=99)
+                    throw std::runtime_error("DN11 tool full");
+                field_key(SDLK_RETURN);
+                barrier=beforeBarrier;
+                loot(2295,383,1);
+                saveRoad(1);
+                if(tools || barrier!=beforeBarrier+1 || !view.inventory.opened(2295))
+                    throw std::runtime_error("DN11 chest reload");
+                std::cout<<"DN11 box 2295 941 383 saved"<<std::endl;
+                auto bmap=load_asset(archive,mods,2);
+                auto dkRoom=load_asset(archive,mods,18190);
+                player.pos={319.95554f,.382086f,-20.968317f};
+                if(!player.step(0,0) || player.trigger(room)!=1498 || player.defenderTerrain()!=24)
+                    throw std::runtime_error("DN11 patrol contact "+std::to_string(player.trigger(room))+" "+
+                                             std::to_string(player.defenderTerrain()));
+                if(DungeonEvents::defenderTeam(bmap.bytes,dkRoom.bytes,1498)!=std::array<uint16_t,5>{65535,37,38,37,65535} ||
+                   DungeonEvents::defenderTeam(bmap.bytes,dkRoom.bytes,1499)!=std::array<uint16_t,5>{106,116,116,106,65535})
+                    throw std::runtime_error("DN11 patrols");
+                crossGate(3515,4);
+                if(!room.gawLanded || std::abs(room.gawPosition.x-2283.60498f)>.005f || !script.fortsReady())
+                    throw std::runtime_error("DN11 berth return");
+                crossGate(3515,18189);
+                if(room.contact.id || room.defenders.size()!=2) throw std::runtime_error("DN11 repeated warning");
+                std::cout<<"DN11 road 3515 2727 1497 229 605 606"<<std::endl;
+                fightDefender(1498);
+                saveRoad(3);
+                crossGate(3515,4);
+                crossGate(3515,18189);
+                if(room.contact.id || room.defenders.size()!=1 || room.defenders.front().id!=1499 ||
+                   room.effects.size()!=roadEffects+6) throw std::runtime_error("DN11 first patrol return");
+                fightDefender(1499);
+                saveRoad(7);
+                if(!room.defenders.empty() || room.effects.size()!=roadEffects || !view.inventory.opened(2295))
+                    throw std::runtime_error("DN11 patrol reload");
+                std::cout<<"DN11 patrols 1498 1499 247 7"<<std::endl;
                 view.effectTicks=beforePaymentTicks;
                 view.fieldHud=std::move(beforePaymentHud);
                 script.durability=fieldLevel;
                 script.restoreStory(beforeArk.story);
                 view.inventory=beforeArk.inventory;
                 camp.order=beforeArkOrder;
+                camp.restoreBuilds();
                 view.opening=0;
                 // Restore the existing stage-six encounter fixture.
                 script.setStage(6);
@@ -8428,7 +11376,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             test.input(0x40); test.input(0x40); test.input(0x40);
             test.tick(.2f);
             test.input(0x4000); test.input(0x4000); test.input(0x40);
-            if(test.step!=BattleMenu::Techniques || test.setup.repairs[1].at(0).id!=18)
+            if(test.step!=BattleMenu::Techniques || test.setup.techniques[1].at(0).id!=18)
                 throw std::runtime_error("Fritz learned technique");
             test.input(0x40);
             if(test.step!=BattleMenu::Techniques) throw std::runtime_error("Repair accepted without EN");
@@ -8438,6 +11386,7 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
             if(test.step!=BattleMenu::Playback || heal==test.turn.hits.end() || heal->target!=0 ||
                heal->delta<=0 || heal->charge!=0 || test.turn.partner.tp || test.turn.used[0])
                 throw std::runtime_error("Repair HP, TP and EN");
+            std::cout<<"Fritz technique seed "<<test.turn.techniqueSeed<<" INT "<<test.setup.intelligence[1]<<std::endl;
             std::cout<<"Fritz Repair "<<heal->delta<<" HP, 2 TP, 1 EN"<<std::endl;
         }
         unsigned acted=0;
@@ -8863,6 +11812,10 @@ FieldExit explore_starting_room(SDL_Renderer* r, const std::filesystem::path& ar
         if(moveField(buttons,dt)) {
             if(quit) return FieldExit::Quit;
             prev=SDL_GetTicksNS();
+            continue;
+        }
+        if(flight!=Flight::Ground) {
+            view.render(r,room,player,pilot,dt);
             continue;
         }
         auto cue=gaitSound(isTown(player.area),player.motion,camp.unit.parts[5],

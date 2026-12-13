@@ -236,7 +236,7 @@ Clip animation(View mdl, bool event = false) {
     return clip;
 }
 
-void load_suit(Room& room, const std::filesystem::path& archive, const std::filesystem::path& mods, bool zaku = false,std::span<const unsigned> custom={}) {
+void load_suit(Room& room, const std::filesystem::path& archive, const std::filesystem::path& mods, bool zaku = false,std::span<const unsigned> custom={},std::span<const uint8_t> colors={}) {
     int base = int(room.rig.size());
     auto skeleton = load_asset(archive, mods, 983);
     auto frames = child(child(skeleton.bytes, 16), 14);
@@ -291,10 +291,24 @@ void load_suit(Room& room, const std::filesystem::path& archive, const std::file
                 strips(part.triangles,slice(nat,offset+8,n),mat,{},room.textures[mat].rgba.size()!=4);
                 offset += 8ull + n;
             }
+            // MakeMS_SceneSetModel binds the viewer lights separately from the body.
+            // Their lit TXD carries the full brightness even as the head turns.
+            if(light && room.transparentBackground && room.area==0x5740d8) {
+                part.pass.vertexColor=true;
+                for(auto& t:part.triangles) for(auto v:{&t.a,&t.b,&t.c}) {
+                    v->normal={};
+                    v->r=v->g=v->b=255;
+                }
+            }
         }
     };
+    size_t piece=0;
     for (unsigned index : !custom.empty()?custom:zaku ? std::span<const unsigned>(zakuFiles) : std::span<const unsigned>(gmFiles)) {
-        auto raw = load_asset(archive, mods, index), txd = load_asset(archive, mods, index + 1);
+        // US TMAP D_00591D18 stores model and base TXD. Each part has
+        // 38 complete texture dictionaries. The light mesh stays separate.
+        unsigned color=colors.empty()?0:colors[piece++];
+        valid(color<38);
+        auto raw = load_asset(archive, mods, index), txd = load_asset(archive, mods, index + 1 + color);
         View file = raw.bytes;
         if (word(file, 0) != 0x47524d) {
             attach(file, txd.bytes, false);
@@ -317,18 +331,30 @@ void load_suit(Room& room, const std::filesystem::path& archive, const std::file
 
 // D_00286080 indexes the body, legs, right/left arms and right/left armor.
 void loadBuild(Room& room,const std::filesystem::path& archive,const std::filesystem::path& mods,
-               const uint16_t* parts,bool ally=false) {
+               const uint16_t* parts,bool ally=false,const Story::Paint* paint=nullptr,const SuitExtras* extra=nullptr) {
     if(!parts) { load_suit(room,archive,mods,ally); return; }
     constexpr unsigned files[]={
 #include "battle_parts.inl"
     };
     std::vector<unsigned> models;
+    std::vector<uint8_t> colors;
     for(int slot:{0,5,3,4,1,2}) if(parts[slot]!=0xffff) {
         valid(parts[slot]<268 && parts[slot]<std::size(files));
         models.push_back(files[parts[slot]]);
+        colors.push_back(paint?paint->at(slot):0);
     }
     valid(!models.empty());
-    load_suit(room,archive,mods,ally,models);
+    if(extra && *extra!=SuitExtras{}) {
+        const auto tmap=load_asset(archive,mods,6).bytes;
+        for(int i=0;i<10;++i) if(extra->model[i]) {
+            auto p=(i<4?0x592418:0x592510)-0x516a80+4*(extra->model[i]-1);
+            auto model=get<uint16_t>(tmap,p),txd=get<uint16_t>(tmap,p+2);
+            if(model==0xffff || !model || txd!=model+1) continue;
+            models.push_back(model);
+            colors.push_back(paint?paint->at(extra->channel[i]):0);
+        }
+    }
+    load_suit(room,archive,mods,ally,models,colors);
 }
 
 #include "encounter_model.inl"
@@ -344,10 +370,19 @@ void load_minimap(Room& room,View dgm) {
     unsigned header=outdoor?8:moonArk(room.area)?340:room.area==7?100:76;
     if(miningBase(room.area)) { floor=(room.area-17981)/2; header=244; }
     if(wyvern(room.area)) { floor=(room.area-18001)/2; header=292; }
-    if(allianceBase(room.area)) { floor=0; header=340; }
+    if(tunnel(room.area)) {
+        unsigned i=(room.area-18069)/2;
+        bool lower=i>=2 && i<14;
+        floor=lower?i-2:i>=14?i-12:i;
+        header=lower?292:100;
+    }
+    if(allianceBase(room.area)) { floor=(room.area-18041)/2; header=340; }
     if(taiga(room.area)) { floor=(room.area-18191)/2; header=76; }
+    if(dn11(room.area)) { floor=2; header=76; }
     if(dn10(room.area)) { floor=(room.area-18179)/2; header=76; }
     if(dn24(room.area) && room.area!=7) { floor=(room.area-18647)/2; header=100; }
+    if(lostCity(room.area)) { floor=(room.area-18101)/2; header=4+36*24; }
+    if(dn25(room.area)) { floor=(room.area-18657)/2; header=124; }
     if(dn23(room.area)) { floor=(room.area-18639)/2; header=100; }
     if(pirateBase(room.area)) {
         floor=(room.area-18025)/2;
@@ -612,6 +647,59 @@ BattleShot test_camera(const std::filesystem::path& archive,const Bytes& module,
     valid(shot.frames>0 && shot.path.tracks.size()==1 && shot.focal>0);
     return shot;
 }
+static void arenaLighting(Room& room,View pack) {
+    // Apply the arena vertex scale and read the four-corner LFD filter.
+    auto lfd = slice(pack,word(pack,40),40);
+    valid(word(lfd,0)==0x44464c && lfd[36]==2 && lfd[37]<=1);
+    valid(word(lfd,4)==word(lfd,8) && word(lfd,12)==word(lfd,16));
+    room.stage.filterBottom = get<std::array<uint8_t,4>>(lfd,12);
+    room.stage.filter = get<std::array<uint8_t,4>>(lfd,4);
+    for (auto& t : room.triangles) for (auto* v : {&t.a,&t.b,&t.c}) {
+        auto brighten = [](uint8_t c) { return uint8_t(std::min(255,2*int(c))); };
+        v->r = brighten(v->r); v->g = brighten(v->g); v->b = brighten(v->b);
+    }
+}
+
+Room load_village_snow(const std::filesystem::path& archive,const std::filesystem::path& mods,
+                       const SuitBuild& build,const Story::Paint& paint,const SuitExtras& extras) {
+    // Scriptb07, map 670. The snowfield MDL is AFS 18830 member 0.
+    Room room{};
+    room.area=0x10000+7;
+    auto pack=load_asset(archive,mods,18830);
+    View data=pack.bytes;
+    valid(word(data,0)==0x47524d && word(data,8)==8);
+    world(room,slice(data,word(data,12),word(data,16)-word(data,12)));
+    auto npc=slice(data,word(data,32),word(data,36)-word(data,32));
+    valid(word(npc,0)==0x43504e && get<uint16_t>(npc,52)==4753 && get<uint16_t>(npc,80)==4754);
+    room.start={real(npc,56),real(npc,60),real(npc,64)};
+    room.yaw=real(npc,72);
+    room.eye={real(npc,84),real(npc,88),real(npc,92)};
+    arenaLighting(room,data);
+    loadBuild(room,archive,mods,build.parts.data(),false,&paint,&extras);
+    room.clips[0]=animation(load_asset(archive,mods,0x3e58).bytes);
+    return room;
+}
+
+Room load_garage(const std::filesystem::path& archive,const std::filesystem::path& mods,
+                 const SuitBuild& build,const Story::Paint& paint,const SuitExtras& extras) {
+    Room room{};
+    room.area=0x5740d8;
+    room.transparentBackground=true; room.background={0,0,0};
+    loadBuild(room,archive,mods,build.parts.data(),false,&paint,&extras);
+    room.clips[0]=animation(load_asset(archive,mods,0x3e58).bytes);
+    // MSDispWindow_Open: ambient, key and fill in camera space.
+    using namespace DirectX;
+    auto direction=[](float x,float y,float z,float w){
+        XMFLOAT3 v;
+        XMStoreFloat3(&v,XMVector3Rotate(XMVectorSet(0,0,-1,0),XMVectorSet(x,y,z,w)));
+        return Point{-v.x,v.y,-v.z};
+    };
+    room.lights[0]={{30/255.f,30/255.f,30/255.f},{}};
+    room.lights[1]={{1,1,1},direction(-.304601f,-.365408f,.107238f,-.873038f)};
+    room.lights[2]={{.502f,.502f,.502f},direction(.038691f,.461309f,.0201412f,.886166f)};
+    return room;
+}
+
 Room load_first_arena(const std::filesystem::path& archive, const std::filesystem::path& mods,const BattleSetup* encounter) {
     Room room;
     unsigned terrain=encounter?encounter->terrain:42;
@@ -624,24 +712,15 @@ Room load_first_arena(const std::filesystem::path& archive, const std::filesyste
     size_t start = word(pack.bytes,12), end = word(pack.bytes,16);
     valid(start < end);
     world(room, slice(pack.bytes,start,end-start));
-    // Terrain 42 has a constant four-corner additive LFD filter.
-    auto lfd = slice(pack.bytes,word(pack.bytes,40),40);
-    valid(word(lfd,0)==0x44464c && lfd[36]==2 && lfd[37]<=1);
-    valid(word(lfd,4)==word(lfd,8) && word(lfd,12)==word(lfd,16));
-    room.stage.filterBottom = get<std::array<uint8_t,4>>(lfd,12);
-    room.stage.filter = get<std::array<uint8_t,4>>(lfd,4);
-    for (auto& t : room.triangles) for (auto* v : {&t.a,&t.b,&t.c}) {
-        auto brighten = [](uint8_t c) { return uint8_t(std::min(255,2*int(c))); };
-        v->r = brighten(v->r); v->g = brighten(v->g); v->b = brighten(v->b);
-    }
-    loadBuild(room,archive,mods,encounter?encounter->leadParts.data():nullptr);
+    arenaLighting(room,pack.bytes);
+    loadBuild(room,archive,mods,encounter?encounter->leadParts.data():nullptr,false,encounter?&encounter->leadPaint:nullptr,encounter?&encounter->extras[0]:nullptr);
     if(encounter && encounter->paired()) {
         room.stage.partnerRig=room.rig.size();
-        loadBuild(room,archive,mods,encounter->partnerParts.data(),true);
+        loadBuild(room,archive,mods,encounter->partnerParts.data(),true,&encounter->partnerPaint,&encounter->extras[1]);
     }
     if(encounter && encounter->recruited()) {
         room.stage.thirdRig=room.rig.size();
-        loadBuild(room,archive,mods,encounter->thirdParts.data(),true);
+        loadBuild(room,archive,mods,encounter->thirdParts.data(),true,&encounter->thirdPaint,&encounter->extras[2]);
     }
     room.stage.secondRig = room.rig.size();
     if(!encounter) load_suit(room,archive,mods,true);
@@ -757,7 +836,55 @@ void read_camera(Room& room, const Bytes& data) {
     valid((((room.camera.type==2 || room.camera.type==1) && room.camera.mode==1) || (room.area==4 && !room.camera.type && !room.camera.mode)) && room.fov>1 && room.fov<179);
 }
 
-Room load_overworld(const std::filesystem::path& archive,const std::filesystem::path& mods,int cell,unsigned marker,const SuitBuild* lead) {
+void placeDigginsGaw(Room& room,const std::filesystem::path& archive,const std::filesystem::path& mods,bool flight,Point berth) {
+    // Scriptwa member 0 PC 1712 LOCATE_SHIP. Use the same 3x3 sectors as WG1.
+    valid(room.area==4);
+    // Scriptwa member 0 PC 1808 and member 2 PC 14870 agree on the new berth.
+    room.gawPosition=berth;
+    if(room.gawLanded || room.gawFlight || (!flight &&
+       (std::abs(room.worldCell%14-int(room.gawPosition.x/600))>1 ||
+        std::abs(room.worldCell/14-int(room.gawPosition.z/600))>1))) return;
+    auto pack=load_asset(archive,mods,25467); // FM_SP02
+    View src=pack.bytes;
+    valid(word(src,0)==0x47524d && word(src,8)==1);
+    auto mdl=src.subspan(word(src,12));
+    valid(word(mdl,0)==0x4c444d && get<uint16_t>(mdl,32)==741);
+    auto start=132ull+word(mdl,120);
+    auto length=word(mdl,124);
+    auto ids=load_textures(room,child(slice(mdl,start,length),22));
+    auto model=child(slice(mdl,start+length,word(mdl,128)),16);
+    // Grounded MDL at gate 3542 in the original, before Cross starts takeoff.
+    auto first=room.triangles.size();
+    auto p=flight?Point{}:room.gawPosition;
+    add_clump(room,model,ids,DirectX::XMMatrixTranslation(p.x,p.y,p.z),true);
+
+    // FM_SP02 has black prelight and signed VIF normals. Unlike terrain it
+    // needs the FMAP lights (func_0052E418, D_005790A0, slots 0 and 1).
+    // Bake once for both renderers. The landed root and mesh have no rotation.
+    auto fmap=load_asset(archive,mods,3);
+    auto key=slice(fmap.bytes,0x5790a0-0x516a80,128);
+    valid(key[1]==0x81 && key[65]==0);
+    // Negative "at" of the live directional light at gate 3542 (wa69..75).
+    auto light=DirectX::XMVectorSet(.31898412f,.76354861f,.56146479f,0);
+    for(size_t i=first;i<room.triangles.size();++i) {
+        auto& t=room.triangles[i];
+        for(auto v:{&t.a,&t.b,&t.c}) {
+            auto& n=v->normal;
+            auto normal=DirectX::XMVector3Normalize(DirectX::XMVectorSet(n[0],n[1],n[2],0));
+            float diffuse=std::max(0.f,DirectX::XMVectorGetX(DirectX::XMVector3Dot(normal,light)));
+            auto shade=[&](int channel) {
+                return uint8_t(std::min(255.f,key[114+channel]+key[50+channel]*diffuse));
+            };
+            if(flight) v->joint=1;
+            v->r=shade(0); v->g=shade(1); v->b=shade(2);
+        }
+    }
+    room.gawLanded=!flight;
+    room.gawFlight=flight;
+    if(flight) room.suit.clear();
+}
+
+Room load_overworld(const std::filesystem::path& archive,const std::filesystem::path& mods,int cell,unsigned marker,const SuitBuild* lead,const Story::Paint* paint,const SuitExtras* extra,bool flying) {
     Room room;
     room.area=4;
     auto desc=load_asset(archive,mods,17355);
@@ -781,7 +908,7 @@ Room load_overworld(const std::filesystem::path& archive,const std::filesystem::
         size_t p=gates+32*map[152]+36*j;
         unsigned file=get<uint16_t>(map,p+4)+17355;
         unsigned gateId=get<uint16_t>(map,p);
-        unsigned area=(file==18041 || file==17803 || file==17719 || file==17771 || file==18001)?file:miningBase(file)?file:(dn10(file) || taiga(file))?file:file==18639?file:gateId==3503?18025:gateId==3535?17531:gateId==3536?18197:fortVerde(file)?file:file==17953?17953:file==17489?17489:file==18407?1:file==17937?5:file==17669?6:file==18647?7:0;
+        unsigned area=(file==18171 || file==17893 || file==17945 || file==18657 || file==17829 || file==18069 || file==18099 || file==17919 || file==18041 || file==18049 || file==17803 || file==17719 || file==17771 || file==18001)?file:miningBase(file)?file:(dn11(file) || dn10(file) || taiga(file))?file:file==18639?file:gateId==3503?18025:gateId==3535?17531:gateId==3536?18197:fortVerde(file)?file:file==17953?17953:file==17489?17489:file==18407?1:file==17937?5:file==17669?6:file==18647?7:0;
         if(area) room.routes.push_back({gateId,{area,gateId==3536?3518u:unsigned(get<uint16_t>(map,p+6))}});
     }
     valid(room.routes.size()>=4);
@@ -797,12 +924,27 @@ Room load_overworld(const std::filesystem::path& archive,const std::filesystem::
     valid(word(npc,0)==0x43504e && get<uint16_t>(npc,48)>0 && get<uint16_t>(npc,58)==1883);
     auto approach=slice(npc,52,172);
     room.allianceApproach={{real(approach,24),real(approach,28),real(approach,32)},real(approach,20),1883};
+    auto exit=slice(npc,52+172,172);
+    valid(get<uint16_t>(npc,48)>=2 && get<uint16_t>(exit,6)==1884);
+    room.allianceReturn={{real(exit,24),real(exit,28),real(exit,32)},real(exit,20),1884};
+    auto follow=slice(npc,52+172*8,172);
+    valid(get<uint16_t>(follow,6)==1891);
+    room.akterFollowup={{real(follow,24),real(follow,28),real(follow,32)},real(follow,20),1891};
+    auto boundary=slice(npc,52+172*9,172);
+    valid(get<uint16_t>(boundary,6)==1892);
+    room.unicornBoundary={{real(boundary,24),real(boundary,28),real(boundary,32)},real(boundary,20),1892};
+    for(unsigned i=0;i<get<uint16_t>(npc,50);++i) {
+        auto rec=slice(npc,52+172*get<uint16_t>(npc,48)+28*i,28);
+        if(get<uint16_t>(rec,0)==4753)
+            room.unicornReturn={4753,{real(rec,4),real(rec,8),real(rec,12)},real(rec,20)};
+    }
+    valid(room.unicornReturn.id==4753);
     auto enc=member(common.bytes,12);
     valid(word(enc,0)==0x434e45 && word(enc,12)==17352);
     room.encounters.assign(enc.begin(),enc.end());
     auto dict=member(common.bytes,9);
     auto ids=load_textures(room,child(slice(dict,132,word(dict,124)),22));
-    loadBuild(room,archive,mods,lead?lead->parts.data():nullptr);
+    loadBuild(room,archive,mods,lead?lead->parts.data():nullptr,false,paint,extra);
     auto moves=load_asset(archive,mods,18412);
     for(int k=0;k<3;++k) room.clips[k]=animation(member(moves.bytes,2+k));
     for(int z=std::max(0,cell/14-1);z<=std::min(7,cell/14+1);++z)
@@ -824,14 +966,22 @@ Room load_overworld(const std::filesystem::path& archive,const std::filesystem::
                 }
                 if(std::abs(face.plane[1])<1e-7f) continue;
                 face.terrain=get<uint16_t>(rec,2);
-                if(rec[0]==1) room.floor.push_back(face);
+                // FMAP func_0051D948: airborne kind 2 and touchdown kind 1.
+                // The seven conditional landing triangles have !var84
+                // (func_0052DF10), false by the time the Gaw is controllable.
+                if(flying && (rec[1]==1 || rec[1]==2)) {
+                    auto cond=get<uint16_t>(m,16);
+                    valid((!cond || cond==0xb0c6) && !get<uint16_t>(m,18));
+                    if(!cond) (rec[1]==1?room.landing:room.airspace).push_back(face);
+                }
+                if(rec[0]==1 && (!flying || rec[1]==0)) room.floor.push_back(face);
                 if(get<uint16_t>(rec,0)==2 && get<uint16_t>(m,20)==0xffff) room.solid.push_back(face);
                 if(rec[0]==8 || (rec[0]==4 && face.terrain==4744))
                     room.triggers.push_back({face,face.terrain,rec[0]});
             }
         }
     }
-    valid(!room.floor.empty() && !room.triangles.empty());
+    valid((!room.floor.empty() || (flying && !room.airspace.empty())) && !room.triangles.empty());
     return room;
 }
 
@@ -852,7 +1002,7 @@ Room farewell_room(const std::filesystem::path& archive,const std::filesystem::p
     return room;
 }
 
-Room load_room(const std::filesystem::path& archive, const std::filesystem::path& mods, Arrival arrival,bool cleared,unsigned verdeWins,unsigned defeated,unsigned stage,bool siegeCutaway,const SuitBuild* lead) {
+Room load_room(const std::filesystem::path& archive, const std::filesystem::path& mods, Arrival arrival,bool cleared,unsigned verdeWins,unsigned defeated,unsigned stage,bool siegeCutaway,const SuitBuild* lead,const Story::Paint* paint,const SuitExtras* extra,const Story* party) {
     valid((arrival.area >= 1 && arrival.area <= 7 && arrival.area!=4) || isTown(arrival.area) || storyDungeon(arrival.area));
     Room room;
     room.area = arrival.area;
@@ -897,17 +1047,27 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
         if((moonArk(room.area) && moonArk(file)) || (fortVerde(room.area) && fortVerde(file)) ||
            (miningBase(room.area) && miningBase(file)) || (taiga(room.area) && taiga(file)) || (dn10(room.area) && dn10(file)) || (dn23(room.area) && dn23(file)) || (dn13(room.area) && dn13(file)) ||
            (pirateBase(room.area) && pirateBase(file) && get<uint16_t>(ev,0)!=3686)) dest=file;
-        if((wyvern(room.area) && wyvern(file)) || (dn24(room.area) && dn24(file))) dest=file;
+        if((lostCity(room.area) && lostCity(file)) || (dn25(room.area) && dn25(file)) || (tunnel(room.area) && tunnel(file)) || (allianceBase(room.area) && allianceBase(file)) || (wyvern(room.area) && wyvern(file)) || (dn24(room.area) && dn24(file))) dest=file;
         if(room.area==18649 && file==18647) dest=7;
         if(isTown(room.area)) dest=file==17669?6:file==17937?5:townInterior(file)?file:0;
         if(room.area==18205 && file==17569) dest=file; // 3518 is only an arrival marker in town.
         if(room.area>=5 && file==17355) dest=4;
-        room.routes.push_back({get<uint16_t>(ev, 0), {dest, get<uint16_t>(ev, 6)}});
+        unsigned gate=get<uint16_t>(ev,0),entry=get<uint16_t>(ev,6);
+        // TN09 elevator HIT gates (BMAP 0xD7A/0xD7B) differ from the
+        // paired MOV event IDs. Keep the destination marker from the map.
+        if(diggins(room.area) && gate==3640) gate=3450;
+        if(diggins(room.area) && gate==3644) gate=3451;
+        if(tunnel(room.area) && (gate==3801 || gate==3802)) {
+            // The lift MOV endpoints are below the walkable HIT floor.
+            gate=3407+(room.area==18071?0:room.area==18073?1:room.area==18095?2:3);
+            entry=gate%2?gate+1:gate-1;
+        }
+        room.routes.push_back({gate,{dest,entry}});
     }
     auto pack = load_asset(archive, mods, index + 1);
     View data = pack.bytes;
     unsigned count = word(data, 8);
-    valid(word(data, 0) == 0x47524d && word(data, 4) == data.size() && count >= 14 && count <= 64);
+    valid(word(data, 0) == 0x47524d && word(data, 4) == data.size() && count >= (index==17917?13u:14u) && count <= 64);
     auto member = [&](unsigned i) {
         valid(i < count);
         size_t a = word(data, 12 + i * 4), b = i+1<count?word(data, 16 + i * 4):data.size();
@@ -915,7 +1075,7 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
         return slice(data, a, b - a);
     };
     bool town=isTown(room.area);
-    if(!town) loadBuild(room,archive,mods,lead?lead->parts.data():nullptr);
+    if(!town) loadBuild(room,archive,mods,lead?lead->parts.data():nullptr,false,paint,extra);
     for (int i = 0; i < 3; ++i)
         room.clips[i]=town?animation(member(i==0?6:3+i),true):animation(member(2+i));
     if(!town) load_minimap(room,member(8));
@@ -940,14 +1100,14 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
     if(room.area==17991 || room.area==17997) importMine(17982);
     if(room.area==17991) importMine(17990);
     world(room, mdl,std::move(shared));
-    const bool hasDungeonProps=miningBase(room.area) || taiga(room.area) || dn10(room.area) || dn23(room.area) || dn24(room.area);
+    const bool hasDungeonProps=lostCity(room.area) || dn25(room.area) || miningBase(room.area) || taiga(room.area) || dn11(room.area) || dn10(room.area) || dn23(room.area) || dn24(room.area);
     if(hasDungeonProps) for(unsigned j=11;j<count && word(member(j),0)==0x4c444d;++j) {
         auto prop=member(j);
         unsigned id=get<uint16_t>(prop,32);
         if(id==0xffff) continue; // A04 PrtStd emitter clump
         size_t t=132+word(prop,120),size=word(prop,124);
         auto dict=slice(prop,t,size),body=slice(prop,t+size,word(prop,128));
-        if((id>=3267 && id<=3272) || id==3066 || id==3067 || id==3070 || id==3071) {
+        if((lostCity(room.area) && id>=3029 && id<=3043) || (id>=3267 && id<=3274) || id==3066 || id==3067 || id==3069 || id==3070 || id==3071) {
             field_model(room,body,prop,dict,{real(prop,48),real(prop,52),real(prop,56)},-1,-1);
             room.effects.back().doorFlag=id;
         } else {
@@ -981,7 +1141,7 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
             for (int k = 0; k < 4; ++k)
                 face.plane[k] = real(record, 40 + 4 * k);
             if (std::abs(face.plane[1]) < 1e-7f) continue;
-            if((room.area==18175 || room.area==18653 || allianceBase(room.area) || miningBase(room.area) || taiga(room.area) || dn10(room.area) || dn13(room.area) || pirateBase(room.area)) && type==1) face.terrain=get<uint16_t>(record,2);
+            if((lostCity(room.area) || dn25(room.area) || room.area==18175 || room.area==18653 || allianceBase(room.area) || miningBase(room.area) || taiga(room.area) || dn11(room.area) || dn10(room.area) || dn13(room.area) || pirateBase(room.area)) && type==1) face.terrain=get<uint16_t>(record,2);
             // Town type 16 polygons describe event/door placement. They
             // can span several rooms and bridge holes in the walking mesh.
             face.placementOnly=town && type==16;
@@ -995,13 +1155,26 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
         // CmmvTalkEvent rows in msg_td0/msg_tm0. Only permanent residents
         // use the default line here. Guest appearances require story flags.
         bool desert=index<17937;
-        unsigned mapId=falldust(index)?161+(index-17803)/2:tohai(index)?119+(index-17719)/2:portMarley(index)?25+(index-17531)/2:eisengrad(index)?44+(index-17569)/2:angelia(index)?4+(index-17489)/2:index==17515?17:desert?94+(index-17669)/2:227+(index-17937)/2;
-        Bytes directory;
-        if(facilityRow(index)>=0 || falldust(index) || tohai(index) || blackMarket(index) || angelia(index) || eisengrad(index) || portMarley(index)) directory=load_asset(archive,mods,2).bytes;
-        auto msg=load_asset(archive,mods,falldust(index)?25607:tohai(index)?25599:blackMarket(index)?25603:portMarley(index)?25583:eisengrad(index)?25587:angelia(index) || index==17515?25579:desert?25595:25631);
+        unsigned mapId=index==17917?784:diggins(index)?206+(index-17893)/2:unicorn(index)?174+(index-17829)/2:village(index)?218+(index-17919)/2:falldust(index)?161+(index-17803)/2:tohai(index)?119+(index-17719)/2:portMarley(index)?25+(index-17531)/2:eisengrad(index)?44+(index-17569)/2:angelia(index)?4+(index-17489)/2:index==17515?17:desert?94+(index-17669)/2:227+(index-17937)/2;
+        View directory=overlay.bytes;
+        auto msg=load_asset(archive,mods,diggins(index)?25615:index==17945?25635:unicorn(index)?25611:village(index)?25619:falldust(index)?25607:tohai(index)?25599:blackMarket(index)?25603:portMarley(index)?25583:eisengrad(index)?25587:angelia(index) || index==17515?25579:desert?25595:25631);
         View data=msg.bytes;
         size_t begin=word(data,20),end=word(data,8)>3?word(data,24):data.size();
         valid(begin<=end && end<=data.size());
+        const bool marieReturn=((index==17937 && (stage==213 || stage==214)) || (index==17939 && stage==214)) && party;
+        unsigned yardVariant=0;
+        if(marieReturn) {
+            // FMAP_getMapAreaNo and TMAP func_0053D0F0. For map 227 the
+            // last threshold strictly below progress selects the 0x5f bank.
+            auto tm=load_asset(archive,mods,6);
+            constexpr unsigned base=0x516a80, areas=0x58ae20-base, table=0x58ccd8-base;
+            valid(get<uint16_t>(tm.bytes,areas+14*2)<=mapId && get<uint16_t>(tm.bytes,areas+15*2)>mapId);
+            for(unsigned v=0;v<6;++v) {
+                int threshold=get<int16_t>(tm.bytes,table+12*12+2*v);
+                if(threshold>=0 && threshold<int(stage)) yardVariant=v;
+            }
+            valid(yardVariant==4);
+        }
         for(unsigned j=9;j<count;++j) {
             auto npc=member(j);
             if(word(npc,0)!=0x43504e) continue;
@@ -1014,6 +1187,10 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
                 auto n=slice(npc,52+172ull*k,172);
                 FieldObject obj{};
                 obj.id=get<uint16_t>(n,2);
+                if((diggins(index) && obj.id>=2105 && obj.id<=2114) || (village(index) && obj.id>=2115 && obj.id<=2118) || (index==17945 && obj.id>=2145 && obj.id<=2149)) {
+                    field_object(room,archive,mods,n);
+                    continue;
+                }
                 // FMAP map E3 updates the eye light of 0x401, unit slot zero.
                 // Its second NPC group has no dialogue or interaction radius.
                 if(index==17937 && obj.id==0x401) {
@@ -1030,15 +1207,27 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
                     room.contact={{obj.pos.x+real(n,48),obj.pos.y+real(n,52),obj.pos.z+real(n,56)},real(n,20),obj.id};
                     continue;
                 }
-                if((index==17773 && stage==98 && obj.id==1938) || (index==17937 && stage==96 && obj.id==1973) || (index==17581 && stage==87 && obj.id==1923) || (index==17635 && stage==90 && obj.id==1926) ||
+                if((index==17899 && stage<=201 && obj.id==1953) ||
+                   (index==17773 && stage==98 && obj.id==1938) || (index==17937 && stage==96 && obj.id==1973) || (index==17581 && stage==87 && obj.id==1923) || (index==17635 && stage==90 && obj.id==1926) ||
                    (index==17673 && obj.id==1929) || (index==17535 && obj.id==1918) || (index==17701 && obj.id==1928)) {
                     room.contact={{real(n,24)+real(n,48),real(n,28)+real(n,52),real(n,32)+real(n,56)},real(n,20),obj.id};
                     continue;
                 }
-                if((obj.id<12 && !(index==17607 && obj.id==9) && !(index==17535 && obj.id==2)) || obj.id>400) continue;
+                // CharaHaichiCheck uses the party for these rooms. Scripttj hides
+                // Aeon at dawn and Tremmie is absent until the world reunion.
+                // CharaHaichiCheck places each party member with a yard NPC.
+                // Hal has no entry here. The assisted save only had Fritz and Vargas.
+                bool companion=marieReturn && ((obj.id==2 && party->aeonActive()) ||
+                    (obj.id==3 && party->companion==2 && !party->fritzAway()) ||
+                    (obj.id==4 && party->tremmieJoined()) || (obj.id==10 && party->bazuliJoined()) ||
+                    (obj.id==11 && party->vargasJoined()));
+                bool visiting=companion || (index==17945 && stage>=198) ||
+                    (stage>=179 && ((index==17923 && obj.id==4) || (index==17925 && obj.id==2)));
+                if((obj.id<12 && !visiting && !(index==17607 && obj.id==9) && !(index==17535 && obj.id==2)) || obj.id>400) continue;
                 for(size_t p=begin;p+20<=end;p+=20)
                     if(get<uint16_t>(data,p)==mapId && get<uint16_t>(data,p+2)==obj.id)
-                        obj.message=get<uint16_t>(data,p+8);
+                        obj.message=get<uint16_t>(data,p+(marieReturn?8+2*yardVariant:index==17905 && obj.id==50 &&
+                            (stage==208 || stage==209)?10:8));
                 // TMAP service registrations, indexed by glb_shop row.
                 int facility=facilityRow(index);
                 const bool inn=facility>=0 && townFacilities[facility].actor==obj.id;
@@ -1057,13 +1246,28 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
                 obj.yaw=real(n,40);
                 obj.radius=real(n,12);
                 obj.reach=real(n,20);
-                if(obj.message==5981 || (obj.message>=5743 && obj.message<=5747) || (obj.message>=4937 && obj.message<=4939) || (obj.message>=4786 && obj.message<=4790) || (obj.message>=5159 && obj.message<=5177)) {
+                if(companion && !arrival.marker) {
+                    // Scripttm 4770..4945 leaves the actors at their last marks.
+                    auto mark=[&](unsigned id) {
+                        for(auto& m:room.markers) if(m.id==id) return m;
+                        throw std::runtime_error("Missing Marie yard marker");
+                    };
+                    auto m=mark(obj.id==11?4765:obj.id==10?4761:4756+obj.id);
+                    obj.center=obj.pos=m.pos;
+                    obj.yaw=obj.id==2?0.f:obj.id==3?-3*DirectX::XM_PI/4:
+                            obj.id==4?-DirectX::XM_PIDIV2:m.yaw;
+                    if(obj.id==11) {
+                        auto target=mark(4761).pos;
+                        obj.yaw=std::atan2(target.x-obj.pos.x,target.z-obj.pos.z);
+                    }
+                }
+                if((obj.message>=6056 && obj.message<=6058) || obj.message==5981 || (obj.message>=5743 && obj.message<=5747) || (obj.message>=4937 && obj.message<=4939) || (obj.message>=4786 && obj.message<=4790) || (obj.message>=5159 && obj.message<=5177)) {
                     // Readable shelves use NPC interaction volumes, without a visible actor.
                     room.objects.push_back(obj);
                     continue;
                 }
                 obj.modelFile=19782+get<uint16_t>(n,6)+(obj.id==12?3:0);
-                if((inn && index!=17939) || falldust(index) || tohai(index) || blackMarket(index) || angelia(index) || eisengrad(index) || portMarley(index)) {
+                if(companion || diggins(index) || index==17945 || (inn && index!=17939) || unicorn(index) || village(index) || falldust(index) || tohai(index) || blackMarket(index) || angelia(index) || eisengrad(index) || portMarley(index)) {
                     int idle=get<uint16_t>(n,62);
                     if(idle<5000 || idle>=10670) continue;
                     obj.modelFile=get<uint16_t>(directory,0x85306+2*(int(get<uint16_t>(n,6))-324));
@@ -1088,7 +1292,7 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
         constexpr unsigned parts[]{1920,1959,2037,1998,2115,2076};
         auto bay=std::find_if(room.markers.begin(),room.markers.end(),[](auto& m){return m.id==4753;});
         valid((parked || bay!=room.markers.end()) && room.rig.empty() && room.suit.empty());
-        if(parked) loadBuild(room,archive,mods,lead?lead->parts.data():nullptr);
+        if(parked) loadBuild(room,archive,mods,lead?lead->parts.data():nullptr,false,paint,extra);
         else load_suit(room,archive,mods,false,parts);
         auto motion=load_asset(archive,mods,15959);
         auto start=word(motion.bytes,12);
@@ -1124,24 +1328,32 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
     }
     // DN09 has separate NPC groups for the initial assault and later visits.
     if(room.area==18173 && cleared) room.worldCell=24; // invalidate the cached contact geometry
+    if(lostCity(room.area)) room.worldCell=int((stage<<6)|(defeated&63u));
+    if(dn25(room.area)) room.worldCell=int((stage<<11)|(defeated&0x7ffu));
     if(room.area==18653) room.worldCell=int(defeated&31u);
     if(room.area==18175) room.worldCell=int(verdeWins);
     if(pirateBase(room.area)) room.worldCell=int(defeated)+(cleared?64:0);
     unsigned group=count-2;
+    if(tunnel(room.area)) {
+        while(group>8 && word(member(group),0)!=0x43504e) --group;
+        room.worldCell=stage>=181?181:180;
+    }
     if(room.area==18197) room.worldCell=cleared?33:31;
     if(room.area==18199) room.worldCell=cleared?35:33;
     if(miningBase(room.area)) room.worldCell=int(defeated&0x3fffu)+(cleared?0x4000:0)+(room.area==17999 && stage==73?0x8000:0);
+    if(allianceBase(room.area)) room.worldCell=int(defeated&0x7fffu);
     if(wyvern(room.area)) room.worldCell=int(defeated&1023u)+(stage>=130?1024:0);
     if(taiga(room.area)) room.worldCell=int(defeated&63u);
+    if(dn11(room.area)) room.worldCell=party && party->dkProgress?4+int(party->dkProgress>>1):0;
     if(dn10(room.area)) room.worldCell=int(defeated&31u)+(cleared?64:0);
-    if(fortVerde(room.area) || taiga(room.area) || dn10(room.area) || dn13(room.area)) while(group>10 && word(member(group-1),0)==0x43504e) --group;
+    if(fortVerde(room.area) || taiga(room.area) || dn11(room.area) || dn10(room.area) || dn13(room.area)) while(group>10 && word(member(group-1),0)==0x43504e) --group;
     // Scriptdm member 1 selects the second NPC group on the siege visit.
     if(dn13(room.area) && room.area<=18205 && stage>=80 && stage<=84) {
         ++group;
         room.worldCell=(siegeCutaway?0x20000:0x10000)+int(defeated);
     }
     auto npc = member(group);
-    if(miningBase(room.area) || taiga(room.area) || dn10(room.area)) {
+    if(miningBase(room.area) || taiga(room.area) || dn11(room.area) || dn10(room.area)) {
         size_t markers=52+172ull*get<uint16_t>(npc,48);
         for(unsigned k=0;k<get<uint16_t>(npc,50);++k) {
             auto rec=slice(npc,markers+28ull*k,28);
@@ -1159,7 +1371,7 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
             prop.reach+=real(member(7),64);
             prop.radius+=real(member(7),64);
         }
-        if((dn23(room.area) && model==1229) || (room.area==18651 && model==1230)) {
+        if((room.area==18135 && model==1203) || (dn23(room.area) && model==1229) || (room.area==18651 && model==1230) || (room.area==18663 && model==1231)) {
             field_object(room,archive,mods,actor);
             auto& sw=room.objects.back();
             sw.reach+=real(member(7),64);
@@ -1171,6 +1383,28 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
             add_clump(room,body,ids,DirectX::XMMatrixRotationY(sw.yaw)*
                       DirectX::XMMatrixTranslation(sw.pos.x,sw.pos.y,sw.pos.z));
         }
+        if(lostCity(room.area) && cityFight(model)) {
+            if(siegeCutaway || (defeated&cityBit(model))) continue;
+            // Contact volumes use NPC offsets. Keep the diamond at its actor origin.
+            room.defenders.push_back({{real(actor,24)+real(actor,48),real(actor,28)+real(actor,52),
+                                       real(actor,32)+real(actor,56)},real(actor,20)+real(member(7),64),model});
+        }
+        if(room.area==18167 && model==1407) {
+            if(stage!=204) continue;
+            room.contact={{real(actor,24)+real(actor,48),real(actor,28)+real(actor,52),
+                           real(actor,32)+real(actor,56)},real(actor,20)+real(member(7),64),model};
+        }
+        if(dn25(room.area) && model>=1778 && model<=1789) {
+            if(model==1778 && stage==189) {
+                room.contact={{real(actor,24),real(actor,28),real(actor,32)},real(actor,20)+real(member(7),64),model};
+                encounter_model(room,archive,mods,model,room.contact.center);
+            } else if(dn25Fight(model) && stage>=(model<1783?190u:191u) && !(defeated&dn25Bit(model))) {
+                room.defenders.push_back({{real(actor,24),real(actor,28),real(actor,32)},
+                                          real(actor,20)+real(member(7),64),model});
+                encounter_model(room,archive,mods,model,room.defenders.back().center);
+            }
+            continue;
+        }
         if(dn23(room.area) && (model==1738 || model==1739)) {
             if(!cleared) room.contact={{real(actor,24),real(actor,28),real(actor,32)},real(actor,20)+real(member(7),64),model};
             continue;
@@ -1180,6 +1414,14 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
             if(stage!=133) continue;
             room.defenders.push_back({{real(actor,24),real(actor,28),real(actor,32)},
                                       real(actor,20)+real(member(7),64),model});
+        }
+        if(tunnel(room.area) && model==1377 && stage==180)
+            room.contact={{real(actor,24)+real(actor,48),real(actor,28)+real(actor,52),real(actor,32)+real(actor,56)},
+                          real(actor,20)+real(member(7),64),model};
+        if(allianceBase(room.area) && allianceFight(model)) {
+            if(defeated&allianceBit(model)) continue;
+            room.defenders.push_back({{real(actor,24),real(actor,28),real(actor,32)},
+                real(actor,20)+real(member(7),64),model});
         }
         if(wyvern(room.area) && ravineFight(model)) {
             if((model==1347 && stage>=130) || (defeated&(1u<<(model-1338)))) continue;
@@ -1212,6 +1454,16 @@ Room load_room(const std::filesystem::path& archive, const std::filesystem::path
                 room.contact={{real(actor,24),real(actor,28),real(actor,32)},real(actor,20)+real(member(7),64),model};
                 continue;
             } else if(model==1335) continue;
+        }
+        if(dn11(room.area)) {
+            if(model==1497 && party && !party->dkProgress)
+                room.contact={{real(actor,24),real(actor,28),real(actor,32)},real(actor,20)+real(member(7),64),model};
+            if(dn11Fight(model)) {
+                // Skip the shared encounter_model call as well as the contact.
+                if(!party || !party->dkProgress || (party->dkProgress&roadBit(model))) continue;
+                room.defenders.push_back({{real(actor,24),real(actor,28),real(actor,32)},
+                    real(actor,20)+real(member(7),64),model});
+            }
         }
         if(room.area==18193 && taigaFight(model)) {
             if(defeated&(1u<<(model-1503))) continue;

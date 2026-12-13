@@ -86,7 +86,17 @@ public:
         if(s.tremmieJoined() && s.tremmieHp==0xffff) s.tremmieHp=uint16_t(starter(gameData(),3).maxHp(0));
         if(s.liFangJoined() && s.liFangHp==0xffff) s.liFangHp=uint16_t(starter(gameData(),6).maxHp(0));
         if(s.gavengerJoined() && s.gavengerHp==0xffff) s.gavengerHp=uint16_t(starter(gameData(),4).maxHp(0));
-        story=s; awardExperience(0,1); setStage(s.stage); restoreDefenders(); vars[91]=s.stage>=108 && s.stage<114; vars[32]=s.stage==142?1:s.stage>=118?2:s.stage>=115; vars[66]=s.fritzAway(); vars[78]=s.stage>=119 && s.stage<135; if(s.stage>=124) { vars[12]=1; vars[22]=s.stage==124; } vars[38]=s.dockSeen; vars[39]=s.bountyPaid; vars[53]=s.stage>=57; vars[77]=s.stage>=57 && s.stage<73; vars[54]=s.samniaSeen; vars[31]=s.stage>=80 && s.stage<=84;
+        // Scriptwa 13407..13423, before the first independent fortress visit.
+        if(s.stage==247 || story.stage==247) {
+            vars[8]=s.stage==247?222:0;
+            vars[9]=s.stage==247?234:0;
+            vars[10]=s.stage==247?(s.dkProgress?229:227):0;
+            vars[11]=s.stage==247?241:0;
+            vars[30]=0;
+        }
+        vars[44]=s.worldVisits&1;
+        vars[56]=(s.worldVisits>>1)&1;
+        story=s; awardExperience(0,1); setStage(s.stage); restoreDefenders(); vars[91]=(s.stage>=108 && s.stage<114) || s.stage==211; vars[32]=s.stage==142?1:s.stage>=118?2:s.stage>=115; vars[66]=s.fritzAway(); vars[78]=s.stage>=119 && s.stage<135; if(s.stage>=124) { vars[12]=1; vars[22]=s.stage==124; } vars[38]=s.dockSeen; vars[39]=s.bountyPaid; vars[53]=s.stage>=57; vars[77]=(s.stage>=57 && s.stage<73) || (s.stage>=163 && s.stage<169) || (s.stage>=189 && s.stage<=193); vars[83]=s.stage>=194 && s.stage<211; vars[84]=s.stage>=211; vars[54]=s.samniaSeen; vars[31]=s.stage>=80 && s.stage<=84;
         if(s.stage==83) { vars[22]=(s.siegeWins&Story::siegeActive)?4:1; vars[24]=0;
             for(unsigned id=1532;id<=1538;++id) if(s.siegeWins&siegeBit(id)) ++vars[24]; } }
     void victory(const std::string& pilot,FieldInventory& inventory);
@@ -147,9 +157,53 @@ public:
     void gawReturn(const Bytes& script);
     void controlRoomStage(const Bytes& script);
     void prisonStage(const Bytes& script);
+    static void allianceCue(const Bytes& script,Page& page);
+    void system04Victory(const Bytes& script,unsigned id);
+    void digginsGate(const Bytes& world,unsigned gate);
+    void lostCityGate(const Bytes& world);
+    void lostCityBridge(const Bytes& script);
+    void lostCityData(const Bytes& script);
+    void hyakuAward(const Bytes& script,int slot);
+    void hyakuEnd(const Bytes& script);
+    void digginsHandoff(const Bytes& script,FieldInventory& inventory);
+    int digginsFeed(const Bytes& script,const Bytes& feed);
+    int gawArrival(const Bytes& script,const Bytes& scene);
+    void gawLanded(const Bytes& script);
+    void departDiggins(const Bytes& world);
+    void returnToMarie(const Bytes& world);
+    void verifyFreeFlight(const Bytes& world) const;
+    void fortressDeparture(const Bytes& world);
+    void roadWarning(const Bytes& pack);
+    bool fortsReady() const {
+        return story.stage==247 && vars[8]==222 && vars[9]==234 && vars[10]==(story.dkProgress?229:227) &&
+               vars[11]==241 && !vars[30] && !vars[22];
+    }
+    void marieBriefing(const Bytes& town);
+    void marieYard(const Bytes& town);
+    bool gawReady() const { return story.stage==211 && !vars[22] && !vars[83] && vars[84]==1 && vars[91]==1; }
+    void digginsReturn(const Bytes& script,const Bytes& group);
+    void digginsArrival(const Bytes& script);
+    bool lyraDoor(const Bytes& script,int choice);
+    void astonaKey(const Bytes& script,FieldInventory& inventory);
+    void astonaEnd(const Bytes& script);
+    void gawReunion(const Bytes& script);
+    void akterPhase(const Bytes& world,unsigned next);
+    void verifySortie(const Bytes& battleMap);
+    void system04Phase(const Bytes& script,unsigned next);
+    void unicornPhase(const Bytes& script,unsigned next);
+    void tunnelPhase(const Bytes& script,unsigned next);
+    void villagePhase(const Bytes& script,unsigned next);
     void allianceSignal(const Bytes& world);
     void allianceLanding(const Bytes& world,const Bytes& scene);
     void allianceEntry(const Bytes& base);
+    void alliancePhase(const Bytes& source,unsigned stage);
+    void allianceExit(bool leaving);
+    bool firstSealedDoor() {
+        if(story.stage!=168 || vars[22]) return false;
+        vars[22]=1;
+        return true;
+    }
+    std::array<uint16_t,5> allianceTeam(const Bytes& film,const Bytes& pack);
     void falldustDeparture(const Bytes& world);
     void falldustBriefing(const Bytes& script);
     void falldustArrival(const Bytes& script,bool town);
@@ -204,6 +258,7 @@ public:
     void finishAngelia(const Bytes& script);
     void finishOrphanage(const Bytes& script);
     static std::deque<Page> townMessage(const Bytes&,int,const std::string&,const std::string& item={});
+    std::deque<Page> itemPages(int id,const std::string& name={},unsigned quantity=0) const;
     Page itemMessage(int id,const std::string& name,unsigned quantity) const;
     Page subtitle(int id, const std::string& pilot);
     void advance(const std::string& pilot);

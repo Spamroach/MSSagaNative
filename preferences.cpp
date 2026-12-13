@@ -34,17 +34,20 @@ Settings load(const fs::path& path) {
     std::ifstream in(path,std::ios::binary);
     std::string tag, name;
     if (!(in>>tag>>s.height>>s.samples>>s.linear>>s.fullscreen>>s.loose>>std::quoted(name))
-        || (tag!="MSPC1" && tag!="MSPC2") || std::find(std::begin(heights),std::end(heights),s.height)==std::end(heights)
+        || (tag!="MSPC1" && tag!="MSPC2" && tag!="MSPC3") || std::find(std::begin(heights),std::end(heights),s.height)==std::end(heights)
         || (s.samples!=1 && s.samples!=2 && s.samples!=4 && s.samples!=8)) return {};
     s.disc=fromUtf8(name);
     std::set<int> used;
     for (auto& key:s.keys) {
-        if(tag=="MSPC1" && &key==&s.keys.back()) {
+        // The first 30 keys predate Party, then MSPC3 adds viewer rotation.
+        auto row=&key-s.keys.data();
+        if((tag=="MSPC1" && row>=30) || (tag=="MSPC2" && row>=31)) {
+            if(!used.contains(key)) { used.insert(key); continue; }
             for(auto candidate:{SDL_SCANCODE_M,SDL_SCANCODE_P,SDL_SCANCODE_F3,SDL_SCANCODE_F4})
                 if(!used.contains(candidate)) { key=candidate; break; }
             if(used.contains(key)) for(int i=SDL_SCANCODE_A;i<=SDL_SCANCODE_F12;++i)
                 if(!used.contains(i) && *SDL_GetScancodeName(SDL_Scancode(i))) { key=SDL_Scancode(i); break; }
-            break;
+            used.insert(key); continue;
         }
         int code;
         if (!(in>>code) || code<=0 || code>=SDL_SCANCODE_COUNT || !used.insert(code).second
@@ -62,7 +65,7 @@ void save(const fs::path& path,const Settings& s) {
     auto tmp=path;
     tmp+=std::format(".{}.tmp",GetCurrentProcessId());
     std::ofstream out(tmp,std::ios::binary);
-    out<<"MSPC2 "<<s.height<<' '<<s.samples<<' '<<s.linear<<' '<<s.fullscreen<<' '<<s.loose
+    out<<"MSPC3 "<<s.height<<' '<<s.samples<<' '<<s.linear<<' '<<s.fullscreen<<' '<<s.loose
        <<'\n'<<std::quoted(utf8(s.disc))<<'\n';
     for (auto key:s.keys) out<<int(key)<<' ';
     out<<'\n';

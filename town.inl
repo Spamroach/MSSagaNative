@@ -7,6 +7,9 @@ struct TownVisit {
     bool selling{}, confirming{}, trading{};
     std::string title;
     bool inn=false;
+    enum class InnStep { Menu, Payment, Save } innStep=InnStep::Menu;
+    Page innMenu;
+    std::string currency=" G";
     std::array<unsigned,2> rates{};
     int service[5]{};
     bool afterDialogue=false;
@@ -28,43 +31,86 @@ struct TownVisit {
             page.lines.push_back(std::move(text));
         };
         // TownNaibu_TopMenuSelectChk: signed negative prices hide that service.
-        if(row[0]<32768) add(0,"Stay and repair   "+std::to_string(row[0])+" G");
-        if(row[1]<32768) add(1,"Rest   "+std::to_string(row[1])+" G");
-        add(2,"Save");
+        // Keep earlier town labels until independently compared with retail.
+        if(index==8) currency=" Ct";
+        if(row[0]<32768) add(0,(index==8?"Lodging and repair   ":"Stay and repair   ")+std::to_string(row[0])+currency);
+        if(row[1]<32768) add(1,"Rest   "+std::to_string(row[1])+currency);
+        add(2,index==8?"Records":"Save");
         if(index==11) add(4,"Garage");
         add(3,"Cancel");
     }
-    void innInput(SDL_Keycode key,bool accept,Camp& camp,DungeonEvents& script,std::optional<Page>& prompt) {
+    // Return true only for a confirmed request to open the save picker.
+    bool innInput(SDL_Keycode key,bool accept,Camp& camp,DungeonEvents& script,std::optional<Page>& prompt) {
         auto& page=*prompt;
-        if(key==SDLK_Z || key==SDLK_ESCAPE || (accept && service[page.selection]==3)) {
-            prompt.reset(); inn=false; sound::play(0xfe); return;
-        }
+        bool cancel=key==SDLK_Z || key==SDLK_ESCAPE;
         if(key==SDLK_UP || key==SDLK_DOWN) {
             page.moveChoice(key==SDLK_UP?-1:1);
             sound::play(0xfc);
         }
-        if(!accept) return;
+        if(!accept && !cancel) return false;
+        if(innStep==InnStep::Save) {
+            bool save=accept && page.selection==0;
+            prompt.reset(); inn=false;
+            return save;
+        }
+        if(innStep==InnStep::Payment && (cancel || page.selection!=0)) {
+            page=std::move(innMenu);
+            innStep=InnStep::Menu;
+            sound::play(0xfe);
+            return false;
+        }
         auto& s=script.story;
-        unsigned price=rates.at(service[page.selection]);
-        if(s.credits<price) { page.speaker="Inn - Not enough G"; sound::play(0xff); return; }
-        // TownNaibu_ShukuhakuShuri repairs incapacitated units too. Kyukei skips them.
-        bool stay=service[page.selection]==0;
-        auto recover=[&](uint16_t& hp,int maximum) { if(stay || hp) hp=uint16_t(maximum); };
-        // TMAP ShukuhakuShuri / Kyukei both refill TP. Rest skips KO pilots.
-        if(stay || s.hp) s.spentTp[0]=0;
-        if(camp.joined() && !s.fritzAway() && (stay || s.fritzHp)) s.spentTp[2]=0;
-        if(s.thirdActive() && (stay || s.thirdHp())) s.spentTp.at(s.thirdId())=0;
-        recover(s.hp,camp.maxFor(0));
-        if(camp.joined() && !s.fritzAway()) recover(s.fritzHp,camp.maxFor(1));
-        if(s.halRejoined()) recover(s.halHp,camp.hal.maxHp(s.halUpgrade));
-        if(s.aeonActive()) recover(s.aeonHp,camp.aeon.maxHp(s.aeonUpgrade));
-        if(s.tremmieJoined()) recover(s.tremmieHp,camp.tremmie.maxHp(s.tremmieUpgrade));
-        if(s.gavengerJoined()) recover(s.gavengerHp,camp.gavenger.maxHp(s.gavengerUpgrade));
+        int action=service[innStep==InnStep::Payment?innMenu.selection:page.selection];
+        if(cancel || action==3 || action==2) {
+            prompt.reset(); inn=false;
+            sound::play(0xfe);
+            return !cancel && action==2;
+        }
+        unsigned price=rates.at(action);
+        if(s.credits<price) { page.speaker="Inn - Not enough"+currency; sound::play(0xff); return false; }
+        bool stay=action==0;
+        auto question=[&](std::string line,int selected) {
+            page={};
+            page.speaker="Innkeeper";
+            page.lines={std::move(line),"Yes","No"};
+            page.choices={1,2};
+            page.selection=selected;
+        };
+        if(innStep==InnStep::Menu) {
+            innMenu=page;
+            innStep=InnStep::Payment;
+            question(std::string(stay?"Lodging and repair":"Rest")+" for "+std::to_string(price)+currency+"?",0);
+            return false;
+        }
+        // TMAP TownNaibu_Kyukei refills TP only, skipping incapacitated
+        // pilots. ShukuhakuShuri also repairs the suits and revives them.
+        auto recover=[&](int id) {
+            auto& hp=camp.hitPoints(id);
+            if(!stay && !hp) return;
+            s.spentTp.at(id)=0;
+            if(stay) hp=uint16_t(id?camp.profile(id).maxHp(camp.hpTrack(id)):camp.maxFor(0));
+        };
+        recover(0);
+        if(camp.joined() && !s.fritzAway()) recover(2);
+        if(s.aeonActive()) recover(1);
+        if(s.tremmieJoined()) recover(3);
+        if(s.gavengerJoined()) recover(4);
+        if(s.liFangJoined()) recover(6);
+        if(s.reznerJoined()) recover(7);
+        if(s.halActive() || s.halRejoined()) recover(8);
+        if(s.bazuliJoined()) recover(9);
+        if(s.vargasReturned()) recover(10);
         s.credits-=price;
         script.paidInn();
         camp.refresh();
         sound::play(0x45);
-        prompt.reset(); inn=false;
+        if(s.stage==142 && script.stayedAtInn()) {
+            prompt.reset(); inn=false;
+        } else {
+            innStep=InnStep::Save;
+            question("Do you want to save your game progress?",1);
+        }
+        return false;
     }
     void open(const std::filesystem::path& archive,const std::filesystem::path& mods,
               const FieldObject& npc,unsigned area,Camp& camp,Page& prompt,unsigned storyMessage=0) {
@@ -72,9 +118,10 @@ struct TownVisit {
         int index=facilityRow(area);
         if(index>=0 && townFacilities[index].actor==npc.id) {
             if(area!=17939 || !npc.message) { openInn(archive,prompt,index); return; }
-            afterDialogue=true;
+            // At 214 Marie closes 6502 and returns control without an inn menu.
+            afterDialogue=npc.message!=6502;
         }
-        unsigned file=storyMessage?25631:falldust(area)?25689:tohai(area)?25677:blackMarket(area)?25683:portMarley(area)?25653:eisengrad(area)?25659:angelia(area)?(npc.shop==0?25579:25647):npc.shop!=0xffff?25595:(area==5 || area>=17939)?25725:25671;
+        unsigned file=storyMessage?25631:((area==5 && npc.message>=6505 && npc.message<=6513) || (area==17939 && npc.message==6502))?25729:diggins(area)?(npc.message==6216?25702:25701):area==17945?25731:unicorn(area)?25695:village(area)?25707:falldust(area)?25689:tohai(area)?25677:blackMarket(area)?25683:portMarley(area)?25653:eisengrad(area)?25659:angelia(area)?(npc.shop==0?25579:25647):npc.shop!=0xffff?25595:(area==5 || area>=17939)?25725:25671;
         lines=DungeonEvents::townMessage(load_asset(archive,mods,file).bytes,storyMessage?storyMessage:npc.message,camp.pilot);
         prompt=lines.front();
         lines.pop_front();

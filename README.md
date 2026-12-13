@@ -1,12 +1,12 @@
 # MS Saga Native
 
-Experimental, unofficial Windows x64 port of *MS Saga: A New Dawn*. The automated story route covers stages through 156. Continuous play from a new save and full PS2 parity remain unverified.
+Experimental, unofficial Windows x64 port of *MS Saga: A New Dawn*. The assisted replay reaches story stage 247, including Gaw flight and the two patrols on the eastern approach to DN11. It uses scripted positioning and supplied items. The deeper fortress rooms and ending remain unfinished. Continuous play from a new save and full PS2 parity remain unverified.
 
 ## Garage customization
 
 The garage supports part and equipment swaps, tuning, pilot reassignment and suit storage. Builds retain both weapon hands and integrated weapon order across saves. Pilot exchanges carry that order with the suit. Retrieving a stored suit rebuilds its integrated weapons in the game's default order.
 
-The town engineer menu still differs from the PS2 version. The PS2 paint editor, suit naming keyboard and automatic parts setup remain open. Back up saves before switching between executable versions. Older executables can reject a suit saved with left-first integrated weapon order.
+The garage also supports paint, suit renaming and automatic parts setup. Some engineer menu behavior still differs from the PS2 version. Back up saves before switching between executable versions. Older executables can reject a suit saved with left-first integrated weapon order.
 
 ## Play on Windows 10 or 11 (x64)
 
@@ -78,7 +78,7 @@ Visit Marie's workshop for the Black Ticket. Return through the yard and enter t
 
 Use world gates 3537 and 3546 to explore the two town areas. Walk into exits to change rooms. Face a resident or counter and press Confirm to talk. Advance through the merchant's greeting to trade. Use Up/Down to browse, Left/Right to switch between buying and selling, and Confirm twice to trade one item. Cancel backs out. You can save on the world map or at a supported town facility.
 
-The replay checks 123 town maps and 232 transfers. Some residents still use default conversations. Rest and garage services, equipment customization, combat techniques and enemy tactics remain incomplete. Camera staging, lighting, effects and audio timing can differ from the PS2 version.
+The replay checks 206 town maps and 390 transfers. Protected chests now consume one Hacking Tool on successful collection. The DN11 battle HUD can still show the wrong name and portrait for Vargas. Some residents still use default conversations. Rest and garage services, equipment customization, combat techniques and enemy tactics remain incomplete. Camera staging, lighting, effects and audio timing can differ from the PS2 version.
 
 ## Development
 

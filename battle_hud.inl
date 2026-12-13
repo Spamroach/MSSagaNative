@@ -119,7 +119,9 @@
             SDL_Color dark{0,0,0,140};
             shade(screen(wild?264:321,57,wild?248:191,18),l,l,dark,dark);
             text(wild?267:324,58,name,white);
-            if(done || wild) text(wild?418:423,58,"HP "+std::to_string(enemy.hp),white);
+            auto intent=menu.setup.intents[index];
+            if(!done && wild && intent>=0 && intent<=4) text(458,58,label(0x5c8cb0+4*intent),gold);
+            else if(done || wild) text(wild?418:423,58,"HP "+std::to_string(enemy.hp),white);
             else text(458,58,label(0x5c8cb0+4*menu.setup.enemyIntent),gold);
             text(488,58,std::to_string(enemy.charge),gold);
         }
@@ -127,6 +129,33 @@
             constexpr int labels[]{0x5ce068,0x5ce060,0x5ce050,0x5ce048,0x5ce040,0x5ce038,0x5ce030,0x5ce028};
             constexpr int help[]{0x5dd180,0x5dd168,0x5dd120,0x5dd0d8,0x5dd090,0x5dd048,0x5dd000,0x5dcfb8};
             banner(label(help[menu.wheel.unk4]),false);
+            auto conditions=[&](const Combatant& unit,float x) {
+                std::string info;
+                auto add=[&](const char* label) {
+                    if(!info.empty()) info+=" ";
+                    info+=label;
+                };
+                if(unit.flags&1) add("Acid");
+                if(unit.flags&4) add("Heat");
+                if(unit.flags&16) add("Short");
+                if(unit.status&1) add("Fear");
+                if(unit.status&2) add("Daze");
+                if(unit.status&4) add("Shock");
+                if(unit.status&48) add("Weak");
+                if(unit.flags&0x280) add("ATK+");
+                if(unit.flags&0x500) add("ATK-");
+                if(unit.flags&0x2800) add("DEF+");
+                if(unit.flags&0x5000) add("DEF-");
+                if(unit.flags&0x28000) add("SPD+");
+                if(unit.flags&0x50000) add("SPD-");
+                if(!info.empty()) {
+                    float width=std::min(8.f,216.f/float(info.size()));
+                    fill(screen(x,78,info.size()*width+8,20),{2,12,24,216});
+                    text(x+4,80,info,gold,width,16);
+                }
+            };
+            conditions(menu.setup.ally(menu.actor),10);
+            conditions(enemy,264);
             auto side=[&](int n) {
                 auto slot=menu.placement(n);
                 float x=float(slot.x),y=float(slot.y);
@@ -162,20 +191,90 @@
             };
             int front=menu.placement(0).priority>menu.placement(1).priority?0:1;
             side(1-front); side(front);
+        } else if(menu.step==BattleMenu::Boosts || menu.step==BattleMenu::BoostWeapon || menu.step==BattleMenu::BoostTarget) {
+            auto& list=menu.setup.boosts.at(menu.actor);
+            auto& move=list.at(menu.selected);
+            banner(move.name+(move.id>=35?"":move.id>=28?"   Handheld":move.chooseGun()?
+                (move.id<=22?"   Rng (EN 1-3)":move.id<=24?"   Rng (EN 1-4)":move.id==25?"   Rng (EN 1-5)":"   Rng"):
+                move.id<7?"   Sword / Axe":move.id<14?"   Sword / Lance":move.id==15?"   Melee":"   Fist"),false);
+            if(menu.step==BattleMenu::BoostWeapon) {
+                int count=menu.setup.count[menu.actor];
+                auto& f=menu.actor==2?menu.setup.thirdStats:menu.actor?menu.setup.partnerStats:menu.setup.stats[0];
+                fill(screen(8,56,310,58+24*count),{2,12,24,232});
+                fill(screen(14,62,298,22),{49,78,98,255});
+                text(38,65,"Equip",white); text(205,65,"Attack   EN",white);
+                for(int i=0;i<count;++i) {
+                    auto& a=menu.setup.choice(menu.actor,i);
+                    float y=95.f+i*24;
+                    if(i==menu.boostWeapon) fill(screen(14,y,298,22),{21,53,137,207});
+                    auto ink=move.accepts(a)?white:SDL_Color{142,142,142,255};
+                    int power=a.power+(a.kind<5?f.melee+f.pilotMelee:f.ranged+f.pilotRanged);
+                    text(25,y+2,a.name,ink);
+                    text(226,y+2,std::to_string(power),ink);
+                    text(285,y+2,std::to_string(a.cost),ink);
+                }
+            } else if(menu.step==BattleMenu::BoostTarget && move.friendly()) {
+                fill(screen(8,56,266,55),{2,12,24,232});
+                text(22,65,move.name,white);
+                text(22,87,move.group()?"All active Mobile Suits":"Current Mobile Suit",gold);
+            } else if(menu.step==BattleMenu::BoostTarget) {
+                auto p=projectHud(foe,6);
+                icon(54,{0,0,46,46},p.x-23,p.y-23);
+                text(p.x-44,p.y+28,move.group()?"All enemies":name,gold);
+            } else {
+                int first=std::max(0,menu.selected-8);
+                int lines=std::min(9,int(list.size()));
+                fill(screen(8,56,266,58+24*lines),{2,12,24,232});
+                shade(screen(14,62,255,22),{32,41,57,255},{32,41,57,255},{70,106,128,255},{70,106,128,255});
+                text(38,65,"Boost Attack",white); text(230,65,"EN",white);
+                for(int i=first;i<int(list.size()) && i<first+9;++i) {
+                    float y=95.f+24*(i-first);
+                    if(i==menu.selected) fill(screen(14,y,232,22),{21,53,137,207});
+                    auto ink=menu.setup.canBoost(menu.actor,list[i])?white:SDL_Color{142,142,142,255};
+                    text(30,y+2,list[i].name,ink);
+                    auto cost=std::to_string(list[i].cost);
+                    text(244-8*cost.size(),y+2,cost,ink);
+                }
+                if(list.size()>9) {
+                    fill(screen(259,95,9,210),{18,24,37,255});
+                    fill(screen(261,95+first*210.f/list.size(),5,1890.f/list.size()),{174,180,193,255});
+                }
+            }
         } else if(menu.step==BattleMenu::Techniques || menu.step==BattleMenu::TechTarget) {
-            auto& list=menu.setup.repairs[menu.actor];
+            auto& list=menu.setup.techniques[menu.actor];
+            auto& tech=list.at(menu.selected);
             bool pick=menu.step==BattleMenu::TechTarget;
-            banner(pick?"Choose a Mobile Suit":"Select a technique");
-            fill(screen(7,178,274,98),{12,30,58,237});
-            text(16,183,pick?list.at(menu.selected).name:"Technique",gold);
-            for(int i=0;i<(pick?3:int(list.size()));++i) {
-                if(pick && menu.setup.ally(i).id==0xffff) continue;
-                float y=206.f+i*23;
-                if(i==(pick?menu.recipient:menu.selected)) fill(screen(11,y,265,19),{135,39,6,255});
-                auto color=(pick?menu.setup.ally(i).hp>0:menu.canRepair(i))?white:SDL_Color{153,160,172,255};
-                text(16,y+1,pick?(i==2?menu.setup.thirdName():i?"Fritz":pilot):list[i].name,color);
-                text(165,y+1,pick?"HP "+std::to_string(menu.setup.ally(i).hp):
-                     std::to_string(list[i].tp)+" TP  1 EN",color);
+            banner(tech.name+"   "+std::to_string(tech.tp)+" TP   1 EN",false);
+            if(!pick) {
+                int first=std::max(0,menu.selected/2-4)*2;
+                int lines=std::min(5,(int(list.size())+1)/2);
+                fill(screen(8,56,496,58+24*lines),{2,12,24,232});
+                shade(screen(14,62,482,22),{32,41,57,255},{32,41,57,255},{70,106,128,255},{70,106,128,255});
+                text(39,65,"Technique",white);
+                for(int i=first;i<int(list.size()) && i<first+10;++i) {
+                    float x=14.f+240*(i%2),y=95.f+24*((i-first)/2);
+                    if(i==menu.selected) fill(screen(x,y,232,22),{21,53,137,207});
+                    auto color=menu.canTechnique(i)?white:SDL_Color{142,142,142,255};
+                    text(x+24,y+2,list[i].name,color);
+                    auto cost=std::to_string(list[i].tp);
+                    text(x+230-8*cost.size(),y+2,cost,color);
+                }
+            } else if(tech.offensive()) {
+                auto p=projectHud(foe,6);
+                icon(54,{0,0,46,46},p.x-23,p.y-23);
+                text(p.x-44,p.y+28,tech.group()?"All enemies":name,gold);
+            } else {
+                fill(screen(7,178,274,98),{12,30,58,237});
+                text(16,183,tech.target==5?"All combatants":tech.group()?"All active Mobile Suits":"Choose a Mobile Suit",gold);
+                for(int i=0;i<3;++i) {
+                    auto& ally=menu.setup.ally(i);
+                    if(ally.id==0xffff) continue;
+                    float y=206.f+i*23;
+                    if(tech.group()?ally.hp>0:i==menu.recipient) fill(screen(11,y,265,19),{135,39,6,255});
+                    text(16,y+1,i==2?menu.setup.thirdName():i?"Fritz":pilot,white);
+                    text(165,y+1,(tech.id==38 || tech.id==39)?"EN "+std::to_string(ally.charge):
+                         "HP "+std::to_string(ally.hp),white);
+                }
             }
         } else if(menu.step==BattleMenu::Items || menu.step==BattleMenu::Recipient) {
             bool pick=menu.step==BattleMenu::Recipient;
@@ -221,8 +320,8 @@
             float t=menu.actionTime-hit.damageTime();
             bool miss=hit.code==12;
             auto digits=std::to_string(std::abs(hit.delta));
-            banner(hit.selfAction() || t<0?hit.name:hit.healing()?"HP restored  "+digits:miss?"Miss":label(0x5cdef0)+digits+label(0x5cdf08));
-            if(!hit.selfAction() && t>=0 && t<1) {
+            banner(hit.selfAction() || t<0?hit.name:hit.energy()?"EN  "+std::to_string(hit.targetCharge):hit.healing()?"HP restored  "+digits:miss?"Miss":label(0x5cdef0)+digits+label(0x5cdf08));
+            if(!hit.selfAction() && !hit.energy() && t>=0 && t<1) {
                 auto p=projectHud(hit.target>=6?foe:gm,11);
                 float x=p.x-(miss?28.5f:7.f*digits.size()+2);
                 for(char digit:digits) {

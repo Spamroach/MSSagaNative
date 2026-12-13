@@ -30,7 +30,7 @@
             validateAssignedGear(global,*story,exclusions);
             for(int id=0;id<11;++id) {
                 if(story->layout[id]==Story::Layout{} && story->added[id]==Story::Loadout{}) continue;
-                if(id==5 || id>8) return false;
+                if(id==5 || (id==9 && !story->bazuliJoined()) || (id==10 && !story->vargasReturned())) return false;
                 if(sub.empty()) sub=load_asset(archive,mods,5).bytes;
                 if(!setupBoard(id)) return false;
                 for(int i=0;i<6;++i)
@@ -150,7 +150,7 @@
         help=held<0?"Q/E: pilot    Up/Down: select    Confirm: move    Back: exit":
                     "Arrows: move    Confirm: place    Back: undo move";
         panel(8,55,496,352);
-        text(22,68,pilotLabel(boardPilot)+"  /  "+name(profile(boardPilot).parts[0]),gold,9,21);
+        text(22,68,pilotLabel(boardPilot)+"  /  "+suitLabel(boardPilot,profile(boardPilot).parts[0]),gold,9,21);
         text(398,69,std::to_string(board.cols)+" x "+std::to_string(board.rows),sky,9,20);
         constexpr SDL_Color colors[]={{62,137,189,255},{151,102,189,255},{48,154,142,255},
             {183,104,79,255},{123,143,65,255},{90,98,182,255}};

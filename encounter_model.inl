@@ -165,7 +165,7 @@ void field_object(Room& room,const std::filesystem::path& archive,const std::fil
     auto overlay=load_asset(archive,mods,2);
     View b=overlay.bytes;
     constexpr size_t base=0x516a80;
-    if(id==1229 || id==1230) return;
+    if(id==1203 || id==1229 || id==1230 || id==1231) return;
     if(!obj.chest()) {
         // MEFFECT 4, part 7, blue save point (D_00587510[2745].param == 0).
         auto part=word(b,0x5a3670-base+4*20);
@@ -187,7 +187,7 @@ void field_object(Room& room,const std::filesystem::path& archive,const std::fil
     valid(word(mdl,0)==0x4c444d);
     size_t tx=132+word(mdl,120),clump=tx+word(mdl,124);
     field_model(room,slice(mdl,clump,word(mdl,128)),mdl,slice(mdl,tx,word(mdl,124)),pos,-1,index);
-    auto msg=load_asset(archive,mods,allianceBase(room.area)?25495:wyvern(room.area)?25483:miningBase(room.area)?25479:taiga(room.area)?25519:dn10(room.area)?25511:dn24(room.area)?25567:dn23(room.area)?25563:pirateBase(room.area)?25487:dn13(room.area)?25523:fortVerde(room.area)?25507:moonArk(room.area)?25475:25543);
+    auto msg=load_asset(archive,mods,diggins(room.area)?25615:room.area==17945?25635:lostCity(room.area)?25503:dn25(room.area)?25571:tunnel(room.area)?25499:village(room.area)?25619:allianceBase(room.area)?25495:wyvern(room.area)?25483:miningBase(room.area)?25479:taiga(room.area)?25519:dn11(room.area)?25515:dn10(room.area)?25511:dn24(room.area)?25567:dn23(room.area)?25563:pirateBase(room.area)?25487:dn13(room.area)?25523:fortVerde(room.area)?25507:moonArk(room.area)?25475:25543);
     View m=msg.bytes;
     valid(word(m,8)==4);
     for(size_t p=word(m,24);p+12<=m.size();p+=12) {

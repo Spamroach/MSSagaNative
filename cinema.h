@@ -37,11 +37,13 @@ struct Cinema {
     float nearClip{};
     DirectX::XMMATRIX cameraLocal, cameraWorld;
     std::vector<DirectX::XMMATRIX> pose;
-    Cinema(const std::filesystem::path& archive,const std::filesystem::path& mods,int scene,int preset=-1,int motion=0);
+    Cinema(const std::filesystem::path& archive,const std::filesystem::path& mods,int scene,int preset=-1,int motion=0,
+           const uint16_t* lead=nullptr,const uint16_t* gavenger=nullptr,const Story* story=nullptr);
     Cinema(const std::filesystem::path&,const std::filesystem::path&,const Room&,int marker);
     void stageActor(const std::filesystem::path&,const std::filesystem::path&,int motion,float dt,std::vector<DirectX::XMMATRIX>&);
     void expression(const std::filesystem::path&,const std::filesystem::path&,int code,float dt);
     void townPilot(Point position,float angle,int motion,float phase,float dt,std::vector<DirectX::XMMATRIX>&);
+    void packPalette(size_t prefix);
     void sample(float frame);
 };
 }

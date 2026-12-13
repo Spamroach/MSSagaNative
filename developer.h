@@ -63,20 +63,20 @@ inline std::vector<Choice> choices(int mode,const std::filesystem::path& archive
     std::vector<Choice> out;
     if(mode==Map || mode==StoryTest) {
         out={{4,L"World map   /   G System 01 coast"},{1,L"G System 01   /   Room 1"},{2,L"G System 01   /   Room 2"},{3,L"G System 01   /   Room 3"},{5,L"Orphanage"},{6,L"Desert town"},{7,L"Ravine"}};
-        for(unsigned a=17489;a<=18653;a+=2) {
+        for(unsigned a=17489;a<=18665;a+=2) {
             if(!field::isTown(a) && !storyDungeon(a)) continue;
             auto group=field::angelia(a)?L"Angelia":field::eisengrad(a)?L"Eisengrad":field::tohai(a)?L"Tohai":
-                field::portMarley(a)?L"Port Marley":field::blackMarket(a)?L"Black Market":field::falldust(a)?L"Falldust":
+                field::portMarley(a)?L"Port Marley":field::blackMarket(a)?L"Black Market":field::unicorn(a)?L"Unicorn Headquarters":field::village(a)?L"Abandoned Village":field::falldust(a)?L"Falldust":
                 miningBase(a)?L"Mining base":fortVerde(a)?L"Fort Verde":moonArk(a)?L"Moon Ark":taiga(a)?L"Taiga":
-                allianceBase(a)?L"Alliance base":pirateBase(a)?L"Pirate base":wyvern(a)?L"Wyvern":field::isTown(a)?L"Town interior":L"Dungeon";
+                dn25(a)?L"G System 04":tunnel(a)?L"Underground Tunnel":allianceBase(a)?L"Alliance base":pirateBase(a)?L"Pirate base":wyvern(a)?L"Wyvern":field::isTown(a)?L"Town interior":L"Dungeon";
             out.push_back({int(a),std::format(L"{}   /   {}",group,a)});
         }
         if(std::filesystem::is_regular_file(archive)) mapNames(out,load_asset(archive,{},8).bytes);
     } else if(mode==Scene) {
-        for(int i=0;i<=40;++i) if(i!=30) {
+        for(int i=0;i<=47;++i) if(i!=30) {
             auto label=i<=3?L"Opening":i<=7?L"G System 01":i<=10?L"Marie":i==11?L"Orphanage fire":i<=14?L"Orphanage":
                 i<=18?L"Moon Ark":i==19?L"Bedroom":i<=21?L"Fort Verde":i==22?L"Zock":i==23?L"System 02":i==24?L"Xamel":
-                i<=27?L"Hal rescue":i<=29?L"Gaw":i==40?L"Alliance base":L"Story";
+                i<=27?L"Hal rescue":i<=29?L"Gaw":i==40?L"Alliance base":i==46?L"Diggins broadcast":i==47?L"Gaw arrival":L"Story";
             out.push_back({i,std::format(L"{:02}   /   {}",i,label)});
         }
     } else if(mode==Camera) {

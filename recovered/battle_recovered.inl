@@ -57,6 +57,74 @@ void GLB_SetCharaUnitSobiIchi(GlbCharaUnit *unit, s32 slot)
     }
     unit->sobi[slot].ichi = ichi;
 }
+void func_0051BAA8(GlbCharaUnit *unit, s32 slot)
+{
+    u16 ichi = 0xFFFF;
+    u16 equipNo;
+    u16 partNo;
+    s32 i;
+
+    if (unit->sobi[slot].itemNo == 0xFFFF) {
+        unit->sobi[slot].ichi = 0xFFFF;
+        return;
+    }
+    equipNo = GLB_ITEM_INFONO_OF(unit->sobi[slot].itemNo);
+    switch (equipment.at(equipNo).unkE) {
+    case 0:
+        ichi = 0;
+        break;
+    case 1:
+        ichi = 1;
+        break;
+    case 2:
+        ichi = 2;
+        break;
+    case 3:
+        ichi = 4;
+        for (i = 0; i < 6; i++) {
+            if (unit->sobi[i].itemNo != 0xFFFF && unit->sobi[i].ichi == 4) {
+                ichi = 3;
+                break;
+            }
+        }
+        break;
+    case 4:
+        ichi = 4;
+        break;
+    case 5:
+        ichi = 5;
+        if (equipment.at(equipNo).unkF < 5 || equipment.at(equipNo).unkF == 0x23) {
+            ichi = 0;
+        }
+        if ((u8)(equipment.at(equipNo).unkF - 0x1F) < 4) {
+            if (unit->parts[4] != 0xFFFF) {
+                if (parts[unit->parts[4]].unkE == unit->sobi[slot].itemNo) {
+                    ichi = 4;
+                    if (parts[unit->parts[3]].unkE == unit->sobi[slot].itemNo) {
+                        for (i = 0; i < 6; i++) {
+                            if (unit->sobi[i].itemNo != 0xFFFF && unit->sobi[i].ichi == 4) {
+                                ichi = 3;
+                                break;
+                            }
+                        }
+                    }
+                } else if (parts[unit->parts[3]].unkE == unit->sobi[slot].itemNo) {
+                    ichi = 3;
+                }
+            } else {
+                ichi = 4;
+                for (i = 0; i < 6; i++) {
+                    if (unit->sobi[i].itemNo != 0xFFFF && unit->sobi[i].ichi == 4) {
+                        ichi = 3;
+                        break;
+                    }
+                }
+            }
+        }
+        break;
+    }
+    unit->sobi[slot].ichi = ichi;
+}
 void GLB_SetCharaUnitExSobi(LdmsUnitModel *unit)
 {
     s32 i;

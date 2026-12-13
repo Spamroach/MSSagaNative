@@ -105,6 +105,7 @@ struct Batch { unsigned texture, first, count; MaterialPass pass; };
 
 struct GpuField::State {
     int worldCell=-1;
+    bool gawLanded=false, gawFlight=false;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<ID3D11PixelShader> effectPixel;
@@ -252,7 +253,7 @@ struct GpuField::State {
         ComPtr<ID3D11DeviceContext> cmd;
         hr(device->CreateDeferredContext(0,&cmd),"Create room command context");
         cmd->OMSetRenderTargets(1,color.GetAddressOf(),depth.Get());
-        float background[]{0,0,0,1};
+        float background[]{0,0,0,room.transparentBackground?0.f:1.f};
         for(int i=0;i<3;++i) background[i]=room.background[i]/255.f;
         cmd->ClearRenderTargetView(color.Get(),background);
         cmd->ClearDepthStencilView(depth.Get(),D3D11_CLEAR_DEPTH,0,0);
@@ -315,7 +316,7 @@ void GpuField::draw(SDL_Renderer* renderer, const Room& room, Point eye, float a
     Scene scene{};
     PoseBuffer pose{};
     if (bones.size()>std::size(pose.bones)) throw std::runtime_error("Too many field bones");
-    if (state->area != room.area || state->worldCell!=room.worldCell) state->upload(room);
+    if (state->area != room.area || state->worldCell!=room.worldCell || state->gawLanded!=room.gawLanded || state->gawFlight!=room.gawFlight) state->upload(room);
     for(int i=0;i<3;++i) {
         auto [c,d]=room.lights[i];
         scene.lightColor[i]={c.x,c.y,c.z,c.x+c.y+c.z};
@@ -349,6 +350,8 @@ void GpuField::draw(SDL_Renderer* renderer, const Room& room, Point eye, float a
     }
     if (!SDL_FlushRenderer(renderer)) throw std::runtime_error(SDL_GetError());
     state->worldCell=room.worldCell;
+    state->gawLanded=room.gawLanded;
+    state->gawFlight=room.gawFlight;
     state->context->UpdateSubresource(state->constants.Get(),0,nullptr,&scene,0,0);
     state->context->UpdateSubresource(state->poses.Get(),0,nullptr,&pose,0,0);
     // Restore SDL's bindings before it composites the field, text, and HUD.
