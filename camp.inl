@@ -13,7 +13,8 @@ struct Camp {
     const Starter& third() const { return story->thirdSlot==7?vargas:story->thirdSlot==6?bazuli:story->thirdSlot==5?hal:story->thirdSlot==4?liFang:story->thirdSlot==3?rezner:story->thirdSlot==2?gavenger:story->thirdSlot?tremmie:story->aeonActive()?aeon:hal; }
     bool recruited() const { return story && story->thirdActive(); }
     int switchRows() const {
-        if(story->vargasReturned()) return 7;
+        if(story->vargasAvailable() && story->liFangJoined()) return story->reznerJoined()?9:8;
+        if(story->vargasAvailable() || story->stage==249) return 7;
         if(story->bazuliJoined()) return 6;
         if(story->halRejoined() && !story->tremmieJoined()) return 4;
         if(story->halRejoined() && !story->gavengerJoined()) return 5;
@@ -25,7 +26,10 @@ struct Camp {
         if(row==5 && story->bazuliJoined()) return 6;
         if(row==3 && story->halRejoined() && !story->tremmieJoined()) return 5;
         if(row==4 && story->halRejoined() && !story->gavengerJoined()) return 5;
-        if(row==6 && story->vargasReturned()) return 7;
+        if(row==8 && story->reznerJoined()) return 3;
+        if(row==7 && story->vargasAvailable()) return 7;
+        if(row==6 && story->liFangJoined() && story->stage>=249) return 4;
+        if(row==6 && story->vargasAvailable()) return 7;
         if(row==6) return 3; // Rezner returns while Hal remains available.
         if(row==5 && story->halRejoined()) return 5;
         if(row==5 && story->liFangJoined()) return 4;
@@ -314,8 +318,9 @@ struct Camp {
             }
             if(ok) {
                 if(who>=2) {
+                    constexpr int pilots[]={1,3,4,7,6,8,9,10};
                     if(!story->hp && (story->reserve || !story->fritzHp) &&
-                       !(who==6 && story->vargasReturned()?story->vargasHp:who==5 && story->bazuliJoined()?story->bazuliHp:who==6?story->reznerHp:who==5?(story->halRejoined()?story->halHp:story->liFangJoined()?story->liFangHp:story->reznerHp):who==4?story->gavengerHp:who==3?story->tremmieHp:story->aeonHp)) feedback="Keep a functioning Mobile Suit active.";
+                       !hitPoints(pilots[switchSlot(who)])) feedback="Keep a functioning Mobile Suit active.";
                     else { story->thirdSlot=uint16_t(switchSlot(who)); mode=Commands; }
                 } else if(who && !story->hp) feedback="Repair the Mobile Suit before moving Fritz to reserve.";
                 else { story->reserve=uint16_t(who); mode=Commands; }
@@ -573,7 +578,7 @@ struct Camp {
             showMounts(unit,291); showMounts(fritz,321);
         } else if(mode==Switch) {
             help=feedback.empty()?(story->fritzAway()?"Choose the third pilot.":story->tremmieJoined()?"Choose Fritz's position or the third pilot.":"Choose Fritz's position and confirm."):feedback;
-            panel(85,128,342,switchRows()==7?296:(story->halRejoined() || story->reznerJoined() || story->vargasJoined())?264:story->gavengerJoined()?242:story->tremmieJoined()?217:147);
+            panel(85,128,342,switchRows()==9?352:switchRows()==8?328:switchRows()==7?296:(story->halRejoined() || story->reznerJoined() || story->vargasJoined())?264:story->gavengerJoined()?242:story->tremmieJoined()?217:147);
             text(106,145,story->fritzAway()?"Fritz is away":"Fritz   /   "+suitLabel(2,fritz.parts[0]),gold,10,22);
             for(int i=0;i<2 && !story->fritzAway();++i) {
                 if(who==i) fill(100,184+32*i,312,26,red);
@@ -589,7 +594,7 @@ struct Camp {
             }
             if(story->fritzAway() && story->gundamStored()) text(110,211,"Garage / "+(story->garage.gundamSlot?suitLabel(-story->garage.gundamSlot,suit(-story->garage.gundamSlot).parts[0]):name(4)),sky,9,20);
             if(story->fritzAway() && story->sniperStored()) text(110,184,"Garage / "+(story->garage.sniperSlot?suitLabel(-story->garage.sniperSlot,suit(-story->garage.sniperSlot).parts[0]):name(2)),sky,9,20);
-            if(story->vargasJoined() && !story->vargasReturned()) text(110,story->liFangJoined()?184:351,"Vargas",sky,9,20);
+            if(story->vargasJoined() && !story->vargasAvailable()) text(110,story->liFangJoined()?184:351,"Vargas",sky,9,20);
         } else if(mode==Items || mode==Sort) {
             int start=std::max(0,cursor/2-12)*2;
             int rows=std::min(13,(int(order.size())+1)/2);

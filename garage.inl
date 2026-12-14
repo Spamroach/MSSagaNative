@@ -122,20 +122,31 @@
     // below are from the two US func_0055F938 placements in PCSX2.
     void returnPilot(const Bytes& overlay,int pilotId) {
         const bool gaw=pilotId==10;
-        if(!gaw && pilotId!=2) throw std::runtime_error("Unknown returning pilot");
-        const size_t p=0x596da8-0x516a80+(gaw?3:2)*76;
+        const bool shining=pilotId==6;
+        const bool marasai=pilotId==7;
+        if(!gaw && !shining && !marasai && pilotId!=2) throw std::runtime_error("Unknown returning pilot");
+        const size_t p=0x596da8-0x516a80+(marasai?6:shining?4:gaw?3:2)*76;
         SuitBuild b;
         b.source=SuitBuild::fromStock;
         b.hp=overlay.at(p+18);
         b.attack=overlay.at(p+19);
         b.mobility=overlay.at(p+20);
         for(int i=0;i<10;++i) b.parts[i]=half(overlay,p+34+2*i);
-        if(half(overlay,p+22)!=(gaw?536:609) || half(overlay,p+24)!=(gaw?508:453) ||
-           half(overlay,p+26)!=(gaw?418:465) || half(overlay,p+28)!=vacant ||
+        if(half(overlay,p+22)!=(marasai?540:shining?615:gaw?536:609) || half(overlay,p+24)!=(marasai?486:shining?441:gaw?508:453) ||
+           half(overlay,p+26)!=(marasai?426:shining?441:gaw?418:465) || half(overlay,p+28)!=vacant ||
            half(overlay,p+30)!=vacant || half(overlay,p+32)!=vacant)
             throw std::runtime_error("Returning pilot unit template");
         Story::Loadout mounts{};
-        if(gaw) {
+        if(shining) {
+            // func_0055F938 template 4, two separate copies at (0,0) and (2,0).
+            mounts[0]={441,4,1};
+            mounts[1]={441,3,3};
+        } else if(marasai) {
+            // Scriptdm 4296, GlbRec1DA8[7] at the reunion. Item 580 is integral.
+            mounts[0]={540,0,1};
+            mounts[1]={486,1,3};
+            mounts[2]={426,4,5};
+        } else if(gaw) {
             mounts[0]={536,0,1};
             mounts[1]={508,1,2};
             mounts[2]={418,4,10};
@@ -259,7 +270,7 @@
         case 4:return story->gavengerJoined();
         case 6:return story->liFangJoined();
         case 7:return story->reznerJoined();
-        case 10:return story->vargasReturned();
+        case 10:return story->vargasAvailable();
         case 9:return story->bazuliJoined();
         case 8:return story->halActive() || story->halRejoined();
         default:return false;

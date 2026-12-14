@@ -51,8 +51,21 @@ uint32_t saveHash(const Record& r,const FieldInventory& inventory,const Story* s
 }
 bool valid(const Checkpoint& c,bool legacy=false,bool beforeDom=false,bool beforeLiFang=false) {
     auto& s=c.story;
-    if(s.dkProgress && (s.stage!=247 || !(s.dkProgress&1u) || s.dkProgress>7)) return false;
-    if(s.stage!=247 && s.gawBerth!=Story{}.gawBerth) return false;
+    if((s.fortressCampaign() && s.stage>=248) && !(s.dkProgress&Story::RavenDefeated)) return false;
+    if((s.stage==250 || s.stage==253) && s.clearedForts()<2) return false;
+    if((s.stage==255 || s.stage==256 || s.stage==257 || s.stage==261 || s.stage==266 || s.stage==269) && s.clearedForts()!=4) return false;
+    if((s.stage>=258 && s.stage<=260) || (s.stage>=261 && !(s.dkProgress&Story::EisengradGuard))) return false;
+    if(s.stage==267 || s.stage==268 || ((s.stage>=269)!=bool(s.hangarProgress&hangarBit(1561)))) return false;
+    if(s.hangarProgress && (s.stage<266 || (s.hangarProgress&~Story::hangarMask))) return false;
+    if(s.dkProgress && (!s.fortressCampaign() || !(s.dkProgress&1u) ||
+       (s.dkProgress>>29) || ((s.dkProgress&Story::EisengradGuard) && s.stage<257) || ((s.dkProgress&Story::VerdeScene) && !(s.dkProgress&Story::VerdeWarning)) ||
+       ((s.dkProgress&Story::ReznerDefeated) && (s.dkProgress&0x3f000u)!=0x3f000u) ||
+       ((s.dkProgress&Story::AkterDefeated) && (s.dkProgress&0xfc0010u)!=0xfc0010u) ||
+       ((s.dkProgress&Story::VerdeDefeated) && (s.dkProgress&0xf80u)!=0xf80u) ||
+       ((s.dkProgress&0xf80u) && !(s.dkProgress&Story::VerdeScene)) ||
+       ((s.dkProgress&0x3f000u) && !(s.dkProgress&Story::Ambush)) ||
+       (s.dkProgress>15 && s.stage<249))) return false;
+    if(!s.fortressCampaign() && s.gawBerth!=Story{}.gawBerth) return false;
     auto [gx,gy,gz]=s.gawBerth;
     if(!(gx>=0 && gx<8400 && gz>=0 && gz<4800 && gy>=-99999 && gy<=99999)) return false;
     if(s.system04Wins & ~0x7ffu || (s.stage<190 && s.system04Wins) ||
@@ -153,14 +166,14 @@ bool valid(const Checkpoint& c,bool legacy=false,bool beforeDom=false,bool befor
     if(c.story.stage<25 ? (c.story.halHp!=0xffff || c.story.halExp || c.story.halUpgrade) :
         (c.story.verdeWins!=31 || c.story.halHp>hpLimit(8) || c.story.halUpgrade>8)) return false;
     if(c.story.verdeWins>31 || (c.story.verdeWins && c.story.stage<24)) return false;
-    if(c.story!=Story{} && (!c.fullStock || (c.story.stage!=4 && (c.story.stage<6 || (c.story.stage>8 && c.story.stage!=10 && c.story.stage!=12 && c.story.stage!=13 && c.story.stage!=15 && c.story.stage!=16 && c.story.stage!=18 && c.story.stage!=20 && c.story.stage!=22 && c.story.stage!=23 && c.story.stage!=24 && c.story.stage!=26 && c.story.stage!=28 && c.story.stage!=29 && c.story.stage!=30 && c.story.stage!=31 && c.story.stage!=33 && c.story.stage!=35 && c.story.stage!=39 && c.story.stage!=41 && c.story.stage!=44 && c.story.stage!=45 && c.story.stage!=46 && c.story.stage!=47 && c.story.stage!=52 && c.story.stage!=53 && c.story.stage!=54 && c.story.stage!=55 && c.story.stage!=57 && c.story.stage!=60 && c.story.stage!=61 && c.story.stage!=62 && c.story.stage!=64 && c.story.stage!=65 && c.story.stage!=67 && c.story.stage!=69 && c.story.stage!=70 && c.story.stage!=71 && c.story.stage!=73 && c.story.stage!=79 && c.story.stage!=80 && c.story.stage!=81 && c.story.stage!=82 && c.story.stage!=83 && c.story.stage!=84 && c.story.stage!=86 && (c.story.stage<87 || (c.story.stage==93 || c.story.stage==99 || (c.story.stage>100 && c.story.stage!=105 && c.story.stage!=108 && c.story.stage!=109 && c.story.stage!=110 && c.story.stage!=113 && c.story.stage!=118 && c.story.stage!=119 && (c.story.stage<122 || c.story.stage>126) && (c.story.stage<128 || (c.story.stage>133 && c.story.stage!=135 && c.story.stage!=138 && c.story.stage!=139 && c.story.stage!=146 && c.story.stage!=147 && c.story.stage!=148 && c.story.stage!=150 && c.story.stage!=151 && c.story.stage!=153 && c.story.stage!=154 && c.story.stage!=156 && c.story.stage!=157 && c.story.stage!=160 && c.story.stage!=168 && c.story.stage!=169 && c.story.stage!=170 && c.story.stage!=174 && c.story.stage!=176 && c.story.stage!=178 && c.story.stage!=179 && c.story.stage!=180 && c.story.stage!=181 && c.story.stage!=183 && c.story.stage!=187 && c.story.stage!=188 && c.story.stage!=189 && c.story.stage!=190 && c.story.stage!=191 && c.story.stage!=192 && c.story.stage!=194 && c.story.stage!=195 && c.story.stage!=198 && c.story.stage!=199 && c.story.stage!=201 && c.story.stage!=203 && c.story.stage!=204 && c.story.stage!=205 && c.story.stage!=206 && c.story.stage!=208 && c.story.stage!=209 && c.story.stage!=211 && c.story.stage!=213 && c.story.stage!=214 && c.story.stage!=247)))))))) || c.story.companion!=2 || (!c.story.hp && (!c.story.halActive() || !c.story.halHp) && (!c.story.aeonActive() || !s.thirdHp()) && (!c.story.fritzHp || c.story.reserve || c.story.fritzHp==0xffff)))) return false;
+    if(c.story!=Story{} && (!c.fullStock || (c.story.stage!=4 && (c.story.stage<6 || (c.story.stage>8 && c.story.stage!=10 && c.story.stage!=12 && c.story.stage!=13 && c.story.stage!=15 && c.story.stage!=16 && c.story.stage!=18 && c.story.stage!=20 && c.story.stage!=22 && c.story.stage!=23 && c.story.stage!=24 && c.story.stage!=26 && c.story.stage!=28 && c.story.stage!=29 && c.story.stage!=30 && c.story.stage!=31 && c.story.stage!=33 && c.story.stage!=35 && c.story.stage!=39 && c.story.stage!=41 && c.story.stage!=44 && c.story.stage!=45 && c.story.stage!=46 && c.story.stage!=47 && c.story.stage!=52 && c.story.stage!=53 && c.story.stage!=54 && c.story.stage!=55 && c.story.stage!=57 && c.story.stage!=60 && c.story.stage!=61 && c.story.stage!=62 && c.story.stage!=64 && c.story.stage!=65 && c.story.stage!=67 && c.story.stage!=69 && c.story.stage!=70 && c.story.stage!=71 && c.story.stage!=73 && c.story.stage!=79 && c.story.stage!=80 && c.story.stage!=81 && c.story.stage!=82 && c.story.stage!=83 && c.story.stage!=84 && c.story.stage!=86 && (c.story.stage<87 || (c.story.stage==93 || c.story.stage==99 || (c.story.stage>100 && c.story.stage!=105 && c.story.stage!=108 && c.story.stage!=109 && c.story.stage!=110 && c.story.stage!=113 && c.story.stage!=118 && c.story.stage!=119 && (c.story.stage<122 || c.story.stage>126) && (c.story.stage<128 || (c.story.stage>133 && c.story.stage!=135 && c.story.stage!=138 && c.story.stage!=139 && c.story.stage!=146 && c.story.stage!=147 && c.story.stage!=148 && c.story.stage!=150 && c.story.stage!=151 && c.story.stage!=153 && c.story.stage!=154 && c.story.stage!=156 && c.story.stage!=157 && c.story.stage!=160 && c.story.stage!=168 && c.story.stage!=169 && c.story.stage!=170 && c.story.stage!=174 && c.story.stage!=176 && c.story.stage!=178 && c.story.stage!=179 && c.story.stage!=180 && c.story.stage!=181 && c.story.stage!=183 && c.story.stage!=187 && c.story.stage!=188 && c.story.stage!=189 && c.story.stage!=190 && c.story.stage!=191 && c.story.stage!=192 && c.story.stage!=194 && c.story.stage!=195 && c.story.stage!=198 && c.story.stage!=199 && c.story.stage!=201 && c.story.stage!=203 && c.story.stage!=204 && c.story.stage!=205 && c.story.stage!=206 && c.story.stage!=208 && c.story.stage!=209 && c.story.stage!=211 && c.story.stage!=213 && c.story.stage!=214 && !c.story.fortressCampaign())))))))) || c.story.companion!=2 || (!c.story.hp && (!c.story.halActive() || !c.story.halHp) && (!c.story.aeonActive() || !s.thirdHp()) && (!c.story.fritzHp || c.story.reserve || c.story.fritzHp==0xffff)))) return false;
     if((c.story.stage>=8 && c.inventory.items[932]!=(c.story.stage>=15?0:1)) || (c.story.stage<8 && c.inventory.items[932])) return false;
     if(c.story.fritzUpgrade>8 || c.story.reserve>1 || (c.story.fritzHp!=0xffff && c.story.fritzHp>hpLimit(2))) return false;
     for(int i=0;i<2;++i) if((s.owner[i]>2 && (s.owner[i]>12 || (s.owner[i]==12 && !s.vargasReturned()) || (s.owner[i]==11 && !s.bazuliJoined()) || s.owner[i]==4 || s.owner[i]==7 || !s.garage.pilot[Story::ownerPilot(s.owner[i])].present())) || (c.story.owner[i] && !c.inventory.items[Story::weapon[i]])) return false;
     if(c.durability>8 || (!c.fullStock && c.durability)) return false;
     for(auto count:c.inventory.items) if(count>99) return false;
     if (!(c.pitch >= -1.15f && c.pitch <= .08f && c.distance >= 15 && c.distance <= 44)) return false;
-    if (c.area < 1 || (c.area==5 && s.stage!=213) || (c.area>5 && (facilityRow(c.area)>=0?s.stage<6:tunnel(c.area)?s.stage<180:allianceBase(c.area)?(s.stage<156 || (c.area!=18041 && c.area!=18059 && c.area!=18049) || (c.area==18049 && s.stage<168)):wyvern(c.area)?c.story.stage<129:lostCity(c.area)?(c.area!=18135 || s.stage<205):dn25(c.area)?(c.area!=18659 || s.stage<188):dn24(c.area)?(c.area!=18649 || c.story.stage<108):miningBase(c.area)?c.story.stage<70:taiga(c.area)?(c.area!=18195 || c.story.stage<148):dn11(c.area)?s.stage!=247:dn10(c.area)?c.story.stage<6:dn23(c.area)?(c.story.stage<6 || (c.area>=18643 && !(flags&Story::CardDoor)) || (c.area==18645 && !(flags&Story::ExitDoor))):pirateBase(c.area)?c.story.stage<45:dn13(c.area)?(c.story.stage<31 || (c.area>18197 && c.story.stage<33)):fortVerde(c.area)?c.story.stage<23:(!moonArk(c.area) || c.story.stage<16))) || (c.area==4 && c.story.stage<6) || c.pilot.empty() || c.pilot.size() > 12 ||
+    if (c.area < 1 || (c.area==5 && s.stage!=213 && !(s.fortressCampaign() && s.stage>=249)) || (c.area>5 && (facilityRow(c.area)>=0?s.stage<6:tunnel(c.area)?s.stage<180:allianceBase(c.area)?(s.stage<156 || (c.area!=18041 && c.area!=18059 && c.area!=18049) || (c.area==18049 && s.stage<168)):wyvern(c.area)?c.story.stage<129:lostCity(c.area)?(c.area!=18135 || s.stage<205):dn25(c.area)?(c.area!=18659 || s.stage<188):dn24(c.area)?(c.area!=18649 || c.story.stage<108):miningBase(c.area)?c.story.stage<70:taiga(c.area)?(c.area!=18195 || c.story.stage<148):dn11(c.area)?(c.area!=18189 || !s.fortressCampaign()):dn10(c.area)?c.story.stage<6:dn23(c.area)?(c.story.stage<6 || (c.area>=18643 && !(flags&Story::CardDoor)) || (c.area==18645 && !(flags&Story::ExitDoor))):pirateBase(c.area)?c.story.stage<45:dn13(c.area)?(c.story.stage<31 || (c.area>18197 && c.story.stage<33)):fortVerde(c.area)?c.story.stage<23:(!moonArk(c.area) || c.story.stage<16))) || (c.area==4 && c.story.stage<6) || c.pilot.empty() || c.pilot.size() > 12 ||
         c.pilot.find_first_not_of(' ') == std::string::npos ||
         std::any_of(c.pilot.begin(), c.pilot.end(), [](unsigned char b){ return b < 32; }))
         return false;
@@ -203,8 +216,9 @@ bool SaveSlot::write(const Checkpoint& c) const {
     std::copy(c.pilot.begin(), c.pilot.end(), r.name);
     bool extended=c.story!=Story{};
     bool hasTp=c.story.spentTp!=Story{}.spentTp;
+    bool hangar=c.story.hangarProgress!=0;
     bool road=c.story.dkProgress!=0;
-    bool berth=c.story.stage==247;
+    bool berth=c.story.fortressCampaign();
     bool city=c.story.cityWins!=0;
     bool visits=c.story.worldVisits!=0;
     bool returned=c.story.vargasReturned();
@@ -216,8 +230,8 @@ bool SaveSlot::write(const Checkpoint& c) const {
     bool builds=c.story.garage!=Garage{};
     bool grown=c.story.menuRng!=1 || c.story.attackLevel!=Story{}.attackLevel || c.story.mobilityLevel!=Story{}.mobilityLevel ||
         c.story.growth!=Story{}.growth || c.story.otherExp!=Story{}.otherExp;
-    size_t storyBytes=road?sizeof(Story):berth?offsetof(Story,dkProgress):city?offsetof(Story,gawBerth):visits?offsetof(Story,cityWins):returned?offsetof(Story,worldVisits):escaping?offsetof(Story,vargasHp):recruited?offsetof(Story,system04Wins):named?offsetof(Story,bazuliHp):equipped?offsetof(Story,suitNames):positioned?offsetof(Story,added):builds?offsetof(Story,layout):grown?offsetof(Story,garage):hasTp?offsetof(Story,growth):offsetof(Story,spentTp);
-    if(extended) r.tag[4]=road?(c.mapCamera?'z':'y'):berth?(c.mapCamera?'x':'w'):city?(c.mapCamera?'v':'u'):visits?(c.mapCamera?'t':'s'):returned?(c.mapCamera?'r':'q'):escaping?(c.mapCamera?'p':'o'):recruited?(c.mapCamera?'n':'m'):named?(c.mapCamera?'l':'k'):equipped?(c.mapCamera?'j':'i'):positioned?(c.mapCamera?'h':'g'):builds?(c.mapCamera?'f':'e'):grown?(c.mapCamera?'d':'c'):hasTp?(c.mapCamera?'b':'a'):(c.mapCamera?'Z':'Y');
+    size_t storyBytes=hangar?sizeof(Story):road?offsetof(Story,hangarProgress):berth?offsetof(Story,dkProgress):city?offsetof(Story,gawBerth):visits?offsetof(Story,cityWins):returned?offsetof(Story,worldVisits):escaping?offsetof(Story,vargasHp):recruited?offsetof(Story,system04Wins):named?offsetof(Story,bazuliHp):equipped?offsetof(Story,suitNames):positioned?offsetof(Story,added):builds?offsetof(Story,layout):grown?offsetof(Story,garage):hasTp?offsetof(Story,growth):offsetof(Story,spentTp);
+    if(extended) r.tag[4]=hangar?(c.mapCamera?'9':'8'):road?(c.mapCamera?'z':'y'):berth?(c.mapCamera?'x':'w'):city?(c.mapCamera?'v':'u'):visits?(c.mapCamera?'t':'s'):returned?(c.mapCamera?'r':'q'):escaping?(c.mapCamera?'p':'o'):recruited?(c.mapCamera?'n':'m'):named?(c.mapCamera?'l':'k'):equipped?(c.mapCamera?'j':'i'):positioned?(c.mapCamera?'h':'g'):builds?(c.mapCamera?'f':'e'):grown?(c.mapCamera?'d':'c'):hasTp?(c.mapCamera?'b':'a'):(c.mapCamera?'Z':'Y');
     r.hash = saveHash(r,c.inventory,extended?&c.story:nullptr,storyBytes);
     auto tmp = file;
     tmp += L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
@@ -247,7 +261,8 @@ std::optional<Checkpoint> SaveSlot::read(std::string& status) const {
     if (!in.read(reinterpret_cast<char*>(&r), prefix)) return {};
     FieldInventory inventory{};
     Story story;
-    bool road=r.tag[4]=='y' || r.tag[4]=='z';
+    bool hangar=r.tag[4]=='8' || r.tag[4]=='9';
+    bool road=hangar || r.tag[4]=='y' || r.tag[4]=='z';
     bool berth=road || r.tag[4]=='w' || r.tag[4]=='x';
     bool city=berth || r.tag[4]=='u' || r.tag[4]=='v';
     bool visits=city || r.tag[4]=='s' || r.tag[4]=='t';
@@ -272,12 +287,12 @@ std::optional<Checkpoint> SaveSlot::read(std::string& status) const {
     bool hal=modern || r.tag[4]=='G' || r.tag[4]=='H';
     bool defenders=hal || r.tag[4]=='E' || r.tag[4]=='F';
     bool party=defenders || r.tag[4]=='C' || r.tag[4]=='D';
-    size_t storyBytes=road?sizeof(Story):berth?offsetof(Story,dkProgress):city?offsetof(Story,gawBerth):visits?offsetof(Story,cityWins):returned?offsetof(Story,worldVisits):escaping?offsetof(Story,vargasHp):recruited?offsetof(Story,system04Wins):named?offsetof(Story,bazuliHp):equipped?offsetof(Story,suitNames):positioned?offsetof(Story,added):builds?offsetof(Story,layout):grown?offsetof(Story,garage):hasTp?offsetof(Story,growth):cannon?offsetof(Story,spentTp):gyan?offsetof(Story,liFangHp):dom?offsetof(Story,reznerHp):samnia?offsetof(Story,gavengerHp):tremmie?offsetof(Story,samniaSeen):system02?offsetof(Story,tremmieHp):bounty?offsetof(Story,system02):dock?offsetof(Story,bountyPaid):modern?offsetof(Story,dockSeen):hal?offsetof(Story,aeonHp):defenders?offsetof(Story,halHp):party?offsetof(Story,verdeWins):offsetof(Story,fritzHp);
+    size_t storyBytes=hangar?sizeof(Story):road?offsetof(Story,hangarProgress):berth?offsetof(Story,dkProgress):city?offsetof(Story,gawBerth):visits?offsetof(Story,cityWins):returned?offsetof(Story,worldVisits):escaping?offsetof(Story,vargasHp):recruited?offsetof(Story,system04Wins):named?offsetof(Story,bazuliHp):equipped?offsetof(Story,suitNames):positioned?offsetof(Story,added):builds?offsetof(Story,layout):grown?offsetof(Story,garage):hasTp?offsetof(Story,growth):cannon?offsetof(Story,spentTp):gyan?offsetof(Story,liFangHp):dom?offsetof(Story,reznerHp):samnia?offsetof(Story,gavengerHp):tremmie?offsetof(Story,samniaSeen):system02?offsetof(Story,tremmieHp):bounty?offsetof(Story,system02):dock?offsetof(Story,bountyPaid):modern?offsetof(Story,dockSeen):hal?offsetof(Story,aeonHp):defenders?offsetof(Story,halHp):party?offsetof(Story,verdeWins):offsetof(Story,fritzHp);
     bool progress=party || r.tag[4]=='A' || r.tag[4]=='B';
     bool stock=progress || r.tag[4]=='6' || r.tag[4]=='7';
     auto durability=uint8_t(stock?r.tag[11]:0);
     bool extended=stock || r.tag[4]=='4' || r.tag[4]=='5';
-    bool mapCamera = r.tag[4]=='z' || r.tag[4]=='x' || r.tag[4]=='v' || r.tag[4]=='t' || r.tag[4]=='r' || r.tag[4]=='p' || r.tag[4]=='n' || r.tag[4]=='l' || r.tag[4]=='j' || r.tag[4]=='h' || r.tag[4]=='f' || r.tag[4]=='d' || r.tag[4]=='b' || r.tag[4]=='Z' || r.tag[4]=='X' || r.tag[4]=='V' || r.tag[4]=='T' || r.tag[4]=='R' || r.tag[4]=='P' || r.tag[4]=='N' || r.tag[4]=='L' || r.tag[4]=='J' || r.tag[4]=='H' || r.tag[4]=='F' || r.tag[4]=='D' || r.tag[4]=='B' || r.tag[4] == '3' || r.tag[4]=='5' || r.tag[4]=='7';
+    bool mapCamera = r.tag[4]=='9' || r.tag[4]=='z' || r.tag[4]=='x' || r.tag[4]=='v' || r.tag[4]=='t' || r.tag[4]=='r' || r.tag[4]=='p' || r.tag[4]=='n' || r.tag[4]=='l' || r.tag[4]=='j' || r.tag[4]=='h' || r.tag[4]=='f' || r.tag[4]=='d' || r.tag[4]=='b' || r.tag[4]=='Z' || r.tag[4]=='X' || r.tag[4]=='V' || r.tag[4]=='T' || r.tag[4]=='R' || r.tag[4]=='P' || r.tag[4]=='N' || r.tag[4]=='L' || r.tag[4]=='J' || r.tag[4]=='H' || r.tag[4]=='F' || r.tag[4]=='D' || r.tag[4]=='B' || r.tag[4] == '3' || r.tag[4]=='5' || r.tag[4]=='7';
     if (r.tag[4] == '1') {
         uint32_t oldHash;
         if (!in.read(reinterpret_cast<char*>(&oldHash), 4) || oldHash != checksum(r, prefix)) return {};

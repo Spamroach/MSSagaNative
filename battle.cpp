@@ -1119,6 +1119,7 @@ BattleSetup firstBattle(const Bytes& global,const Bytes& sento,const std::array<
             auto third=describe(global,ms,db,id,buildFor(id));
             tune(ms,third,id);
             auto pilot=table(global,0,(id+1)*120).subspan(id*120,120);
+            result.thirdPilotName=label(pilot.first(18));
             result.thirdParts=third.parts;
             result.extras[2]=suitExtras(global,ms.weapons,&third);
             result.thirdPaint=paintFor(id);

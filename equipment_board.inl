@@ -30,6 +30,7 @@
             validateAssignedGear(global,*story,exclusions);
             for(int id=0;id<11;++id) {
                 if(story->layout[id]==Story::Layout{} && story->added[id]==Story::Loadout{}) continue;
+                // Vargas keeps his board while temporarily away after Astona's call.
                 if(id==5 || (id==9 && !story->bazuliJoined()) || (id==10 && !story->vargasReturned())) return false;
                 if(sub.empty()) sub=load_asset(archive,mods,5).bytes;
                 if(!setupBoard(id)) return false;

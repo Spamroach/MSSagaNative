@@ -95,7 +95,7 @@ int wmain(int argc,wchar_t** argv) try {
     switchTab(3,IDC_TOOL);
     require(!IsWindowEnabled(item(IDC_TEST)) && selection(IDC_TOOL)==0,"Tests must default off");
     select(IDC_TOOL,dev::Scene); updateTool(); select(IDC_TARGET,11);
-    require(testArgs()==L" --dev 3 11 0 0" && targets.size()==47 && targets.back().id==47,"Direct scene selection");
+    require(testArgs()==L" --dev 3 11 0 0" && targets.size()==48 && targets.back().id==49,"Direct scene selection");
     capture(3);
     if(fs::is_regular_file(discFolder()/"AFSLIST0.AFS")) {
         select(IDC_TOOL,dev::Map); updateTool();

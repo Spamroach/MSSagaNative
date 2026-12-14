@@ -20,9 +20,9 @@ unsigned u32(View v, size_t at) {
     return u16(v, at) | (u16(v, at + 2) << 16);
 }
 View section(View v, unsigned index) {
-    require(u32(v,0) == 0x47524d && u32(v,4) == v.size() && u32(v,8) >= 2 && index < u32(v,8)-1);
-    size_t start = u32(v,12 + 4*index), end = u32(v,16 + 4*index);
-    require(start <= end && end <= v.size());
+    require(u32(v,0) == 0x47524d && u32(v,4) == v.size() && u32(v,8) <= (v.size()-12)/4 && index < u32(v,8));
+    size_t start = u32(v,12 + 4*index), end = index+1==u32(v,8) ? v.size() : u32(v,16 + 4*index);
+    require(start >= 12+4*u32(v,8) && start <= end && end <= v.size());
     return v.subspan(start, end - start);
 }
 }
@@ -321,11 +321,13 @@ void DungeonEvents::enterMoonArk(const Bytes& script) {
 // EVTM command 0x49 uses the BMAP id/team table, followed by FMAP_EncountTeam.
 static std::array<uint16_t,5> courtyardTeam(const Bytes& pack,unsigned team);
 std::array<uint16_t,5> DungeonEvents::defenderTeam(const Bytes& overlay,const Bytes& pack,unsigned id) {
-    require(id==1885 || cityFight(id) || dn25Fight(id) || allianceFight(id) || dn11Fight(id) || taigaFight(id) || ravineFight(id) || dn24Fight(id) || siegeFight(id) || id==1335 || mineFight(id) || (id>=1439 && id<=1443) || id==1522 || (id>=1462 && id<=1467) || (id>=1352 && id<=1357));
+    require(hangarPatrol(id) || id==1545 || verdePatrol(id) || dn10Patrol(id) || id==1885 || cityFight(id) || dn25Fight(id) || allianceFight(id) || dn11Fight(id) || taigaFight(id) || ravineFight(id) || dn24Fight(id) || siegeFight(id) || id==1335 || mineFight(id) || (id>=1439 && id<=1443) || id==1522 || (id>=1462 && id<=1467) || (id>=1352 && id<=1357));
     constexpr size_t table=0x5a0fb8-0x516a80;
     size_t i=0;
     while(i<0x144 && u16(overlay,table+4*i)!=id) ++i;
     require(i<0x144);
+    if(verdePatrol(id)) require(u16(overlay,table+4*i+2)==id-866);
+    if(dn10Patrol(id)) require(u16(overlay,table+4*i+2)==id-870);
     if(allianceFight(id)) require(u16(overlay,table+4*i+2)==id-818);
     if(dn11Fight(id)) require(u16(overlay,table+4*i+2)==id-893);
     if(taigaFight(id)) require(u16(overlay,table+4*i+2)==id-896);
@@ -335,6 +337,7 @@ std::array<uint16_t,5> DungeonEvents::defenderTeam(const Bytes& overlay,const By
     if(dn25Fight(id)) require(u16(overlay,table+4*i+2)==id-1017);
     if(dn24Fight(id)) require(u16(overlay,table+4*i+2)==(id==1768?761:id-1006));
     if(mineFight(id)) require(u16(overlay,table+4*i+2)==id-(id<1330?804:805));
+    if(id==1545 || hangarPatrol(id)) require(u16(overlay,table+4*i+2)==id-917-(id>1561));
     if(siegeFight(id)) require(u16(overlay,table+4*i+2)==id-912);
     else if(id>=1462 && id<=1467) require(u16(overlay,table+4*i+2)==(id==1462?903:id-870));
     if(id==1335) require(u16(overlay,table+4*i+2)==904);
@@ -343,7 +346,7 @@ std::array<uint16_t,5> DungeonEvents::defenderTeam(const Bytes& overlay,const By
 }
 static std::array<uint16_t,5> courtyardTeam(const Bytes& pack,unsigned team) {
     unsigned count=u32(pack,8);
-    require(u32(pack,0)==0x47524d && u32(pack,4)==pack.size() && ((count>=16 && count<=25) || (count==30 && team>=561 && team<=563) || (count==36 && team==564)));
+    require(u32(pack,0)==0x47524d && u32(pack,4)==pack.size() && ((count>=16 && count<=25) || (count==30 && ((team>=561 && team<=563) || team==630 || team==632)) || (count==37 && (team==634 || team==638)) || (count==39 && (team==629 || team==631 || team==643)) || (count==36 && team==564)));
     // World common data stores ENC before the remaining model members.
     unsigned member=team==787?12:count-1;
     unsigned offset=u32(pack,12+4*member);
@@ -1325,6 +1328,93 @@ void DungeonEvents::ticketCue(const Bytes& script,Page& page) {
     page.camera.angle=code[c+6];
     page.stage.motion=(code[k+5]&31)*256+code[k+6];
 }
+std::array<uint16_t,5> DungeonEvents::ravenTeam(const Bytes& scene,const Bytes& pack) {
+    // e2290201scr START_BATTLE 909/20 and HIDE 1500 execute before Scriptbt.
+    auto run=section(scene,1);
+    require(fortsReady() && vars[10]==229 && run.size()>=750 &&
+            u32(run,665)==0xc32fc020 && run[669]==141 && u16(run,670)==0x14c0 &&
+            u32(run,741)==0xc534c01f && run[745]==220 && u32(run,746)==0xe6c00a29);
+    auto team=courtyardTeam(pack,909);
+    require(team==std::array<uint16_t,5>{65535,65535,182,65535,65535});
+    auto bt=section(battleScript,0);
+    require(u32(bt,140)==0xe6c00a0b && u32(bt,501)==0xe7c00a29);
+    vars[10]=run[749];
+    for(int j=0;j<8;++j) {
+        size_t p=453+6*j;
+        require(u32(bt,p)==0xca41c01f && bt[p+4]==169+j && !bt[p+5]);
+    }
+    return team;
+}
+void DungeonEvents::ravenCommands() {
+    require(story.stage==247 && vars[10]==230);
+    vars[10]=section(battleScript,0)[504];
+}
+void DungeonEvents::ravenVictory() {
+    // Scriptbt member 1 requests map 683 (-2, 4), then writes variable 10.
+    auto bt=section(battleScript,1);
+    require(story.stage==247 && vars[10]==231 && u32(bt,175)==0xe7c00a0b &&
+            u32(bt,312)==0xc242c021 && bt[316]==171 && u32(bt,317)==0xfeffffff &&
+            u16(bt,321)==0x04c0 && u32(bt,323)==0xe9c00a29);
+    vars[10]=bt[326];
+    vars[19]=((bt[315]&31)<<8)|bt[316];
+}
+void DungeonEvents::ravenReturn(const Bytes& battleMap) {
+    // Scriptb20 member 1, CHANGE_MAP 353/1498/0.
+    auto b=section(battleMap,1);
+    require(vars[19]==683 && vars[10]==233 && b.size()>=4577 &&
+            u32(b,4568)==0xc12ec021 && b[4572]==97 && u32(b,4573)==0x00c0dac5);
+    vars[19]=((b[4571]&31)<<8)|b[4572];
+}
+void DungeonEvents::ravenComplete(const Bytes& courtyard) {
+    // Scriptdk member 1 releases the cockpit before committing fortress progress.
+    auto d=section(courtyard,1);
+    require(story.stage==247 && vars[19]==353 && vars[10]==233 && !vars[30] &&
+            d.size()>=709 && u32(d,0)==0xe9c00a0b && u32(d,700)==0xffff0a29 &&
+            u16(d,704)==0xffff && u16(d,706)==0x1e3c && d[708]==0x7f);
+    vars[10]=-1;
+    ++vars[30];
+    story.dkProgress|=Story::RavenDefeated;
+}
+
+void DungeonEvents::soseiCue(const Bytes& script,Page& page) {
+    // e2290201scr member 1. Read the retail commands at their PCs so a
+    // camera or expression change carries through to the next speaker.
+    auto code=section(script,1);
+    auto arg=[&](size_t pc,int opcode,int index) {
+        require(pc+5+2*index<=code.size() && code[pc+1]==0xc0 && code[pc+2]==opcode);
+        auto p=pc+3+2*index;
+        if(code[p]==0xe0) {
+            require(p+4<=code.size() && !code[p+1]);
+            return (code[p+2]<<8)|code[p+3];
+        }
+        require((code[p]&0xe0)==0xc0);
+        return ((code[p]&31)<<8)|code[p+1];
+    };
+    static constexpr unsigned lines[]={382,397,456,479,494,523,552,567,627,657};
+    int id=page.messageId;
+    require(id>=2719 && id<=2728);
+    auto pc=lines[id-2719];
+    require(arg(pc,0x13,0)==id);
+    page.actor=arg(pc,0x13,1);
+    bool split=pc>=456 && pc<=567, transformed=pc>=627;
+    int layout=split?433:transformed?606:334;
+    require(arg(layout,0x1d,0)==int(split) && arg(layout,0x1d,1)==1 &&
+            (!split || arg(layout,0x1d,2)==0));
+    int camera=split?424:transformed?597:325;
+    page.seats={arg(415,0x22,1),arg(camera,0x22,1)};
+    page.stage.marker=arg(transformed?588:270,0x1c,1);
+    page.camera.speed=arg(camera,0x22,2);
+    page.stage.pilotMotion=arg(pc>=567?560:pc>=456?449:286,13,1);
+    page.stage.motion=arg(transformed?316:pc>=552?545:300,13,1);
+    for(unsigned offset:{341,442,472,509,538,613,635,650}) {
+        if(offset>=pc) break;
+        int actor=arg(offset,15,0);
+        if(actor==1) page.stage.face[0]=arg(offset,15,1);
+        if(actor==(transformed?56:25)) page.stage.face[1]=arg(offset,15,1);
+    }
+    require(page.actor==(transformed?56:pc==456 || pc==494 || pc==567?1:25));
+}
+
 void DungeonEvents::allianceCue(const Bytes& script,Page& page) {
     int id=page.messageId;
     auto code=section(script,(id==1966 || id==1967 || (id>=2001 && id<=2003) || id>=2013)?2:1);
@@ -1487,6 +1577,243 @@ void DungeonEvents::verifyFreeFlight(const Bytes& world) const {
             u32(wa,369)==0xff54c01f && u32(wa,377)==0xff55c01f &&
             u32(wa,386)==0xff56c01f && u32(wa,394)==0xff57c01f &&
             u32(wa,401)==0xff59c020 && wa[409]==0);
+}
+
+void DungeonEvents::astonaCallComplete(const Bytes& world) {
+    auto wa=section(world,1);
+    require(story.stage==247 && fortsReady() && vars[30]==1 && wa.size()>=14090 &&
+            u32(wa,13432)==0x01c01e11 && u32(wa,13542)==0xcb13c020 && wa[13546]==55 &&
+            u32(wa,13960)==0xcb13c020 && wa[13964]==72 &&
+            u32(wa,14081)==0xf8c00629 && u32(wa,14085)==0x00c01629 && wa[14089]==0x7f);
+    vars[19]=0;
+    vars[22]=wa[14088];
+    setStage(wa[14084]);
+}
+
+void DungeonEvents::shiningIntercept(const Bytes& world,const Bytes& bt,unsigned gate) {
+    auto wa=section(world,2), init=section(bt,0), scene=section(bt,1);
+    require(story.stage==248 && fortsReady() && gate>=3510 && gate<=3517 &&
+            gate!=3514 && gate!=3515 && u32(wa,17072)==0xcb13c020 && wa[17076]==75 &&
+            u32(wa,17170)==0x21000528 && u32(wa,17174)==0x99c22ec0 &&
+            u32(init,13)==0xc066c020 && init[17]==6 && init[19]==4 &&
+            u32(scene,296)==0xc039c023 && scene[300]==6 && scene[302]==1);
+    vars[0]=vars[5]=int(gate);
+    vars[19]=665;
+}
+
+void DungeonEvents::shiningReturn(const Bytes& bt) {
+    auto scene=section(bt,1);
+    require(story.stage==248 && vars[19]==665 && u32(scene,519)==0xf9c00629 &&
+            u32(scene,523)==0xc02ec021 && scene[528]==5);
+    if(story.thirdSlot==7) story.thirdSlot=4;
+    vars[19]=0;
+    setStage(scene[522]);
+    restoreFortressPatrols();
+}
+
+void DungeonEvents::restoreFortressPatrols() {
+    vars[25]=vars[20]=vars[23]=0;
+    for(unsigned i=1454;i<=1458;++i) if(story.dkProgress&fortressBit(i)) ++vars[25];
+    for(unsigned i=1468;i<=1473;++i) if(story.dkProgress&fortressBit(i)) ++vars[20];
+    for(unsigned i=1503;i<=1508;++i) if(story.dkProgress&fortressBit(i)) ++vars[23];
+    vars[77]=vars[23]==6 && story.dlVariable()==243;
+}
+
+void DungeonEvents::fortressContact(const Bytes& pack,unsigned id) {
+    require(story.stage>=249 && (verdePatrol(id) || dn10Patrol(id) || taigaFight(id)) &&
+            !(story.dkProgress&fortressBit(id)));
+    auto code=section(pack,2);
+    unsigned p=verdePatrol(id)?325:dn10Patrol(id)?73:114;
+    unsigned battle=taigaFight(id)?127:p+2;
+    require(code[p]==0x3c && code[p+1]==(verdePatrol(id)?25:dn10Patrol(id)?20:23) &&
+            u32(code,battle)==0x0049c020 && u32(code,battle+4)==0xffffffff &&
+            u32(code,battle+19)==0x0034c01f);
+    // EvtMain executes INC before BMAP START_BATTLE2. Keep this live count
+    // across command retries, but save a defeated contact only on victory.
+    ++vars[code[p+1]];
+    if(taigaFight(id) && vars[23]==6) {
+        require(u32(code,123)==0x01c04d29);
+        vars[77]=1;
+    }
+}
+
+std::array<uint16_t,5> DungeonEvents::verdeReturnTeam(const Bytes& di,const Bytes& pack) {
+    // Scriptdi queues START_BATTLE, hides 1459 and sets phase 226 before SENTO.
+    auto run=section(di,1);
+    require(verdeBossReady() && fortsReady() && run.size()>=4404 &&
+            u32(run,3730)==0xc32fc020 && run[3734]==140 && u32(run,3735)==0xffffffff &&
+            u32(run,3750)==0xc534c01f && run[3754]==179 &&
+            u32(run,3823)==0xe2c00829 && u32(run,3827)==0x00c01629);
+    auto team=courtyardTeam(pack,908);
+    require(team==std::array<uint16_t,5>{65535,65535,179,65535,65535});
+    vars[8]=run[3826];
+    vars[22]=0;
+    return team;
+}
+void DungeonEvents::finishVerdeReturn(const Bytes& di) {
+    auto run=section(di,1);
+    require(vars[8]==226 && vars[25]==5 && vars[30]==story.clearedForts() &&
+            u32(run,4391)==0x08291e3c && u32(run,4395)==0xffffffff && u32(run,4399)==0x00c01629);
+    ++vars[30];
+    vars[8]=-1;
+    vars[22]=0;
+    story.dkProgress|=Story::VerdeDefeated;
+    require(fortsReady());
+}
+std::array<uint16_t,5> DungeonEvents::fortressBoss(unsigned team,const Bytes& scene,const Bytes& pack) {
+    bool dl=team==911;
+    auto film=section(scene,1),bt=section(battleScript,0);
+    int p=dl?700:541,phase=dl?11:9;
+    require((dl || team==910) && fortsReady() && vars[phase]==(dl?243:236) &&
+            vars[dl?23:20]==6 && u32(film,p)==0xc32fc020 && film[p+4]==team-768 &&
+            u16(film,p+5)==(dl?0x16c0:0x15c0));
+    auto roster=courtyardTeam(pack,team);
+    require(roster==std::array<uint16_t,5>{65535,65535,uint16_t(dl?180:181),65535,65535});
+    // The scene sets the entry phase. Scriptbt member 0 advances it after the opening lines.
+    int entry=dl?832:626,opening=dl?565:536;
+    require(film[entry]==0x29 && film[entry+1]==phase && film[entry+3]==(dl?244:237) &&
+            bt[opening]==0x29 && bt[opening+1]==phase && bt[opening+3]==film[entry+3]+1);
+    vars[phase]=bt[opening+3];
+    if(dl) vars[77]=0;
+    return roster;
+}
+std::array<uint16_t,5> DungeonEvents::devilTeam(const Bytes& scene,const Bytes& pack) {
+    auto film=section(scene,1),bt=section(battleScript,0),turn=section(battleScript,6);
+    require(story.stage==257 && fortsReady() && (story.dkProgress&Story::EisengradGuard) &&
+            u32(film,372)==0xc32fc020 && film[376]==144 && u16(film,377)==0x17c0 &&
+            u32(film,441)==0x02c10629 && u32(bt,588)==0x03c10629 &&
+            u32(turn,255)==0xc06fc020 && turn[259]==183 && u32(turn,305)==0x04c10629);
+    auto roster=courtyardTeam(pack,912);
+    require(roster==std::array<uint16_t,5>{124,124,183,124,124});
+    setStage(258);
+    return roster;
+}
+// Scriptdm runs the tail of member 2 before SENTO takes over (fortend234).
+// Keep the pending flag through retry. Only commit the contact to saves on victory.
+void DungeonEvents::hangarTransfer(const Bytes& dungeon) {
+    auto ev=section(dungeon,2);
+    require(story.stage==266 && !vars[22] && !(story.hangarProgress&hangarBit(1554)) &&
+            u32(ev,7635)==0xc649c020 && ev[7639]==0x12 && u32(ev,7739)==0x01c01629);
+    vars[22]=1;
+}
+void DungeonEvents::hangarVictory(const Bytes& dungeon,unsigned id) {
+    auto ev=section(dungeon,2);
+    require((story.stage==266 || story.stage==269) && hangarPatrol(id) && !(story.hangarProgress&hangarBit(id)));
+    unsigned clear=id==1546?7012:id==1549?7322:id==1554?7734:4291;
+    if(clear==4291) require(u32(ev,clear)==0x0034c01f);
+    else require(u32(ev,clear)==0xc634c01f && ev[clear+4]==(id&255));
+    require(vars[22]==int(id==1554));
+    story.hangarProgress|=hangarBit(id);
+}
+void DungeonEvents::hangarDebrief(const Bytes& dungeon) {
+    auto dm=section(dungeon,1);
+    require(story.stage==266 && vars[22]==1 && (story.hangarProgress&hangarBit(1554)) &&
+            u32(dm,2653)==0x00c01629);
+    vars[22]=0;
+}
+// Scriptdm dispatches 913 directly with 0x2f, bypassing the 0x49 lookup.
+std::array<uint16_t,5> DungeonEvents::hangarBoss(const Bytes& dungeon,const Bytes& pack) {
+    auto ev=section(dungeon,2);
+    require(story.stage==266 && fortsReady() && u32(ev,8401)==0xc32fc020 &&
+            ev[8405]==145 && u32(ev,8406)==0xffffffff && u32(ev,8530)==0xc634c01f &&
+            ev[8534]==25 && u32(ev,8535)==0x0bc10629);
+    auto roster=courtyardTeam(pack,913);
+    require(roster==std::array<uint16_t,5>{65535,65535,184,65535,65535});
+    setStage(267);
+    return roster;
+}
+void DungeonEvents::hangarBattleStart() {
+    auto bt=section(battleScript,0);
+    require(story.stage==267 && u32(bt,593)==0xcc41c01f && bt[597]==56 &&
+            u32(bt,599)==0x0cc10629);
+    setStage(268);
+}
+void DungeonEvents::hangarBossReturn(const Bytes& dungeon) {
+    auto dm=section(dungeon,1);
+    require(story.stage==268 && u32(dm,2927)==0xc405c020 && dm[2931]==76 &&
+            u32(dm,3276)==0x0dc10629 && u32(dm,3280)==0x00c01629);
+    story.hangarProgress|=hangarBit(1561);
+    vars[19]=370;
+    vars[22]=0;
+    setStage(269);
+}
+void DungeonEvents::hangarArrival(const Bytes& dungeon) {
+    auto dm=section(dungeon,1);
+    require(story.stage==261 && fortsReady() && (story.dkProgress&Story::EisengradGuard) &&
+            u32(dm,1969)==0x6bc11311 && u32(dm,2145)==0xcc13c020 && dm[2149]==12 &&
+            u32(dm,2322)==0x0ac10629 && u32(dm,2326)==0x00c01629);
+    vars[19]=363;
+    setStage(266);
+}
+void DungeonEvents::devilReturn(const Bytes& arena,const Bytes& dungeon) {
+    auto win=section(battleScript,1),end=section(arena,1),dm=section(dungeon,1);
+    require((story.stage==259 || story.stage==260) && u32(win,352)==0x04c10629 &&
+            u32(win,356)==0xc242c021 && win[360]==174 && u32(end,2020)==0x01c01629 &&
+            u32(end,2046)==0xc12ec021 && end[2050]==106 && u16(end,2051)==0x91d2 &&
+            u32(dm,1960)==0x05c10629 && u32(dm,1964)==0x00c01629);
+    setStage(261);
+    vars[19]=362;
+}
+void DungeonEvents::reznerReunion(const Bytes& dm) {
+    auto gates=section(dm,2);
+    require(story.stage==256 && story.clearedForts()==4 && fortsReady() &&
+            u32(gates,4296)==0xc066c020 && u16(gates,4300)==0xc007 && gates[4302]==6 &&
+            u32(gates,5735)==0xc039c023 && gates[5739]==7 &&
+            u32(gates,5748)==0x01c10629 && u32(gates,5752)==0x00c01629);
+    setStage(257);
+}
+void DungeonEvents::reznerPhase(int phase) {
+    if(phase==238) { require(vars[9]==238 || vars[9]==239); vars[9]=238; return; }
+    auto commands=section(battleScript,phase==239?6:5);
+    int pc=phase==239?250:119;
+    require((phase==239 || phase==240) && vars[9]==phase-1 &&
+            u32(commands,pc)==(0xc00929u | (unsigned(phase)<<24)));
+    vars[9]=commands[pc+3];
+}
+void DungeonEvents::finishFortress(unsigned team,const Bytes& aftermath) {
+    bool dl=team==911;
+    auto end=section(aftermath,1),bt=section(battleScript,1);
+    int p=dl?1133:7385,phase=dl?11:9;
+    require((dl || team==910) && vars[phase]==(dl?245:240) && vars[30]==story.clearedForts() &&
+            u32(bt,dl?340:328)==(dl?0xc242c021u:0xc042c021u) &&
+            end[p]==0x29 && end[p+1]==phase && u32(end,p+2)==0xffffffff && u16(end,p+6)==0x1e3c);
+    vars[phase]=-1;
+    ++vars[30];
+    story.dkProgress|=dl?Story::AkterDefeated:Story::ReznerDefeated;
+    require(fortsReady());
+}
+void DungeonEvents::fortressStory(const Bytes& world,const Bytes& town,unsigned next) {
+    auto gates=section(world,2),wa=section(world,1),tm=section(town,1);
+    require(fortsReady());
+    if(next==250) {
+        require(story.stage==249 && vars[30]==2 && u32(gates,18384)==0x01c01629 &&
+                u32(gates,18388)==0xc02ec021 && u32(wa,14315)==0xc02ec021 && wa[14319]==227 &&
+                u32(tm,9031)==0xfac00629 && u32(tm,9039)==0xc076c01f && tm[9043]==10);
+        vars[19]=227;
+        story.gawBerth={211.f,0.f,1070.f};
+        setStage(tm[9034]);
+    } else if(next==253) {
+        require(story.stage==250 && u32(tm,9428)==0xfdc00629 && u32(tm,9432)==0x00c01629);
+        vars[19]=228;
+        setStage(tm[9431]);
+    } else if(next==256) {
+        require(story.stage==255 && vars[30]==4 && u32(gates,18786)==0xc734c01f &&
+                gates[18790]==101 && u32(gates,19965)==0x00c10629 && u32(gates,19969)==0x00c01629);
+        setStage(256);
+    } else {
+        require(next==255 && story.stage==253 && vars[30]==4 && u32(wa,14327)==0x04c01e11 &&
+                u32(wa,14625)==0x00c05429 && u32(wa,14629)==0xffc00629);
+        vars[19]=vars[84]=0;
+        setStage(wa[14632]);
+    }
+}
+void DungeonEvents::fortressVictory(unsigned id) {
+    require(story.stage>=249 && (verdePatrol(id) || dn10Patrol(id) || taigaFight(id)) &&
+            !(story.dkProgress&fortressBit(id)));
+    int live=fortressCount(id);
+    story.dkProgress|=fortressBit(id);
+    restoreFortressPatrols();
+    require(live==fortressCount(id));
 }
 
 void DungeonEvents::fortressDeparture(const Bytes& world) {
@@ -1783,6 +2110,56 @@ void DungeonEvents::unlockTaiga(const Bytes& script) {
             u32(code,229)==0xd213c020 && code[233]==0x8e);
     story.taigaDoor=1;
 }
+void DungeonEvents::verdeReturn(const Bytes& pack,const Bytes& film) {
+    auto code=section(pack,1), scene=section(film,1);
+    require(story.stage>=249 && fortsReady() && vars[8]==224 &&
+            u32(code,2653)==0xc22ec021 && code[2657]==255 &&
+            u32(scene,5)==0xc026c01f && scene[9]==48 &&
+            u32(scene,201)==0xc12ec021 && scene[205]==91 &&
+            u32(code,3361)==0x00c01929 && u32(code,3365)==0xe1c00829);
+    for(int i=0;i<5;++i) require(u32(code,2746+5*i)==0xc533c01f && code[2750+5*i]==174+i);
+    story.dkProgress|=Story::VerdeScene;
+    vars[8]=code[3368];
+    vars[25]=vars[22]=0;
+}
+
+void DungeonEvents::dn10Ambush(const Bytes& pack) {
+    auto code=section(pack,1);
+    require(story.stage>=249 && fortsReady() && vars[9]==234 &&
+            u32(code,1591)==0xca13c020 && code[1595]==202 &&
+            u32(code,1813)==0xc06ec020 && code[1817]==6 && u32(code,2524)==0xecc00929);
+    for(int i=0;i<7;++i) require(u32(code,1772+5*i)==0xc533c01f && code[1776+5*i]==188+i);
+    story.dkProgress|=Story::Ambush;
+    vars[9]=code[2527];
+    vars[20]=vars[22]=0;
+}
+
+void DungeonEvents::lockedTaiga(const Bytes& pack) {
+    auto code=section(pack,2);
+    require(story.fortressCampaign() && story.taigaDoor && vars[11]!=-1 &&
+            u32(code,680)==0xcb13c020 && code[684]==26 && u32(code,693)==0x00c02229);
+    vars[34]=0;
+}
+
+void DungeonEvents::fortressWarning(const Bytes& pack,unsigned id) {
+    auto code=section(pack,2);
+    require(story.stage>=249 && fortsReady());
+    if(id==1502) {
+        require(vars[11]==241 && u32(code,419)==0xcb13c020 && code[423]==20 &&
+                u32(code,623)==0xc534c01f && code[627]==222 &&
+                u32(code,658)==0x00c01729 && u32(code,662)==0xf3c00b29);
+        vars[23]=0;
+        vars[11]=code[665];
+        story.dkProgress|=Story::AkterWarning;
+    } else {
+        require(id==1453 && vars[8]==222 && u32(code,654)==0xca13c020 && code[658]==82 &&
+                u32(code,878)==0xc534c01f && code[882]==173 && u32(code,909)==0xe0c00829);
+        vars[8]=code[912];
+        story.dkProgress|=Story::VerdeWarning;
+    }
+    vars[22]=0;
+}
+
 void DungeonEvents::roadWarning(const Bytes& pack) {
     auto d=section(pack,2);
     require(fortsReady() && !story.dkProgress && u32(d,446)==0xca13c020 && d[450]==144 &&
@@ -2166,7 +2543,7 @@ void DungeonEvents::finishOrphanage(const Bytes& script) {
 Card DungeonEvents::card(int id,const Bytes* source,const std::string& pilot) const {
     auto md=section(source?*source:messages,0);
     bool farewell=id==124;
-    require(source ? (id==123 || farewell || id==193 || id==358 || id==906 || id==926 || id==1842 || id==2068 || id==2108 || id==2391) : (id==22 || id==23));
+    require(source ? (id==123 || farewell || id==193 || id==358 || id==906 || id==926 || id==1842 || id==2068 || id==2108 || id==2391 || id==2916 || id==2823) : (id==22 || id==23));
     unsigned count=u16(md,4), index=0;
     while(index<count && u16(md,8+2*count+2*index)!=id) ++index;
     require(index+1<count);
@@ -2202,6 +2579,10 @@ Card DungeonEvents::card(int id,const Bytes* source,const std::string& pilot) co
             require(!pilot.empty() && u16(md,p)==0);
             p+=2;
             std::string text=pilot;
+            if(!out.lines.empty() && out.lines.back().start==out.hold) {
+                text=out.lines.back().text+text;
+                out.lines.pop_back();
+            }
             while(p<end && md[p]>=32 && md[p]<127) text+=char(md[p++]);
             out.lines.push_back({out.hold,fadeIn,std::move(text)});
         } else if (c!=0xfe) {

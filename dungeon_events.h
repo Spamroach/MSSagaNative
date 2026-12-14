@@ -64,6 +64,7 @@ class DungeonEvents {
     int transfer{};
     void resolveBattle(int team, int terrain);
     std::array<int, 128> vars{};
+    void restoreFortressPatrols();
     void restoreDefenders();
     void message(int id, int actor, const std::string& pilot);
     void run(unsigned member, const std::string& pilot, bool scene = false, bool combat = false,const Bytes* overrideScript=nullptr);
@@ -87,16 +88,17 @@ public:
         if(s.liFangJoined() && s.liFangHp==0xffff) s.liFangHp=uint16_t(starter(gameData(),6).maxHp(0));
         if(s.gavengerJoined() && s.gavengerHp==0xffff) s.gavengerHp=uint16_t(starter(gameData(),4).maxHp(0));
         // Scriptwa 13407..13423, before the first independent fortress visit.
-        if(s.stage==247 || story.stage==247) {
-            vars[8]=s.stage==247?222:0;
-            vars[9]=s.stage==247?234:0;
-            vars[10]=s.stage==247?(s.dkProgress?229:227):0;
-            vars[11]=s.stage==247?241:0;
-            vars[30]=0;
+        if(s.fortressCampaign() || story.fortressCampaign()) {
+            vars[8]=s.fortressCampaign()?s.diVariable():0;
+            vars[9]=s.fortressCampaign()?s.djVariable():0;
+            vars[10]=s.fortressCampaign()?s.dkVariable():0;
+            vars[11]=s.fortressCampaign()?s.dlVariable():0;
+            vars[30]=s.fortressCampaign()?s.clearedForts():0;
         }
         vars[44]=s.worldVisits&1;
         vars[56]=(s.worldVisits>>1)&1;
-        story=s; awardExperience(0,1); setStage(s.stage); restoreDefenders(); vars[91]=(s.stage>=108 && s.stage<114) || s.stage==211; vars[32]=s.stage==142?1:s.stage>=118?2:s.stage>=115; vars[66]=s.fritzAway(); vars[78]=s.stage>=119 && s.stage<135; if(s.stage>=124) { vars[12]=1; vars[22]=s.stage==124; } vars[38]=s.dockSeen; vars[39]=s.bountyPaid; vars[53]=s.stage>=57; vars[77]=(s.stage>=57 && s.stage<73) || (s.stage>=163 && s.stage<169) || (s.stage>=189 && s.stage<=193); vars[83]=s.stage>=194 && s.stage<211; vars[84]=s.stage>=211; vars[54]=s.samniaSeen; vars[31]=s.stage>=80 && s.stage<=84;
+        story=s; awardExperience(0,1); setStage(s.stage); restoreDefenders(); vars[91]=(s.stage>=108 && s.stage<114) || s.stage==211; vars[32]=s.stage==142?1:s.stage>=118?2:s.stage>=115; vars[66]=s.fritzAway(); vars[78]=s.stage>=119 && s.stage<135; if(s.stage>=124) { vars[12]=1; vars[22]=s.stage==124; } vars[38]=s.dockSeen; vars[39]=s.bountyPaid; vars[53]=s.stage>=57; vars[77]=(s.stage>=57 && s.stage<73) || (s.stage>=163 && s.stage<169) || (s.stage>=189 && s.stage<=193); vars[83]=s.stage>=194 && s.stage<211; vars[84]=s.stage>=211 && s.stage<255; vars[54]=s.samniaSeen; vars[31]=s.stage>=80 && s.stage<=84;
+        if(s.fortressCampaign() && s.stage>=249) restoreFortressPatrols();
         if(s.stage==83) { vars[22]=(s.siegeWins&Story::siegeActive)?4:1; vars[24]=0;
             for(unsigned id=1532;id<=1538;++id) if(s.siegeWins&siegeBit(id)) ++vars[24]; } }
     void victory(const std::string& pilot,FieldInventory& inventory);
@@ -157,6 +159,7 @@ public:
     void gawReturn(const Bytes& script);
     void controlRoomStage(const Bytes& script);
     void prisonStage(const Bytes& script);
+    static void soseiCue(const Bytes& script,Page& page);
     static void allianceCue(const Bytes& script,Page& page);
     void system04Victory(const Bytes& script,unsigned id);
     void digginsGate(const Bytes& world,unsigned gate);
@@ -173,10 +176,18 @@ public:
     void returnToMarie(const Bytes& world);
     void verifyFreeFlight(const Bytes& world) const;
     void fortressDeparture(const Bytes& world);
+    std::array<uint16_t,5> ravenTeam(const Bytes& scene,const Bytes& pack);
+    void ravenCommands();
+    void ravenVictory();
+    void ravenReturn(const Bytes& battleMap);
+    void ravenComplete(const Bytes& courtyard);
+    void astonaCallComplete(const Bytes& world);
+    void shiningIntercept(const Bytes& world,const Bytes& bt,unsigned gate);
+    void shiningReturn(const Bytes& bt);
     void roadWarning(const Bytes& pack);
     bool fortsReady() const {
-        return story.stage==247 && vars[8]==222 && vars[9]==234 && vars[10]==(story.dkProgress?229:227) &&
-               vars[11]==241 && !vars[30] && !vars[22];
+        return story.fortressCampaign() && vars[8]==story.diVariable() && vars[9]==story.djVariable() && vars[10]==story.dkVariable() &&
+               vars[11]==story.dlVariable() && vars[30]==story.clearedForts() && !vars[22];
     }
     void marieBriefing(const Bytes& town);
     void marieYard(const Bytes& town);
@@ -209,7 +220,32 @@ public:
     void falldustArrival(const Bytes& script,bool town);
     void taigaEntry(const Bytes& world);
     void unlockTaiga(const Bytes& script);
+    void fortressWarning(const Bytes& pack,unsigned id);
+    void lockedTaiga(const Bytes& pack);
+    void dn10Ambush(const Bytes& pack);
+    void verdeReturn(const Bytes& pack,const Bytes& film);
     void taigaContact(const Bytes& script,unsigned id);
+    void fortressContact(const Bytes& pack,unsigned id);
+    void fortressVictory(unsigned id);
+    bool verdeBossReady() const { return story.stage>=249 && vars[8]==225 && vars[25]==5; }
+    std::array<uint16_t,5> verdeReturnTeam(const Bytes& di,const Bytes& pack);
+    void finishVerdeReturn(const Bytes& di);
+    std::array<uint16_t,5> fortressBoss(unsigned team,const Bytes& scene,const Bytes& pack);
+    void reznerPhase(int phase);
+    std::array<uint16_t,5> devilTeam(const Bytes& scene,const Bytes& pack);
+    void hangarArrival(const Bytes& dungeon);
+    std::array<uint16_t,5> hangarBoss(const Bytes& dungeon,const Bytes& pack);
+    void hangarBattleStart();
+    void hangarBossReturn(const Bytes& dungeon);
+    void hangarTransfer(const Bytes& dungeon);
+    bool hangarPending() const {return vars[22]==1;}
+    void hangarVictory(const Bytes& dungeon,unsigned id);
+    void hangarDebrief(const Bytes& dungeon);
+    void devilReturn(const Bytes& arena,const Bytes& dungeon);
+    void reznerReunion(const Bytes& dm);
+    void finishFortress(unsigned team,const Bytes& aftermath);
+    void fortressStory(const Bytes& world,const Bytes& town,unsigned next);
+    int fortressCount(unsigned id) const { return vars[verdePatrol(id)?25:dn10Patrol(id)?20:23]; }
     void halReturn(const Bytes& world);
     void hangarGift(const Bytes& script);
     void innScene(const Bytes& script,int phase,int reply=0);

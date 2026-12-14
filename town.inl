@@ -99,7 +99,7 @@ struct TownVisit {
         if(s.reznerJoined()) recover(7);
         if(s.halActive() || s.halRejoined()) recover(8);
         if(s.bazuliJoined()) recover(9);
-        if(s.vargasReturned()) recover(10);
+        if(s.vargasAvailable()) recover(10);
         s.credits-=price;
         script.paidInn();
         camp.refresh();

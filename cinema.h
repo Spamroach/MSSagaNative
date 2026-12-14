@@ -38,8 +38,13 @@ struct Cinema {
     DirectX::XMMATRIX cameraLocal, cameraWorld;
     std::vector<DirectX::XMMATRIX> pose;
     Cinema(const std::filesystem::path& archive,const std::filesystem::path& mods,int scene,int preset=-1,int motion=0,
-           const uint16_t* lead=nullptr,const uint16_t* gavenger=nullptr,const Story* story=nullptr);
+           const uint16_t* lead=nullptr,const uint16_t* gavenger=nullptr,const Story* story=nullptr,
+           const std::array<SuitBuild,3>* courtyard=nullptr,
+           int monitorPilot=-1,int monitorBody=-1);
     Cinema(const std::filesystem::path&,const std::filesystem::path&,const Room&,int marker);
+    struct BattleScene { bool shining=false, salute=false; };
+    static constexpr std::array<int,4> ravenBursts{73,89,105,116};
+    Cinema(const std::filesystem::path&,const std::filesystem::path&,BattleScene);
     void stageActor(const std::filesystem::path&,const std::filesystem::path&,int motion,float dt,std::vector<DirectX::XMMATRIX>&);
     void expression(const std::filesystem::path&,const std::filesystem::path&,int code,float dt);
     void townPilot(Point position,float angle,int motion,float phase,float dt,std::vector<DirectX::XMMATRIX>&);

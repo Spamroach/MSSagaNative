@@ -162,7 +162,7 @@ struct Room {
     DungeonCamera camera;
     BattleStage stage;
     Contact contact;
-    Contact allianceApproach,allianceReturn,unicornBoundary,akterFollowup;
+    Contact allianceApproach,allianceReturn,unicornBoundary,akterFollowup,fortressBarrier;
     Marker unicornReturn{};
     std::vector<Contact> defenders;
     std::vector<EncounterModel> effects;
@@ -198,6 +198,6 @@ struct BattleSetup;
 Room load_first_arena(const std::filesystem::path& archive, const std::filesystem::path& mods,const BattleSetup* encounter=nullptr);
 void placeDigginsGaw(Room&,const std::filesystem::path&,const std::filesystem::path&,bool flight=false,Point berth=Room::digginsGaw);
 Room load_overworld(const std::filesystem::path&,const std::filesystem::path&,int cell=14,unsigned marker=3523,const SuitBuild* lead=nullptr,const Story::Paint* paint=nullptr,const SuitExtras* extra=nullptr,bool flying=false);
-Room farewell_room(const std::filesystem::path& archive,const std::filesystem::path& mods);
+Room farewell_room(const std::filesystem::path& archive,const std::filesystem::path& mods,unsigned area=18855);
 Room load_room(const std::filesystem::path& archive, const std::filesystem::path& mods, Arrival arrival,bool cleared=false,unsigned verdeWins=0,unsigned defeated=0,unsigned stage=0,bool siegeCutaway=false,const SuitBuild* lead=nullptr,const Story::Paint* paint=nullptr,const SuitExtras* extra=nullptr,const Story* party=nullptr);
 } // namespace field

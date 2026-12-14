@@ -134,7 +134,8 @@ struct BattleSetup {
     Story::Paint leadPaint{},partnerPaint{},thirdPaint{};
     Fighter partnerStats{}, thirdStats{};
     int partnerMax{}, thirdMax{};
-    const char* thirdName() const { return third.id==9?"Bazuli":third.id==6?"Li Fang":third.id==7?"Rezner":third.id==4?"Gavenger":third.id==3?"Tremmie":third.id==1?"Aeon":"Hal"; }
+    std::string thirdPilotName;
+    const std::string& thirdName() const { return thirdPilotName; }
     bool recruited() const { return third.id!=0xffff; }
     const Combatant& ally(int i) const { return i==2?third:i?partner:player; }
     int nextActor(int start) const {

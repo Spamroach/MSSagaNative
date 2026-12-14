@@ -73,10 +73,10 @@ inline std::vector<Choice> choices(int mode,const std::filesystem::path& archive
         }
         if(std::filesystem::is_regular_file(archive)) mapNames(out,load_asset(archive,{},8).bytes);
     } else if(mode==Scene) {
-        for(int i=0;i<=47;++i) if(i!=30) {
+        for(int i=0;i<=49;++i) if(i!=30 && i!=48) {
             auto label=i<=3?L"Opening":i<=7?L"G System 01":i<=10?L"Marie":i==11?L"Orphanage fire":i<=14?L"Orphanage":
                 i<=18?L"Moon Ark":i==19?L"Bedroom":i<=21?L"Fort Verde":i==22?L"Zock":i==23?L"System 02":i==24?L"Xamel":
-                i<=27?L"Hal rescue":i<=29?L"Gaw":i==40?L"Alliance base":i==46?L"Diggins broadcast":i==47?L"Gaw arrival":L"Story";
+                i<=27?L"Hal rescue":i<=29?L"Gaw":i==40?L"Alliance base":i==46?L"Diggins broadcast":i==47?L"Gaw arrival":i==49?L"DN11 courtyard":L"Story";
             out.push_back({i,std::format(L"{:02}   /   {}",i,label)});
         }
     } else if(mode==Camera) {
